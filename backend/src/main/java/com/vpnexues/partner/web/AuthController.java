@@ -47,6 +47,11 @@ public class AuthController {
         return service.loginOtpVerify(body);
     }
 
+    @PostMapping("/login/firebase")
+    public Map<String, Object> loginFirebase(@Valid @RequestBody Dtos.FirebaseExchange body) {
+        return service.loginWithFirebaseIdToken(body.idToken());
+    }
+
     @PostMapping("/password/reset/start")
     public Map<String, Object> passwordResetStart(@Valid @RequestBody Dtos.PhoneBody body) {
         return service.passwordResetStart(body);

@@ -3,16 +3,23 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
+import '../state/app_state.dart';
 import '../ui/design.dart';
 
 enum _Step { phone, code, signedIn }
 
-/// Standalone Firebase Phone OTP flow. It does not alter the existing password
-/// login, backend OTP login, JWT tokens or partner session.
+/// Firebase Phone OTP flow that exchanges the verified Firebase identity for
+/// the existing Spring Boot partner session before navigating onwards.
 class FirebasePhoneAuthScreen extends StatefulWidget {
-  const FirebasePhoneAuthScreen({super.key, this.service});
+  const FirebasePhoneAuthScreen({
+    super.key,
+    required this.state,
+    this.service,
+  });
 
+  final AppState state;
   final PhoneOtpService? service;
 
   @override
@@ -37,6 +44,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   String? _status;
   String? _verificationId;
   int? _resendToken;
+  FirebasePhoneOtpResult? _result;
   int _wait = 30;
   Timer? _timer;
 
@@ -131,7 +139,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _step != _Step.signedIn) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -159,7 +169,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _step != _Step.signedIn) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -173,14 +185,50 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       });
       return;
     }
+    if (!result.idTokenAvailable) {
+      setState(() {
+        _error = 'Firebase verification did not return a usable token.';
+        _busy = false;
+      });
+      return;
+    }
+    _result = result;
+    unawaited(_exchange(result.idToken));
+  }
+
+  /// Navigates only after the backend has issued and stored a partner session.
+  Future<void> _exchange(String idToken) async {
+    if (!mounted) return;
     setState(() {
       _step = _Step.signedIn;
-      _busy = false;
+      _busy = true;
       _error = null;
-      _status = result.idTokenAvailable
-          ? 'Current user is available. ID token obtained without storing or logging it.'
-          : 'Current user is available.';
+      _status = 'Exchanging Firebase verification for your partner session…';
     });
+    try {
+      await widget.state.loginWithFirebaseIdToken(idToken);
+      // Firebase sign-out is best-effort after backend authorisation; a local
+      // sign-out failure must not strand an already-approved partner.
+      try {
+        await _service.signOut();
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = 'Partner session ready.';
+      });
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e is ApiException
+            ? e.message
+            : 'Could not complete Firebase sign-in. Please try again.';
+        _status = null;
+      });
+    }
   }
 
   void _backToPhone() {
@@ -190,6 +238,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _error = null;
       _status = null;
       _wait = 30;
+      _result = null;
       _clearCode();
     });
   }
@@ -206,6 +255,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
         _clearCode();
         _verificationId = null;
         _resendToken = null;
+        _result = null;
         _wait = 30;
         _error = null;
         _status = null;
@@ -685,8 +735,10 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 35.1,
       align: TextAlign.center,
     ),
-    const DTxt(
-      'Current user is available.',
+    DTxt(
+      _error == null
+          ? 'Signing in to your partner account.'
+          : 'Firebase verification succeeded.',
       x: 20,
       y: 334,
       w: 372,
@@ -702,37 +754,58 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       w: 372,
       h: 70,
       r: 18,
-      bg: const Color(0xFFE5F4E9),
-      border: Border.all(color: const Color(0xFFC4E7CE)),
+      bg: _error == null
+          ? const Color(0xFFE5F4E9)
+          : const Color(0xFFFFECEC),
+      border: Border.all(
+        color: _error == null
+            ? const Color(0xFFC4E7CE)
+            : const Color(0xFFF3C2C2),
+      ),
     ),
-    const Positioned(
+    Positioned(
       left: 38,
       top: 442,
-      child: Icon(Icons.lock_outline, size: 20, color: C.green),
+      child: Icon(
+        _error == null ? Icons.lock_outline : Icons.error_outline,
+        size: 20,
+        color: _error == null ? C.green : C.danger,
+      ),
     ),
     DTxt(
-      _status ?? 'Firebase verification succeeded.',
+      _error ?? _status ?? 'Finishing sign-in…',
       x: 68,
       y: 434,
       w: 306,
       s: 13,
       wt: FontWeight.w500,
       lh: 18.2,
-      c: C.green,
+      c: _error == null ? C.green : C.danger,
       maxLines: 3,
     ),
     PrimaryButton(
       y: 548,
-      label: _busy ? 'SIGNING OUT…' : 'SIGN OUT OF FIREBASE',
-      onTap: _busy ? null : _signOut,
+      label: _busy
+          ? 'SIGNING IN…'
+          : _error == null
+              ? 'SIGN OUT OF FIREBASE'
+              : 'TRY AGAIN',
+      onTap: _busy
+          ? null
+          : _error == null
+              ? _signOut
+              : () {
+                  final token = _result?.idToken;
+                  if (token != null) unawaited(_exchange(token));
+                },
     ),
     OutlineButton(
       y: 620,
-      label: 'DONE',
-      onTap: () => Navigator.of(context).maybePop(),
+      label: _error == null ? 'CANCEL' : 'SIGN OUT OF FIREBASE',
+      onTap: _busy ? null : _error == null ? _backToPhone : _signOut,
     ),
     const DTxt(
-      'Spring Boot JWT and partner session are unchanged.',
+      'Partner access opens only after the server verifies your identity.',
       x: 30,
       y: 700,
       w: 352,

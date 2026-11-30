@@ -177,6 +177,23 @@ class AppState extends ChangeNotifier {
     await loadMe();
   }
 
+  /// Exchanges a server-verified Firebase ID token for the existing backend
+  /// session. The phone identity comes only from the token; the client sends
+  /// no phone number and stores no Firebase credential.
+  Future<void> loginWithFirebaseIdToken(String idToken) async {
+    if (idToken.trim().isEmpty) {
+      throw ApiException(401, 'FIREBASE_TOKEN_INVALID',
+          'Firebase verification failed. Sign in again');
+    }
+    final res = await api.post(
+      '/v1/auth/login/firebase',
+      body: {'idToken': idToken},
+      auth: false,
+    );
+    await api.setTokens(Map<String, dynamic>.from(res as Map));
+    await loadMe();
+  }
+
   Future<void> setPassword(String password) async {
     await api.post('/v1/auth/password', body: {'password': password});
   }

@@ -4,17 +4,19 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 /// Result of a real Firebase Phone Authentication sign-in.
 ///
-/// The Firebase ID token is intentionally not exposed. It is obtained only to
-/// confirm that a usable token exists for future Spring Boot integration.
+/// The ID token lives only in this short-lived in-memory value and is passed
+/// directly to the Spring Boot exchange endpoint. It is never persisted or
+/// logged by the app.
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
     required this.currentUserAvailable,
-    required this.idTokenAvailable,
+    required this.idToken,
   });
 
   final bool currentUserAvailable;
-  final bool idTokenAvailable;
+  final String idToken;
 
+  bool get idTokenAvailable => idToken.isNotEmpty;
   bool get isComplete => currentUserAvailable && idTokenAvailable;
 }
 
@@ -107,11 +109,18 @@ class FirebasePhoneOtpService implements PhoneOtpService {
       );
     }
 
-    // Obtain the token without returning, persisting or logging it.
+    // Keep the verified Firebase token in memory only until the backend
+    // exchange completes. It is never written to storage or logged.
     final idToken = await user.getIdToken(false);
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'id-token-unavailable',
+        message: 'Firebase did not return a usable ID token.',
+      );
+    }
     return FirebasePhoneOtpResult(
       currentUserAvailable: true,
-      idTokenAvailable: (idToken ?? '').isNotEmpty,
+      idToken: idToken,
     );
   }
 
@@ -155,6 +164,8 @@ String firebasePhoneOtpMessage(Object error) {
         return 'This number is already linked to another sign-in method.';
       case 'user-disabled':
         return 'This Firebase account is disabled. Contact support.';
+      case 'id-token-unavailable':
+        return 'Firebase verification did not return a usable token. Try again.';
       case 'app-not-authorized':
       case 'invalid-app-credential':
         return 'This app is not authorized for Firebase Phone Authentication.';

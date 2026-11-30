@@ -316,7 +316,9 @@ class _LoginScreenState extends State<LoginScreen> {
               c: C.green,
               align: TextAlign.center,
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const FirebasePhoneAuthScreen()),
+                MaterialPageRoute(
+                  builder: (_) => FirebasePhoneAuthScreen(state: widget.state),
+                ),
               ),
             ),
 
