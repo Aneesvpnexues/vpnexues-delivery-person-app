@@ -201,7 +201,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
           DTxt(
             v == null
                 ? 'Add your vehicle to start delivering'
-                : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : 'Pending approval'}',
+                : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : statusLabel(asString(me['status'], 'onboarding'))}',
             x: 20,
             y: 317,
             w: 372,

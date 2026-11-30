@@ -9,6 +9,16 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
+const int maxDocumentUploadBytes = 10 * 1024 * 1024;
+
+/// Keeps the UI limit in sync with Spring multipart and backend upload checks.
+String? documentImageError(int byteLength) {
+  if (byteLength > maxDocumentUploadBytes) {
+    return 'Choose an image of 10 MB or less';
+  }
+  return null;
+}
+
 class DocumentUploadScreen extends StatefulWidget {
   const DocumentUploadScreen({super.key, required this.state, required this.type, this.existing});
 
@@ -54,6 +64,12 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      final sizeError = documentImageError(bytes.length);
+      if (sizeError != null) {
+        if (!mounted) return;
+        setState(() => _error = sizeError);
+        return;
+      }
       final name = file.name.toLowerCase();
       if (!mounted) return;
       setState(() {
@@ -79,6 +95,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
+    final sizeError = _bytes == null ? null : documentImageError(_bytes!.length);
+    if (sizeError != null) return setState(() => _error = sizeError);
     if (_bytes == null) return setState(() => _error = 'Choose a photo of the document first');
     if (_needsConsent && !_consent) return setState(() => _error = 'Consent is required for e-KYC');
     setState(() {

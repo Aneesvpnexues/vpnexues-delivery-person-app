@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_startup.dart';
 import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
@@ -17,6 +18,9 @@ class AppState extends ChangeNotifier {
 
   bool booting = true;
   bool offline = false;
+  bool retrying = false;
+  bool firebaseReady = false;
+  String? firebaseNotice;
   Future<void>? _resuming;
   Map<String, dynamic>? partner;
   Map<String, dynamic> settings = {};
@@ -40,6 +44,47 @@ class AppState extends ChangeNotifier {
     partner = null;
     settings = {};
     unread = 0;
+  }
+
+  /// Records the non-fatal Firebase startup result for UI notice and gating.
+  void applyFirebaseStartup(FirebaseStartupResult result) {
+    firebaseReady = result.ready;
+    firebaseNotice = result.ready ? null : result.message;
+    notifyListeners();
+  }
+
+  void dismissFirebaseNotice() {
+    firebaseNotice = null;
+    notifyListeners();
+  }
+
+  /// Retries startup data after a network failure without discarding tokens.
+  Future<void> retryAfterOffline() async {
+    if (booting || retrying) return;
+    retrying = true;
+    notifyListeners();
+    try {
+      await api.flushPendingLogout();
+      await loadCities();
+      if (api.hasSession) {
+        await api.ensureFreshToken();
+        await loadMe();
+      }
+      offline = citiesFailed;
+    } on ApiException catch (e) {
+      if (_invalidSession(e)) {
+        await api.expireSession();
+        _clearSessionState();
+        offline = false;
+      } else {
+        offline = true;
+      }
+    } catch (_) {
+      offline = true;
+    } finally {
+      retrying = false;
+      notifyListeners();
+    }
   }
 
   Future<void> boot() async {

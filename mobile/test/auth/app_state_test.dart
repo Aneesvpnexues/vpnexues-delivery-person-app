@@ -186,4 +186,45 @@ void main() {
     expect(vault.pair?.refreshToken, 'refresh-resumed');
     expect(authHeaders.last, 'Bearer access-resumed');
   });
+
+  test('retryAfterOffline restores data without discarding stored tokens', () async {
+    final vault = MemoryVault(
+      pair: TokenPair(
+        accessToken: 'access-old',
+        refreshToken: 'refresh-old',
+        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+      ),
+    );
+    var online = false;
+    final state = await buildState(
+      vault,
+      MockClient((request) async {
+        if (!online) throw http.ClientException('offline');
+        final path = request.url.path;
+        if (path.endsWith('/v1/cities')) {
+          return http.Response('[{"id":1,"name":"Test City"}]', 200);
+        }
+        if (path.endsWith('/v1/me')) {
+          return jsonResponse(200, {'fullName': 'Reconnected Partner'});
+        }
+        if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+        if (path.endsWith('/v1/notifications')) {
+          return jsonResponse(200, {'unreadCount': 0});
+        }
+        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+      }),
+    );
+
+    await state.boot();
+    expect(state.offline, isTrue);
+    expect(state.api.refreshToken, 'refresh-old');
+
+    online = true;
+    await state.retryAfterOffline();
+
+    expect(state.offline, isFalse);
+    expect(state.name, 'Reconnected Partner');
+    expect(state.api.refreshToken, 'refresh-old');
+    expect(vault.pair?.refreshToken, 'refresh-old');
+  });
 }

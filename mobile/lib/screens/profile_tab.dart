@@ -59,17 +59,21 @@ class _ProfileTabState extends State<ProfileTab> {
     _load();
   }
 
-  static const _kyc = {
-    'verified': ('KYC verified', Color(0xFFDFEE91)),
-    'in_review': ('KYC in review', Color(0xFFFFE08A)),
-    'not_started': ('KYC not started', Color(0xFFFFD0C8)),
-    'rejected': ('KYC needs attention', Color(0xFFFFD0C8)),
+  static const _kycColors = {
+    'verified': Color(0xFFDFEE91),
+    'in_review': Color(0xFFFFE08A),
+    'not_started': Color(0xFFFFD0C8),
+    'rejected': Color(0xFFFFD0C8),
   };
 
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final kyc = _kyc[asString(me['kycStatus'], 'not_started')] ?? _kyc['not_started']!;
+    final kycStatus = asString(me['kycStatus'], 'not_started');
+    final kyc = (
+      kycStatusLabel(kycStatus),
+      _kycColors[kycStatus] ?? _kycColors['not_started']!,
+    );
     final primary = _methods.where((m) => asBool(m['isPrimary'])).toList();
     final method = primary.isNotEmpty ? primary.first : (_methods.isNotEmpty ? _methods.first : null);
     final methodText = method == null

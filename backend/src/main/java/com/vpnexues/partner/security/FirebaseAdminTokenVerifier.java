@@ -10,12 +10,13 @@ import com.google.firebase.auth.FirebaseToken;
 import com.google.firebase.auth.UserRecord;
 import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.config.FirebaseProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -30,23 +31,47 @@ import java.util.Set;
 @Service
 @ConditionalOnProperty(prefix = "app.firebase", name = "enabled", havingValue = "true")
 public class FirebaseAdminTokenVerifier implements FirebaseTokenVerifier {
+    private static final Logger log = LoggerFactory.getLogger(FirebaseAdminTokenVerifier.class);
+
     public static final String EXPECTED_PROJECT_ID = "vpnexues-otp-and-img-s";
     private static final String APP_NAME = "vpnexues-partner-api-firebase";
     private static final String EXPECTED_ISSUER = "https://securetoken.google.com/" + EXPECTED_PROJECT_ID;
     private static final Set<String> SUPPORTED_PHONE_PROVIDERS = Set.of("phone");
 
+    /** Null only when Firebase is enabled but ADC is unavailable; fail closed per request. */
     private final FirebaseAuth auth;
 
-    public FirebaseAdminTokenVerifier(AppProperties props) throws IOException {
-        this(props == null ? null : props.firebase(), createAdminAuth());
+    /**
+     * If ADC is unavailable the application still starts, but every Firebase
+     * exchange fails closed with a clean 503 instead of a bean-creation crash.
+     * Credential details are never logged.
+     */
+    public FirebaseAdminTokenVerifier(AppProperties props) {
+        this(props == null ? null : props.firebase(), createAdminAuthOrNull(), true);
     }
 
     /** Test seam: verifies token claims without initializing ADC. */
     FirebaseAdminTokenVerifier(FirebaseProperties config, FirebaseAuth auth) {
+        this(config, auth, false);
+    }
+
+    FirebaseAdminTokenVerifier(FirebaseProperties config, FirebaseAuth auth, boolean allowUnavailable) {
         if (config == null || !config.enabled() || !EXPECTED_PROJECT_ID.equals(config.projectId())) {
             throw new IllegalStateException("Firebase server verification is not configured for the approved project");
         }
-        this.auth = Objects.requireNonNull(auth, "auth");
+        if (auth == null && !allowUnavailable) {
+            throw new IllegalArgumentException("FirebaseAuth is required for claim verification");
+        }
+        this.auth = auth;
+    }
+
+    private static FirebaseAuth createAdminAuthOrNull() {
+        try {
+            return createAdminAuth();
+        } catch (IOException | IllegalStateException unavailable) {
+            log.warn("[firebase:audit] Admin SDK credentials unavailable; Firebase sign-in will return 503");
+            return null;
+        }
     }
 
     private static FirebaseAuth createAdminAuth() throws IOException {
@@ -65,6 +90,9 @@ public class FirebaseAdminTokenVerifier implements FirebaseTokenVerifier {
 
     @Override
     public FirebaseIdentity verify(String idToken) {
+        if (auth == null) {
+            throw new FirebaseVerificationException(FirebaseVerificationException.Reason.UNAVAILABLE);
+        }
         if (idToken == null || idToken.isBlank()) {
             throw new FirebaseVerificationException(FirebaseVerificationException.Reason.INVALID_TOKEN);
         }

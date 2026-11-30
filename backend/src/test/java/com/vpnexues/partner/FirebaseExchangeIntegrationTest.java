@@ -5,9 +5,15 @@ import com.vpnexues.partner.security.FirebaseIdentity;
 import com.vpnexues.partner.security.FirebaseTokenVerifier;
 import com.vpnexues.partner.security.FirebaseVerificationException;
 import com.vpnexues.partner.security.JwtService;
+import com.vpnexues.partner.service.AuthService;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -85,6 +91,23 @@ class FirebaseExchangeIntegrationTest {
 
     @MockitoBean FirebaseTokenVerifier verifier;
 
+    private final ListAppender<ILoggingEvent> auditAppender = new ListAppender<>();
+
+    @BeforeEach
+    void attachAuditAppender() {
+        auditAppender.list.clear();
+        auditAppender.start();
+        ((ch.qos.logback.classic.Logger) LoggerFactory.getLogger(AuthService.class))
+                .addAppender(auditAppender);
+    }
+
+    @AfterEach
+    void detachAuditAppender() {
+        ((ch.qos.logback.classic.Logger) LoggerFactory.getLogger(AuthService.class))
+                .detachAppender(auditAppender);
+        auditAppender.stop();
+    }
+
     @Test
     void approvedPartnerGetsExistingBackendSession() {
         String phone = "+919810000001";
@@ -96,6 +119,27 @@ class FirebaseExchangeIntegrationTest {
         assertEquals(200, response.getStatusCode().value());
         assertSession(response, partnerId);
         assertFalse(String.valueOf(response.getBody()).contains(ID_TOKEN), "Firebase token must not be echoed");
+    }
+
+    @Test
+    void auditLogsContainOutcomeButNeverTokens() {
+        String phone = "+919810000011";
+        partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> response = exchange(Map.of("idToken", ID_TOKEN));
+        Map<?, ?> body = response.getBody();
+        assertNotNull(body);
+        String access = String.valueOf(body.get("accessToken"));
+        String refresh = String.valueOf(body.get("refreshToken"));
+        String logs = auditAppender.list.stream()
+                .map(ILoggingEvent::getFormattedMessage)
+                .reduce("", (a, b) -> a + "\n" + b);
+
+        assertTrue(logs.contains("[firebase:audit] exchange outcome=success"));
+        assertFalse(logs.contains(ID_TOKEN));
+        assertFalse(logs.contains(access));
+        assertFalse(logs.contains(refresh));
     }
 
     @Test
@@ -178,6 +222,97 @@ class FirebaseExchangeIntegrationTest {
     @Test
     void missingIdTokenIsRejected() {
         assertError(400, "VALIDATION_FAILED", Map.of());
+    }
+
+    @Test
+    void nonPhoneSignInProviderIsRejected() {
+        String phone = "+919810000009";
+        partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN))
+                .thenReturn(new FirebaseIdentity("uid-password", phone, "password"));
+
+        assertError(401, "FIREBASE_TOKEN_INVALID");
+        assertEquals(0, countSessionsForPhone(phone));
+    }
+
+    @Test
+    void failedExchangeDoesNotCreateASession() {
+        int before = countSessions();
+        when(verifier.verify(ID_TOKEN))
+                .thenThrow(rejection(FirebaseVerificationException.Reason.EXPIRED));
+
+        assertError(401, "FIREBASE_TOKEN_INVALID");
+        assertEquals(before, countSessions());
+    }
+
+    @Test
+    void issuedSessionCanRefreshAndLogout() {
+        String phone = "+919810000010";
+        String partnerId = partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> response = exchange(Map.of("idToken", ID_TOKEN));
+        assertEquals(200, response.getStatusCode().value());
+        Map<?, ?> tokens = response.getBody();
+        assertNotNull(tokens);
+        String access = String.valueOf(tokens.get("accessToken"));
+        String refresh = String.valueOf(tokens.get("refreshToken"));
+
+        assertEquals(200, get("/v1/me", access).getStatusCode().value());
+        assertEquals(401, get("/v1/me", null).getStatusCode().value());
+
+        ResponseEntity<Map> refreshed =
+                post("/v1/auth/refresh", Map.of("refreshToken", refresh), null);
+        assertEquals(200, refreshed.getStatusCode().value());
+        assertSession(refreshed, partnerId);
+        Map<?, ?> rotatedTokens = refreshed.getBody();
+        assertNotNull(rotatedTokens);
+        String rotated = String.valueOf(rotatedTokens.get("refreshToken"));
+
+        assertEquals(200, post("/v1/auth/logout",
+                Map.of("refreshToken", rotated), null).getStatusCode().value());
+        assertEquals(401, post("/v1/auth/refresh",
+                Map.of("refreshToken", rotated), null).getStatusCode().value());
+    }
+
+    @Test
+    void unknownEndpointIsDeniedByDefault() {
+        ResponseEntity<Map> response = rest.getForEntity("/unknown", Map.class);
+        assertEquals(401, response.getStatusCode().value());
+    }
+
+    private int sessionCount(String phone) {
+        Object id = jdbc.queryForObject("SELECT id FROM partners WHERE phone = ? LIMIT 1", Object.class, phone);
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM sessions WHERE partner_id = ?::uuid", Integer.class, String.valueOf(id));
+        return count == null ? 0 : count;
+    }
+
+    private int countSessionsForPhone(String phone) {
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM sessions s JOIN partners p ON p.id = s.partner_id WHERE p.phone = ?",
+                Integer.class, phone);
+        return count == null ? 0 : count;
+    }
+
+    private int countSessions() {
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM sessions", Integer.class);
+        return count == null ? 0 : count;
+    }
+
+    private ResponseEntity<Map> get(String path, String bearer) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
+        if (bearer != null) headers.setBearerAuth(bearer);
+        return rest.exchange(path, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
+    }
+
+    private ResponseEntity<Map> post(String path, Object body, String bearer) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
+        if (bearer != null) headers.setBearerAuth(bearer);
+        return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
     }
 
     private ResponseEntity<Map> exchange(Object body) {

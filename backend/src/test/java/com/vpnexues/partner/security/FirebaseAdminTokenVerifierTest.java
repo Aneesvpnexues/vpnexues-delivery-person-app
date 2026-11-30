@@ -120,6 +120,28 @@ class FirebaseAdminTokenVerifierTest {
                 assertThrows(FirebaseVerificationException.class, () -> verifier.verify("  ")).reason());
     }
 
+    @Test
+    void missingAdcFailsClosedWithUnavailableReason() {
+        FirebaseAdminTokenVerifier degraded =
+                new FirebaseAdminTokenVerifier(new FirebaseProperties(true, PROJECT), null, true);
+
+        assertEquals(FirebaseVerificationException.Reason.UNAVAILABLE,
+                assertThrows(FirebaseVerificationException.class, () -> degraded.verify(TOKEN)).reason());
+    }
+
+    @Test
+    void testSeamStillRequiresAnAuthImplementation() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new FirebaseAdminTokenVerifier(new FirebaseProperties(true, PROJECT), null));
+    }
+
+    @Test
+    void unexpectedFirebaseProjectConfigurationIsRejected() {
+        assertThrows(IllegalStateException.class,
+                () -> new FirebaseAdminTokenVerifier(
+                        new FirebaseProperties(true, "another-project"), auth));
+    }
+
     private static FirebaseAuthException authError(AuthErrorCode code) {
         return new FirebaseAuthException(
                 ErrorCode.INVALID_ARGUMENT, "synthetic failure", null, null, code);

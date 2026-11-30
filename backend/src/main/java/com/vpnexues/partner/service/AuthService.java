@@ -8,6 +8,7 @@ import com.vpnexues.partner.common.Db;
 import com.vpnexues.partner.common.Json;
 import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.security.CurrentUser;
+import com.vpnexues.partner.security.FirebaseExchangeLimiter;
 import com.vpnexues.partner.security.FirebaseIdentity;
 import com.vpnexues.partner.security.FirebaseTokenVerifier;
 import com.vpnexues.partner.security.FirebaseVerificationException;
@@ -37,10 +38,12 @@ public class AuthService {
     private final PasswordEncoder encoder;
     private final ObjectMapper mapper;
     private final FirebaseTokenVerifier firebaseVerifier;
+    private final FirebaseExchangeLimiter firebaseExchangeLimiter;
     private final String dummyHash;
 
     public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder,
-                       ObjectMapper mapper, FirebaseTokenVerifier firebaseVerifier) {
+                       ObjectMapper mapper, FirebaseTokenVerifier firebaseVerifier,
+                       FirebaseExchangeLimiter firebaseExchangeLimiter) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
@@ -48,6 +51,7 @@ public class AuthService {
         this.encoder = encoder;
         this.mapper = mapper;
         this.firebaseVerifier = firebaseVerifier;
+        this.firebaseExchangeLimiter = firebaseExchangeLimiter;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
 
@@ -271,12 +275,20 @@ public class AuthService {
      */
     public Map<String, Object> loginWithFirebaseIdToken(String idToken) {
         try {
-            return issueTokensForFirebaseIdentity(firebaseVerifier.verify(idToken));
+            // Process-local only. A distributed limit needs shared infrastructure.
+            firebaseExchangeLimiter.check(idToken);
+            Map<String, Object> tokens = issueTokensForFirebaseIdentity(firebaseVerifier.verify(idToken));
+            log.info("[firebase:audit] exchange outcome=success provider=phone");
+            return tokens;
         } catch (FirebaseVerificationException e) {
+            log.warn("[firebase:audit] exchange outcome=rejected reason={}", e.reason());
             if (e.reason() == FirebaseVerificationException.Reason.UNAVAILABLE) {
                 throw new ApiException(503, "FIREBASE_AUTH_UNAVAILABLE", "Firebase sign-in is not available");
             }
             throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
+        } catch (ApiException e) {
+            log.warn("[firebase:audit] exchange outcome=rejected code={}", e.code());
+            throw e;
         }
     }
 

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -13,11 +12,7 @@ enum _Step { phone, code, signedIn }
 /// Firebase Phone OTP flow that exchanges the verified Firebase identity for
 /// the existing Spring Boot partner session before navigating onwards.
 class FirebasePhoneAuthScreen extends StatefulWidget {
-  const FirebasePhoneAuthScreen({
-    super.key,
-    required this.state,
-    this.service,
-  });
+  const FirebasePhoneAuthScreen({super.key, required this.state, this.service});
 
   final AppState state;
   final PhoneOtpService? service;
@@ -44,7 +39,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   String? _status;
   String? _verificationId;
   int? _resendToken;
-  FirebasePhoneOtpResult? _result;
+  bool _sendLocked = false;
+  bool _verifyLocked = false;
+  bool _exchangeLocked = false;
   int _wait = 30;
   Timer? _timer;
 
@@ -88,9 +85,11 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   }
 
   Future<void> _sendCode({bool resend = false}) async {
-    if (_busy) return;
+    if (_busy || _sendLocked) return;
+    _sendLocked = true;
     final digits = _digits;
     if (digits.length != 10) {
+      _sendLocked = false;
       setState(() => _error = 'Enter your 10-digit mobile number');
       return;
     }
@@ -139,6 +138,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {
+      _sendLocked = false;
       if (mounted && _step != _Step.signedIn) {
         setState(() => _busy = false);
       }
@@ -146,14 +146,17 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   }
 
   Future<void> _verifyCode() async {
-    if (_busy) return;
+    if (_busy || _verifyLocked) return;
+    _verifyLocked = true;
     final verificationId = _verificationId;
     if (verificationId == null || verificationId.isEmpty) {
+      _verifyLocked = false;
       setState(() => _error = 'Request a Firebase code first');
       return;
     }
     final code = _otp.map((c) => c.text).join();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      _verifyLocked = false;
       setState(() => _error = 'Enter all 6 digits');
       return;
     }
@@ -169,6 +172,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {
+      _verifyLocked = false;
       if (mounted && _step != _Step.signedIn) {
         setState(() => _busy = false);
       }
@@ -192,13 +196,13 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       });
       return;
     }
-    _result = result;
     unawaited(_exchange(result.idToken));
   }
 
   /// Navigates only after the backend has issued and stored a partner session.
   Future<void> _exchange(String idToken) async {
-    if (!mounted) return;
+    if (!mounted || _exchangeLocked) return;
+    _exchangeLocked = true;
     setState(() {
       _step = _Step.signedIn;
       _busy = true;
@@ -212,6 +216,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       try {
         await _service.signOut();
       } catch (_) {}
+      _clearExchangeToken();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -220,15 +225,33 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
+      // The Firebase token is short-lived and must not survive a failed
+      // backend exchange. A retry requires a fresh verification.
+      _clearExchangeToken();
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e is ApiException
-            ? e.message
-            : 'Could not complete Firebase sign-in. Please try again.';
+        _error = firebaseSignInMessage(e);
         _status = null;
       });
+    } finally {
+      _exchangeLocked = false;
+      if (mounted && _step != _Step.signedIn) {
+        setState(() => _busy = false);
+      }
     }
+  }
+
+  void _clearExchangeToken() {
+    _verificationId = null;
+    _resendToken = null;
+    _clearCode();
+  }
+
+  Future<void> _retryWithNewCode() async {
+    if (_busy || _exchangeLocked) return;
+    _backToPhone();
+    await _sendCode();
   }
 
   void _backToPhone() {
@@ -238,7 +261,6 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _error = null;
       _status = null;
       _wait = 30;
-      _result = null;
       _clearCode();
     });
   }
@@ -255,7 +277,6 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
         _clearCode();
         _verificationId = null;
         _resendToken = null;
-        _result = null;
         _wait = 30;
         _error = null;
         _status = null;
@@ -725,8 +746,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       top: 192,
       child: Icon(Icons.check_circle_outline, size: 36, color: Colors.white),
     ),
-    const DTxt(
-      'Firebase sign-in complete',
+    DTxt(
+      _error == null ? 'Firebase sign-in complete' : 'Partner sign-in failed',
       x: 20,
       y: 294,
       w: 372,
@@ -738,7 +759,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     DTxt(
       _error == null
           ? 'Signing in to your partner account.'
-          : 'Firebase verification succeeded.',
+          : 'Firebase verification succeeded. Check the message below.',
       x: 20,
       y: 334,
       w: 372,
@@ -754,9 +775,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       w: 372,
       h: 70,
       r: 18,
-      bg: _error == null
-          ? const Color(0xFFE5F4E9)
-          : const Color(0xFFFFECEC),
+      bg: _error == null ? const Color(0xFFE5F4E9) : const Color(0xFFFFECEC),
       border: Border.all(
         color: _error == null
             ? const Color(0xFFC4E7CE)
@@ -788,21 +807,22 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       label: _busy
           ? 'SIGNING IN…'
           : _error == null
-              ? 'SIGN OUT OF FIREBASE'
-              : 'TRY AGAIN',
+          ? 'SIGN OUT OF FIREBASE'
+          : 'REQUEST A NEW CODE',
       onTap: _busy
           ? null
           : _error == null
-              ? _signOut
-              : () {
-                  final token = _result?.idToken;
-                  if (token != null) unawaited(_exchange(token));
-                },
+          ? _signOut
+          : _retryWithNewCode,
     ),
     OutlineButton(
       y: 620,
       label: _error == null ? 'CANCEL' : 'SIGN OUT OF FIREBASE',
-      onTap: _busy ? null : _error == null ? _backToPhone : _signOut,
+      onTap: _busy
+          ? null
+          : _error == null
+          ? _backToPhone
+          : _signOut,
     ),
     const DTxt(
       'Partner access opens only after the server verifies your identity.',

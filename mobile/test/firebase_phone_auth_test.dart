@@ -22,7 +22,10 @@ class FakePhoneOtpService implements PhoneOtpService {
   bool failSignOut = false;
   String? sendError;
   String? lastPhone;
+  Duration sendDelay = Duration.zero;
+  Duration verifyDelay = Duration.zero;
   int sendCount = 0;
+  int verifyCount = 0;
   int signOutCount = 0;
 
   @override
@@ -39,6 +42,7 @@ class FakePhoneOtpService implements PhoneOtpService {
   }) async {
     sendCount += 1;
     lastPhone = phoneNumber;
+    if (sendDelay > Duration.zero) await Future<void>.delayed(sendDelay);
     if (sendError != null) {
       onError(sendError!);
       return;
@@ -56,6 +60,8 @@ class FakePhoneOtpService implements PhoneOtpService {
     String verificationId,
     String smsCode,
   ) async {
+    verifyCount += 1;
+    if (verifyDelay > Duration.zero) await Future<void>.delayed(verifyDelay);
     signedIn = true;
     return _result();
   }
@@ -68,15 +74,12 @@ class FakePhoneOtpService implements PhoneOtpService {
   }
 
   FirebasePhoneOtpResult _result() => const FirebasePhoneOtpResult(
-        currentUserAvailable: true,
-        idToken: _syntheticToken,
-      );
+    currentUserAvailable: true,
+    idToken: _syntheticToken,
+  );
 }
 
-Future<AppState> buildState(
-  http.Client client, {
-  MemoryVault? vault,
-}) async {
+Future<AppState> buildState(http.Client client, {MemoryVault? vault}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   return AppState(
@@ -164,18 +167,109 @@ void main() {
     expect(firebasePhoneOtpMessage(StateError('nope')), contains('failed'));
   });
 
+  test('maps backend 401/403/429/503/network errors safely', () {
+    expect(
+      firebaseSignInMessage(
+        ApiException(401, 'FIREBASE_TOKEN_INVALID', 'raw detail'),
+      ),
+      contains('Request a new code'),
+    );
+    expect(
+      firebaseSignInMessage(
+        ApiException(403, 'PARTNER_IDENTITY_AMBIGUOUS', 'raw detail'),
+      ),
+      contains('more than one partner'),
+    );
+    expect(
+      firebaseSignInMessage(
+        ApiException(429, 'FIREBASE_EXCHANGE_TOO_MANY', 'raw detail'),
+      ),
+      contains('wait a moment'),
+    );
+    expect(
+      firebaseSignInMessage(
+        ApiException(503, 'FIREBASE_AUTH_UNAVAILABLE', 'raw detail'),
+      ),
+      contains('temporarily unavailable'),
+    );
+    expect(
+      firebaseSignInMessage(ApiException(0, 'NETWORK', 'raw detail')),
+      contains('Check your connection'),
+    );
+    for (final message in [
+      firebaseSignInMessage(
+        ApiException(401, 'FIREBASE_TOKEN_INVALID', 'raw detail'),
+      ),
+      firebaseSignInMessage(
+        ApiException(403, 'PARTNER_IDENTITY_AMBIGUOUS', 'raw detail'),
+      ),
+      firebaseSignInMessage(
+        ApiException(429, 'FIREBASE_EXCHANGE_TOO_MANY', 'raw detail'),
+      ),
+    ]) {
+      expect(message, isNot(contains('raw detail')));
+    }
+  });
+
+  test('debug network errors explain unusable Android addresses', () {
+    const generic =
+        'Cannot reach the server. Check your connection and try again.';
+    final loopback = firebaseNetworkMessage(
+      platform: TargetPlatform.android,
+      baseUrl: 'http://127.0.0.1:8080',
+      debug: true,
+    );
+    expect(loopback, contains('Check your connection'));
+    expect(loopback, contains('points to the phone itself'));
+
+    final emulator = firebaseNetworkMessage(
+      platform: TargetPlatform.android,
+      baseUrl: 'http://10.0.2.2:8080',
+      debug: true,
+    );
+    expect(emulator, contains('Android emulator'));
+    expect(emulator, contains('physical phone'));
+
+    expect(
+      firebaseNetworkMessage(
+        platform: TargetPlatform.android,
+        baseUrl: 'http://192.168.21.3:8080',
+        debug: true,
+      ),
+      generic,
+    );
+    expect(
+      firebaseNetworkMessage(
+        platform: TargetPlatform.android,
+        baseUrl: 'http://127.0.0.1:8080',
+        debug: false,
+      ),
+      generic,
+    );
+    expect(
+      firebaseNetworkMessage(
+        platform: TargetPlatform.windows,
+        baseUrl: 'http://127.0.0.1:8080',
+        debug: true,
+      ),
+      generic,
+    );
+  });
+
   testWidgets('successful backend exchange opens the protected app', (
     tester,
   ) async {
     final service = FakePhoneOtpService();
     final exchangeRequests = <http.Request>[];
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/login/firebase') {
-        exchangeRequests.add(request);
-        return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
-      }
-      return partnerResponse(request.url.path);
-    }));
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          exchangeRequests.add(request);
+          return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
 
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
@@ -205,18 +299,19 @@ void main() {
     tester,
   ) async {
     final service = FakePhoneOtpService();
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/login/firebase') {
-        return jsonResponse(403, {
-          'error': {
-            'code': 'PARTNER_NOT_LINKED',
-            'message':
-                'No approved delivery partner is linked to this verified phone number',
-          },
-        });
-      }
-      return partnerResponse(request.url.path);
-    }));
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          return jsonResponse(403, {
+            'error': {
+              'code': 'PARTNER_NOT_LINKED',
+              'message': 'No approved delivery partner is linked to this verified phone number',
+            },
+          });
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
 
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
@@ -245,12 +340,17 @@ void main() {
     tester,
   ) async {
     final autoService = FakePhoneOtpService()..autoSignIn = true;
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/login/firebase') {
-        return jsonResponse(200, tokenResponse('access-auto', 'refresh-auto'));
-      }
-      return partnerResponse(request.url.path);
-    }));
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          return jsonResponse(
+            200,
+            tokenResponse('access-auto', 'refresh-auto'),
+          );
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
 
     await tester.pumpWidget(harness(state, autoService));
     await tester.tap(find.text('ROOT SCREEN'));
@@ -269,12 +369,17 @@ void main() {
     tester,
   ) async {
     final service = FakePhoneOtpService()..failSignOut = true;
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/login/firebase') {
-        return jsonResponse(200, tokenResponse('access-fail', 'refresh-fail'));
-      }
-      return partnerResponse(request.url.path);
-    }));
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          return jsonResponse(
+            200,
+            tokenResponse('access-fail', 'refresh-fail'),
+          );
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
 
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
@@ -297,10 +402,12 @@ void main() {
     var exchangeCalls = 0;
     final failingService = FakePhoneOtpService()
       ..sendError = 'Phone sign-in is not enabled in Firebase Console.';
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/login/firebase') exchangeCalls += 1;
-      return partnerResponse(request.url.path);
-    }));
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') exchangeCalls += 1;
+        return partnerResponse(request.url.path);
+      }),
+    );
 
     await tester.pumpWidget(harness(state, failingService));
     await tester.tap(find.text('ROOT SCREEN'));
@@ -315,5 +422,137 @@ void main() {
     );
     expect(exchangeCalls, 0);
     expect(state.loggedIn, isFalse);
+  });
+
+  testWidgets('duplicate taps cannot start a second send or verify', (
+    tester,
+  ) async {
+    final service = FakePhoneOtpService()
+      ..sendDelay = const Duration(milliseconds: 80)
+      ..verifyDelay = const Duration(milliseconds: 80);
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
+
+    await tester.pumpWidget(harness(state, service));
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).first, '1234567890');
+
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await tester.pump();
+    await tester.tap(find.text('SENDING…'));
+    await settle(tester);
+    expect(service.sendCount, 1);
+
+    await enterCode(tester);
+    await tester.tap(find.text('VERIFY & SIGN IN'));
+    await tester.pump();
+    await tester.tap(find.text('VERIFYING…'));
+    await settle(tester);
+
+    expect(service.verifyCount, 1);
+    expect(state.loggedIn, isTrue);
+  });
+
+  Future<void> expectExchangeFailure(
+    WidgetTester tester,
+    int status,
+    String code,
+    String expectedMessage,
+  ) async {
+    final service = FakePhoneOtpService();
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          return jsonResponse(status, {
+            'error': {'code': code, 'message': 'raw backend detail'},
+          });
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
+
+    await tester.pumpWidget(harness(state, service));
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await settle(tester);
+    await enterCode(tester);
+    await tester.tap(find.text('VERIFY & SIGN IN'));
+    await settle(tester);
+
+    expect(state.loggedIn, isFalse);
+    expect(state.api.accessToken, isNull);
+    expect(find.text('ROOT SCREEN'), findsNothing);
+    expect(find.textContaining(expectedMessage), findsWidgets);
+    expect(find.textContaining('raw backend detail'), findsNothing);
+  }
+
+  testWidgets('429 exchange failure stays outside the app', (tester) async {
+    await expectExchangeFailure(
+      tester,
+      429,
+      'FIREBASE_EXCHANGE_TOO_MANY',
+      'wait a moment',
+    );
+  });
+
+  testWidgets('503 exchange failure stays outside the app', (tester) async {
+    await expectExchangeFailure(
+      tester,
+      503,
+      'FIREBASE_AUTH_UNAVAILABLE',
+      'temporarily unavailable',
+    );
+  });
+
+  testWidgets('failed exchange requires a fresh Firebase verification', (
+    tester,
+  ) async {
+    final service = FakePhoneOtpService();
+    var exchangeCalls = 0;
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') {
+          exchangeCalls++;
+          return jsonResponse(500, {
+            'error': {'code': 'SERVER', 'message': 'Internal error'},
+          });
+        }
+        return partnerResponse(request.url.path);
+      }),
+    );
+
+    await tester.pumpWidget(harness(state, service));
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await settle(tester);
+    await enterCode(tester);
+    await tester.tap(find.text('VERIFY & SIGN IN'));
+    await settle(tester);
+
+    expect(exchangeCalls, 1);
+    expect(state.loggedIn, isFalse);
+    expect(find.text('REQUEST A NEW CODE'), findsOneWidget);
+
+    await tester.tap(find.text('REQUEST A NEW CODE'));
+    await settle(tester);
+
+    expect(service.sendCount, 2);
+    expect(exchangeCalls, 1, reason: 'no stale Firebase token may be replayed');
+
+    await enterCode(tester);
+    await tester.tap(find.text('VERIFY & SIGN IN'));
+    await settle(tester);
+    expect(exchangeCalls, 2);
   });
 }

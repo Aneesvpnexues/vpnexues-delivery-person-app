@@ -31,13 +31,15 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final state = AppState(ApiClient(prefs));
 
-    await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(),
-      home: LoginScreen(state: state),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: LoginScreen(state: state),
+      ),
+    );
 
-    expect(find.text('Welcome back.'), findsOneWidget);
-    expect(find.text('LOG IN'), findsOneWidget);
+    expect(find.text('Welcome back!'), findsOneWidget);
+    expect(find.text('LOG IN →'), findsOneWidget);
     expect(find.text('Mobile number'), findsOneWidget);
   });
 }

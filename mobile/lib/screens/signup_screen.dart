@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api_client.dart';
@@ -28,6 +29,8 @@ class _SignupScreenState extends State<SignupScreen> {
   String _vehicle = 'Motorbike';
   bool _agree = true;
   bool _busy = false;
+  bool _submitting = false;
+  String? _error;
 
   static const vehicles = [
     ('Motorbike', 'motorbike', 20.0, 89.0),
@@ -91,33 +94,50 @@ class _SignupScreenState extends State<SignupScreen> {
     });
   }
 
+  void _showError(String message) {
+    if (!mounted) return;
+    setState(() => _error = message);
+    showToast(context, message);
+  }
+
   Future<void> _sendOtp() async {
-    final name = _name.text.trim();
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    if (name.length < 2) {
-      showToast(context, 'Enter your full name as on Aadhaar');
-      return;
-    }
-    if (phone.length < 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
-      return;
-    }
-    if (_cityId == null) {
-      showToast(context, 'Choose your city');
-      return;
-    }
-    if (!_agree) {
-      showToast(context, 'Please accept the partner terms to continue');
-      return;
-    }
-    setState(() => _busy = true);
+    if (_busy || _submitting) return;
+    _submitting = true;
     try {
+      final name = _name.text.trim();
+      final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
+      // Mirror AuthService.signupStart validation so invalid input is caught
+      // before an OTP is issued.
+      if (name.length < 2 || name.length > 80) {
+        _showError('Enter your full name (2–80 characters) as on Aadhaar');
+        return;
+      }
+      if (!RegExp(r'^[6-9]\d{9}$').hasMatch(phone)) {
+        _showError('Enter a 10-digit mobile number starting with 6–9');
+        return;
+      }
+      if (_cityId == null) {
+        _showError('Choose your city');
+        return;
+      }
+      if (!_agree) {
+        _showError('Please accept the partner terms to continue');
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _busy = true;
+          _error = null;
+        });
+      }
+      final vehicle = vehicles.firstWhere((v) => v.$1 == _vehicle).$2;
+      final referral = _ref.text.trim();
       final res = await widget.state.signupStart(
         fullName: name,
         phone: phone,
         cityId: _cityId!,
-        vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-        referralCode: _ref.text,
+        vehicleType: vehicle,
+        referralCode: referral,
       );
       if (!mounted) return;
       Navigator.of(context).push(MaterialPageRoute(
@@ -130,15 +150,17 @@ class _SignupScreenState extends State<SignupScreen> {
             fullName: name,
             phone: phone,
             cityId: _cityId!,
-            vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-            referralCode: _ref.text,
+            vehicleType: vehicle,
+            referralCode: referral,
           ),
         ),
       ));
-    } catch (e) {
-      if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not send the code');
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Could not send the code. Check your connection and retry.');
     } finally {
+      _submitting = false;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -151,6 +173,7 @@ class _SignupScreenState extends State<SignupScreen> {
     required String hint,
     TextInputType? keyboard,
     int? maxLength,
+    List<TextInputFormatter>? inputFormatters,
     String? iconAsset,
   }) {
     return Positioned(
@@ -166,6 +189,7 @@ class _SignupScreenState extends State<SignupScreen> {
               controller: controller,
               keyboardType: keyboard,
               maxLength: maxLength,
+              inputFormatters: inputFormatters,
               cursorColor: C.green,
               style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
               decoration: InputDecoration(
@@ -230,6 +254,7 @@ class _SignupScreenState extends State<SignupScreen> {
               width: 320,
               controller: _name,
               hint: 'As printed on your Aadhaar',
+              maxLength: 80,
               iconAsset: 'assets/ui/user.svg',
             ),
 
@@ -237,7 +262,16 @@ class _SignupScreenState extends State<SignupScreen> {
             DBox(x: 20, y: 369, w: 372, h: 55, r: 16, bg: Colors.white, border: Border.all(color: C.green, width: 1.5)),
             const DTxt('+91', x: 37, y: 386, w: 38, s: 16, wt: FontWeight.w600, lh: 22.4),
             const DBox(x: 74.5, y: 386, w: 1, h: 21, bg: C.line),
-            _input(left: 87, top: 375, width: 260, controller: _mobile, hint: '10-digit number', keyboard: TextInputType.phone, maxLength: 11),
+            _input(
+              left: 87,
+              top: 375,
+              width: 260,
+              controller: _mobile,
+              hint: '10-digit number',
+              keyboard: TextInputType.phone,
+              maxLength: 10,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            ),
             const DTxt('We will send a 6-digit OTP to this number.', x: 20, y: 433, w: 372, s: 12, wt: FontWeight.w500, lh: 16.8, c: C.muted),
 
             const DTxt('City', x: 20, y: 466, w: 372, wt: FontWeight.w600, lh: 18.2),
@@ -357,6 +391,18 @@ class _SignupScreenState extends State<SignupScreen> {
               label: _busy ? 'SENDING…' : 'SEND OTP',
               onTap: _busy ? null : _sendOtp,
             ),
+            if (_error != null)
+              DTxt(
+                _error!,
+                x: 20,
+                y: 866,
+                w: 372,
+                s: 12,
+                wt: FontWeight.w600,
+                lh: 16.8,
+                c: C.danger,
+                maxLines: 2,
+              ),
             DTxt(
               'Already a partner? Log in',
               x: 20,

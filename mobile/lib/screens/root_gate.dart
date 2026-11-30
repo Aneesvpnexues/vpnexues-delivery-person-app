@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -16,99 +20,611 @@ class RootGate extends StatelessWidget {
     return AnimatedBuilder(
       animation: state,
       builder: (context, _) {
-        if (state.booting) return const SplashScreen(loading: true);
-        if (!state.loggedIn) return SplashScreen(state: state);
-        return HomeShell(state: state);
+        final Widget content;
+        if (state.booting) {
+          content = const SplashScreen(loading: true);
+        } else if (!state.loggedIn) {
+          content = SplashScreen(state: state);
+        } else {
+          content = HomeShell(state: state);
+        }
+        if (!state.offline && state.firebaseNotice == null) return content;
+        return Stack(
+          children: [
+            content,
+            _StatusBanner(state: state),
+          ],
+        );
       },
     );
   }
 }
 
-class SplashScreen extends StatelessWidget {
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 12,
+      child: SafeArea(
+        top: false,
+        child: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(14),
+          color: const Color(0xFF1E352A),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.cloud_off_outlined,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    state.offline
+                        ? 'You are offline. Your saved session is safe.'
+                        : state.firebaseNotice ?? '',
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                if (state.offline)
+                  TextButton(
+                    onPressed: state.retrying
+                        ? null
+                        : () => state.retryAfterOffline(),
+                    child: Text(
+                      state.retrying ? 'RETRYING' : 'RETRY',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFD8F27B),
+                      ),
+                    ),
+                  )
+                else
+                  TextButton(
+                    onPressed: state.dismissFirebaseNotice,
+                    child: const Text(
+                      'OK',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFD8F27B),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key, this.state, this.loading = false});
 
   final AppState? state;
   final bool loading;
 
   @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _intro;
+  late final AnimationController _deliveryMotion;
+  late final Image _hero;
+
+  ModalRoute<dynamic>? _route;
+  bool _introStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _intro = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    _deliveryMotion = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 6),
+    );
+    _hero = Image.asset(
+      'assets/vpnexues_delivery_hero.png',
+      key: const Key('delivery-rider-art'),
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+    );
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // ModalRoute.of keeps this State dependent on route status changes, so
+    // didChangeDependencies runs when this screen is covered or revealed.
+    _route = ModalRoute.of(context);
+    if (!_introStarted) {
+      _introStarted = true;
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _intro.value = 1;
+        _deliveryMotion.value = .5;
+      } else {
+        _intro.forward(from: 0);
+        _deliveryMotion.repeat(reverse: true);
+      }
+    }
+    _syncPlayback();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncPlayback();
+  }
+
+  void _syncPlayback() {
+    if (!mounted) return;
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduced) {
+      _intro.stop();
+      _deliveryMotion.stop();
+      _intro.value = 1;
+      _deliveryMotion.value = .5;
+      return;
+    }
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final onScreen =
+        (_route?.isCurrent ?? true) &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+    if (!onScreen) {
+      _intro.stop();
+      _deliveryMotion.stop();
+      return;
+    }
+    if (_intro.value < 1 && !_intro.isAnimating) {
+      _intro.forward();
+    }
+    if (!_deliveryMotion.isAnimating) {
+      _deliveryMotion.repeat(reverse: true);
+    }
+  }
+
+  double _section(double begin, double end) {
+    final raw = ((_intro.value - begin) / (end - begin)).clamp(0.0, 1.0);
+    return Curves.easeOutCubic.transform(raw.toDouble());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _intro.dispose();
+    _deliveryMotion.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    void openSignup() {
+      final current = widget.state;
+      if (current == null) return;
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => SignupScreen(state: current)));
+    }
+
+    void openLogin() {
+      final current = widget.state;
+      if (current == null) return;
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => LoginScreen(state: current)));
+    }
+
     return Scaffold(
-      body: DesignCanvas(
-        child: Stack(
-          children: [
-            const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
-            const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
-            const DSvg('assets/leaf-deco.svg', x: 358, y: 90, w: 60, h: 90),
-            const CornerLeaves(),
-            const Logo(x: 48, y: 56, s: 68),
-            const DTxt('VP NEXUES', x: 134, y: 57.7, w: 240, s: 30, wt: FontWeight.w700, lh: 40.3, c: C.green),
-            Positioned(
-              left: 136,
-              top: 102,
-              width: 132,
-              height: 20,
-              child: Container(
-                decoration: BoxDecoration(color: const Color(0xFFFFCD24), borderRadius: BorderRadius.circular(12)),
-                alignment: Alignment.center,
-                child: const Text(
-                  'Delivery partner app',
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A3E34)),
+      backgroundColor: const Color(0xFFF7FBF3),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = constraints.maxWidth < 360 ? 16.0 : 24.0;
+            final contentWidth = math.min(
+              constraints.maxWidth - horizontal * 2,
+              460.0,
+            );
+            final heroHeight = math.max(
+              225.0,
+              math.min(contentWidth * .98, constraints.maxHeight * .40),
+            );
+            final actionGap = math.max(
+              18.0,
+              math.min(26.0, constraints.maxHeight * .03),
+            );
+
+            return Stack(
+              children: [
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xFFDDF4FF),
+                          Color(0xFFF5FAF4),
+                          Color(0xFFF8F9F3),
+                        ],
+                        stops: [0, .34, 1],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const DSvg('assets/illustration-scooter.svg', x: 105, y: 234, w: 200, h: 232),
-            Positioned(
-              left: 47.7,
-              top: 540,
-              width: 244,
-              child: const GradientText(
-                'Fresh Deliveries',
-                style: TextStyle(fontFamily: 'Inter', fontSize: 50, fontWeight: FontWeight.w700, height: 1, letterSpacing: -1),
-                gradient: LinearGradient(colors: [Color(0xFF247947), Color(0xFFE9D231)]),
-              ),
-            ),
-            const DTxt('Delivery Partner App', x: 47.7, y: 653, w: 260, s: 24, wt: FontWeight.w700, lh: 36, c: C.inkSoft),
-            if (loading)
-              const Positioned(
-                left: 186,
-                top: 720,
-                child: SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: CircularProgressIndicator(strokeWidth: 2.6, color: C.green),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 96,
+                  child: IgnorePointer(
+                    child: CustomPaint(painter: _WelcomeFooterPainter()),
+                  ),
                 ),
-              )
-            else ...[
-              PrimaryButton(
-                y: 735,
-                label: 'GET STARTED',
-                bg: C.yellow,
-                color: C.green,
-                onTap: state == null
-                    ? null
-                    : () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => SignupScreen(state: state!)),
+                Positioned(
+                  left: 6,
+                  top: 10,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: .34,
+                      child: Transform.flip(
+                        flipX: true,
+                        child: SvgPicture.asset(
+                          'assets/leaf-deco.svg',
+                          width: 34,
+                          height: 52,
                         ),
-              ),
-              DTxt(
-                'I ALREADY HAVE AN ACCOUNT',
-                x: 30,
-                y: 821.5,
-                w: 352,
-                s: 14,
-                wt: FontWeight.w700,
-                lh: 21,
-                c: C.green,
-                align: TextAlign.center,
-                onTap: state == null
-                    ? null
-                    : () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => LoginScreen(state: state!)),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 6,
+                  top: 10,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: .34,
+                      child: SvgPicture.asset(
+                        'assets/leaf-deco.svg',
+                        width: 34,
+                        height: 52,
+                      ),
+                    ),
+                  ),
+                ),
+                SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: 460,
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontal,
+                          vertical: 10,
                         ),
-              ),
-            ],
-          ],
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            AnimatedBuilder(
+                              animation: _intro,
+                              builder: (context, child) => _SplashEntrance(
+                                progress: _section(0, .32),
+                                slide: 12,
+                                child: child!,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  const Logo(key: Key('welcome-logo'), s: 76),
+                                  const SizedBox(height: 5),
+                                  const Text(
+                                    'VP NEXUES',
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 25,
+                                      fontWeight: FontWeight.w800,
+                                      color: C.green,
+                                      letterSpacing: .2,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: C.yellow,
+                                      borderRadius: BorderRadius.circular(20),
+                                      boxShadow: sh(3, 9, .12),
+                                    ),
+                                    child: const Text(
+                                      'Delivery Partner App',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: C.green,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            AnimatedBuilder(
+                              animation: _intro,
+                              builder: (context, _) => _SplashEntrance(
+                                progress: _section(.12, .58),
+                                slide: 10,
+                                child: RepaintBoundary(
+                                  child: SizedBox(
+                                    width: contentWidth,
+                                    height: heroHeight,
+                                    key: const Key('welcome-hero-artwork'),
+                                    child: AnimatedBuilder(
+                                      animation: _deliveryMotion,
+                                      builder: (context, child) =>
+                                          Transform.translate(
+                                            offset: Offset(
+                                              0,
+                                              math.cos(
+                                                    _deliveryMotion.value *
+                                                        math.pi,
+                                                  ) *
+                                                  1.5,
+                                            ),
+                                            child: child,
+                                          ),
+                                      child: _hero,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              'DELIVER FRESH. DELIVER JOY.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: C.accent,
+                                letterSpacing: 2,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedBuilder(
+                              animation: _intro,
+                              builder: (context, child) => _SplashEntrance(
+                                progress: _section(.34, .72),
+                                slide: 18,
+                                child: child!,
+                              ),
+                              child: SizedBox(
+                                width: contentWidth,
+                                child: GradientText(
+                                  'Fresh Deliveries',
+                                  align: TextAlign.center,
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFF075338),
+                                      Color(0xFF2E8B57),
+                                      Color(0xFF8BBE24),
+                                    ],
+                                    stops: [0, .52, 1],
+                                  ),
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: contentWidth < 340 ? 34 : 39,
+                                    fontWeight: FontWeight.w800,
+                                    fontStyle: FontStyle.italic,
+                                    height: 1.06,
+                                    letterSpacing: -.8,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              key: const Key('welcome-title-accent'),
+                              width: 72,
+                              height: 3,
+                              margin: const EdgeInsets.only(top: 5),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFF9CC42C),
+                                    Color(0xFFFFDF35),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                            AnimatedBuilder(
+                              animation: _intro,
+                              builder: (context, child) => _SplashEntrance(
+                                progress: _section(.46, .82),
+                                slide: 14,
+                                child: child!,
+                              ),
+                              child: const Text(
+                                'Every journey brings something good.\n'
+                                'Your next delivery starts here.',
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: C.inkSoft,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                            SizedBox(height: actionGap),
+                            AnimatedBuilder(
+                              animation: _intro,
+                              builder: (context, child) => _SplashEntrance(
+                                progress: _section(.58, .98),
+                                slide: 20,
+                                child: child!,
+                              ),
+                              child: SizedBox(
+                                width: contentWidth,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (widget.loading)
+                                      const SizedBox(
+                                        height: 58,
+                                        child: Center(
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.6,
+                                            color: C.green,
+                                          ),
+                                        ),
+                                      )
+                                    else ...[
+                                      Btn(
+                                        kind: BtnKind.yellow,
+                                        w: contentWidth,
+                                        h: 58,
+                                        label: 'GET STARTED',
+                                        icon: LucideIcons.arrowRight,
+                                        iconAfter: true,
+                                        onTap: widget.state == null
+                                            ? null
+                                            : openSignup,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Btn(
+                                        kind: BtnKind.outline,
+                                        w: contentWidth,
+                                        h: 52,
+                                        fs: 12,
+                                        label: 'I ALREADY HAVE AN ACCOUNT',
+                                        onTap: widget.state == null
+                                            ? null
+                                            : openLogin,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
+      ),
+    );
+  }
+}
+
+class _WelcomeFooterPainter extends CustomPainter {
+  const _WelcomeFooterPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final firstWave = Path()
+      ..moveTo(0, size.height * .48)
+      ..quadraticBezierTo(
+        size.width * .28,
+        size.height * .08,
+        size.width * .55,
+        size.height * .45,
+      )
+      ..quadraticBezierTo(
+        size.width * .82,
+        size.height * .82,
+        size.width,
+        size.height * .32,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    final secondWave = Path()
+      ..moveTo(0, size.height * .7)
+      ..quadraticBezierTo(
+        size.width * .32,
+        size.height * .34,
+        size.width * .62,
+        size.height * .68,
+      )
+      ..quadraticBezierTo(
+        size.width * .86,
+        size.height * .95,
+        size.width,
+        size.height * .62,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas
+      ..drawPath(firstWave, Paint()..color = const Color(0x55CDE6B7))
+      ..drawPath(secondWave, Paint()..color = const Color(0x44A9D38C));
+  }
+
+  @override
+  bool shouldRepaint(covariant _WelcomeFooterPainter oldDelegate) => false;
+}
+
+class _SplashEntrance extends StatelessWidget {
+  const _SplashEntrance({
+    required this.progress,
+    required this.slide,
+    required this.child,
+  });
+
+  final double progress;
+  final double slide;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: progress,
+      alwaysIncludeSemantics: true,
+      child: Transform.translate(
+        offset: Offset(0, (1 - progress) * slide),
+        child: child,
       ),
     );
   }
