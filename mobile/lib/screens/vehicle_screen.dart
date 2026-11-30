@@ -590,7 +590,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                         onPressed: _saving ? null : _save,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: C.green,
-                          disabledBackgroundColor: C.green.withOpacity(0.6),
+                          disabledBackgroundColor: C.green.withValues(alpha: 0.6),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           shape: RoundedRectangleBorder(

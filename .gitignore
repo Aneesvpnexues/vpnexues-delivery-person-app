@@ -1,6 +1,10 @@
 # Never commit local secrets or build/dependency output
 .env
+.env.txt
 backend/.env
+hs_err_pid*.log
+replay_pid*.log
+/package.json
 backend/node_modules/
 backend/dist/
 app/node_modules/

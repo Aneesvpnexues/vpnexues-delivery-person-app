@@ -72,7 +72,7 @@ class _LoginScreenState extends State<LoginScreen> {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
         if (!mounted || !node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),

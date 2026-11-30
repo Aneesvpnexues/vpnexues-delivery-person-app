@@ -98,7 +98,7 @@ class DesignCanvas extends StatelessWidget {
                 ),
               ),
             ),
-            if (bottomNav != null) bottomNav!,
+            ?bottomNav,
           ],
         ),
       );
@@ -385,7 +385,7 @@ class BackBar extends StatelessWidget {
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
           DTxt(l.stepOf5(step!), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
-        if (right != null) right!,
+        ?right,
       ],
     );
   }
@@ -760,7 +760,7 @@ class Field extends StatelessWidget {
                   ),
                 ),
               ),
-              if (suffix != null) suffix!,
+              ?suffix,
             ],
           ),
         ),

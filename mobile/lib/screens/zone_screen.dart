@@ -99,7 +99,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
             y: 48,
             onTap: () async {
               await _load();
-              if (mounted) showToast(context, 'Zone refreshed');
+              if (context.mounted) showToast(context, 'Zone refreshed');
             },
           ),
           Pill(x: 20, y: 279, w: 155, label: '$_km km service radius', bg: Colors.white, fg: C.ink, dot: const Color(0xFFB6DC45)),

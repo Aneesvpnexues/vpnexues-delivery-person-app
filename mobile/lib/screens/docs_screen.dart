@@ -65,11 +65,10 @@ class DocsScreen extends StatefulWidget {
   }
 
   static String _mon(DateTime d) =>
-      const [
+      '${const [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
         'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-      ][d.month - 1] +
-      ' ${d.year}';
+      ][d.month - 1]} ${d.year}';
 
   @override
   State<DocsScreen> createState() => _DocsScreenState();

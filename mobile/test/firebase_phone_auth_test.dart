@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vpnexues_partner/core/firebase_phone_auth.dart';
+import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/firebase_phone_auth_screen.dart';
 
 class FakePhoneOtpService implements PhoneOtpService {
@@ -92,7 +93,11 @@ void main() {
     final service = FakePhoneOtpService();
 
     await tester.pumpWidget(
-      MaterialApp(home: FirebasePhoneAuthScreen(service: service)),
+      MaterialApp(
+        localizationsDelegates: const [AppLocalizations.delegate],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: FirebasePhoneAuthScreen(service: service),
+      ),
     );
 
     await tester.enterText(find.byType(TextField).first, syntheticPhone);
@@ -125,7 +130,11 @@ void main() {
   testWidgets('handles auto verification and send failures', (tester) async {
     final autoService = FakePhoneOtpService()..autoSignIn = true;
     await tester.pumpWidget(
-      MaterialApp(home: FirebasePhoneAuthScreen(service: autoService)),
+      MaterialApp(
+        localizationsDelegates: const [AppLocalizations.delegate],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: FirebasePhoneAuthScreen(service: autoService),
+      ),
     );
     await tester.enterText(find.byType(TextField).first, '1234567890');
     await tester.tap(find.text('SEND FIREBASE CODE'));
@@ -140,7 +149,11 @@ void main() {
     final failingService = FakePhoneOtpService()
       ..sendError = 'Phone sign-in is not enabled in Firebase Console.';
     await tester.pumpWidget(
-      MaterialApp(home: FirebasePhoneAuthScreen(service: failingService)),
+      MaterialApp(
+        localizationsDelegates: const [AppLocalizations.delegate],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: FirebasePhoneAuthScreen(service: failingService),
+      ),
     );
     await tester.enterText(find.byType(TextField).first, '1234567890');
     await tester.tap(find.text('SEND FIREBASE CODE'));

@@ -110,7 +110,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
       await widget.state.api.patch('/v1/me', body: {
         'email': email.isEmpty ? null : email,
         'dateOfBirth':
-            _dob == null ? null : _dob!.toIso8601String().substring(0, 10),
+            _dob?.toIso8601String().substring(0, 10),
         'bloodGroup': _blood.isEmpty ? null : _blood,
         'address': _addr.text.trim().isEmpty ? null : _addr.text.trim(),
       });
@@ -584,7 +584,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           Container(
             decoration: BoxDecoration(
               color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              border: Border(top: BorderSide(color: C.line.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               20,
@@ -599,7 +599,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 onPressed: _busy ? null : _save,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: C.green,
-                  disabledBackgroundColor: C.green.withOpacity(0.6),
+                  disabledBackgroundColor: C.green.withValues(alpha: 0.6),
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(

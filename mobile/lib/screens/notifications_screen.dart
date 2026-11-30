@@ -32,6 +32,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _load() async {
+    if (widget.state.offline) {
+      setState(() => _loading = false);
+      return;
+    }
     try {
       final res = await widget.state.api.get('/v1/notifications?limit=50');
       if (!mounted) return;
@@ -49,6 +53,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _readAll() async {
+    if (widget.state.offline) return;
     try {
       await widget.state.api.post('/v1/notifications/read');
       await _load();
@@ -59,7 +64,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _open(Map<String, dynamic> x) async {
-    if (asString(x['readAt']).isEmpty) {
+    if (asString(x['readAt']).isEmpty && !widget.state.offline) {
       widget.state.api.post('/v1/notifications/${asString(x['id'])}/read').catchError((_) => <String, dynamic>{});
       widget.state.refreshUnread();
       setState(() => _items = [
@@ -197,7 +202,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     : ListView.separated(
                         padding: const EdgeInsets.only(bottom: 24),
                         itemCount: list.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 11),
+                        separatorBuilder: (_, _) => const SizedBox(height: 11),
                         itemBuilder: (_, i) => _tile(list[i]),
                       ),
           ),

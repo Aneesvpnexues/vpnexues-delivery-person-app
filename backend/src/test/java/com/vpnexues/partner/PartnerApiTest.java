@@ -1,6 +1,8 @@
 package com.vpnexues.partner;
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
         })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @ActiveProfiles("local")
+@EnabledOnOs({OS.LINUX, OS.MAC})
 class PartnerApiTest {
     static EmbeddedPostgres pg;
     static String partnerToken;

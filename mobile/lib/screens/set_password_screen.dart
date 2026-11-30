@@ -89,7 +89,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
         if (!mounted || !node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -624,11 +624,9 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
-    super.key,
     required this.width,
     required this.height,
-    this.opacity = 1,
-  });
+  }) : opacity = 1;
 
   final String asset;
   final double width;

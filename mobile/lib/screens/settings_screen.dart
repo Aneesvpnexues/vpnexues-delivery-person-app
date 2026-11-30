@@ -519,7 +519,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
           Container(
             decoration: BoxDecoration(
               color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              border: Border(top: BorderSide(color: C.line.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               20,
@@ -534,7 +534,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
                 onPressed: _busy ? null : _apply,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: C.green,
-                  disabledBackgroundColor: C.green.withOpacity(0.6),
+                  disabledBackgroundColor: C.green.withValues(alpha: 0.6),
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(

@@ -73,16 +73,9 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _toggleOnline(bool value) async {
-    // Going online is not available yet. Keep the partner offline and
-    // show an informational message instead of calling the API.
-    if (value == true) {
-      showToast(context, 'Going online is under development.');
-      return;
-    }
-
     try {
       await widget.state.toggleOnline(value);
-      if (value == false && mounted) {
+      if (!value && mounted) {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
       }
     } catch (e) {

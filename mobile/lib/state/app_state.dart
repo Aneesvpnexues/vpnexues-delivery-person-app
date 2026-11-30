@@ -682,6 +682,10 @@ class AppState extends ChangeNotifier {
   // --------------------------------------------------
 
   Future<void> toggleOnline(bool value) async {
+    if (offline) {
+      setOnlineLocally(value);
+      return;
+    }
     final res = await api.put(
       '/v1/me/online',
       body: {'online': value},
@@ -692,6 +696,12 @@ class AppState extends ChangeNotifier {
     if (!_disposed) {
       notifyListeners();
     }
+  }
+
+  /// Updates the online flag locally for offline/dev sessions.
+  void setOnlineLocally(bool value) {
+    partner?['isOnline'] = value;
+    if (!_disposed) notifyListeners();
   }
 
   // --------------------------------------------------

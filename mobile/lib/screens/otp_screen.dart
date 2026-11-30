@@ -7,7 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'set_password_screen.dart';
+import 'upload_docs.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -69,7 +69,7 @@ class _OtpScreenState extends State<OtpScreen> {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
         if (!mounted || !node.hasFocus) return;
         final ctx = _otpRowKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -162,7 +162,7 @@ class _OtpScreenState extends State<OtpScreen> {
       if (_isSignup) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => SetPasswordScreen(
+            builder: (_) => UploadDocsScreen(
               state: widget.state,
             ),
           ),

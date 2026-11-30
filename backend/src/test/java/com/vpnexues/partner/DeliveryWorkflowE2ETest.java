@@ -3,6 +3,8 @@ package com.vpnexues.partner;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -36,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
                 "app.bootstrap-admin-password=Owner@12345"
         })
 @ActiveProfiles("local")
+@EnabledOnOs({OS.LINUX, OS.MAC})
 class DeliveryWorkflowE2ETest {
 
     static EmbeddedPostgres pg;

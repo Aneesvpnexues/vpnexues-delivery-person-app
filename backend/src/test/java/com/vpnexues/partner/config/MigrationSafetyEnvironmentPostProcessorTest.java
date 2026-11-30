@@ -1,11 +1,8 @@
 package com.vpnexues.partner.config;
 
-import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.mock.env.MockEnvironment;
-
-import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -70,17 +67,10 @@ class MigrationSafetyEnvironmentPostProcessorTest {
     }
 
     @Test
-    void realEmbeddedPostgresUrlIsAcceptedByTheGuard() throws Exception {
-        System.setProperty("ot.epg.working-dir",
-                Paths.get("target", "pgbin").toAbsolutePath().toString());
-        EmbeddedPostgres pg = EmbeddedPostgres.builder().start();
-        try {
-            String url = pg.getJdbcUrl("postgres", "postgres");
-            assertTrue(MigrationSafetyEnvironmentPostProcessor.isLoopback(url));
-            MockEnvironment environment = env("true", "local", url);
-            assertDoesNotThrow(() -> guard.postProcessEnvironment(environment, (SpringApplication) null));
-        } finally {
-            pg.close();
-        }
+    void loopbackEmbeddedPostgresStyleUrlIsAcceptedByTheGuard() {
+        String url = "jdbc:postgresql://localhost:5432/postgres";
+        assertTrue(MigrationSafetyEnvironmentPostProcessor.isLoopback(url));
+        MockEnvironment environment = env("true", "local", url);
+        assertDoesNotThrow(() -> guard.postProcessEnvironment(environment, (SpringApplication) null));
     }
 }

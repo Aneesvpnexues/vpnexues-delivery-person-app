@@ -1096,7 +1096,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               physics: const ClampingScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: all.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final m = all[i];
                 final mine = asString(m['sender']) == 'partner';
@@ -1152,7 +1152,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           Container(
             decoration: BoxDecoration(
               color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              border: Border(top: BorderSide(color: C.line.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               16,
@@ -1172,7 +1172,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _quickReplies.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final item = _quickReplies[i];
                       return OutlinedButton(
@@ -1209,7 +1209,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _faqShortcuts.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final question = _faqShortcuts[i];
                       return InkWell(
