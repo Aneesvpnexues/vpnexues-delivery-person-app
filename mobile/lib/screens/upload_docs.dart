@@ -8,7 +8,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
 
-/// Shown right after "Save & Continue" in [SetPasswordScreen] during signup.
+/// Shown right after the mobile number is verified during signup.
 class UploadDocsScreen extends StatefulWidget {
   const UploadDocsScreen({super.key, required this.state});
 
@@ -175,6 +175,18 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
 
   void _continueToNext() {
     if (_busy) return;
+
+    // Every document is required before the partner can move on.
+    final missing = _docs.where((d) => _uploaded[d.id] != true).toList();
+    if (missing.isNotEmpty) {
+      HapticFeedback.lightImpact();
+      showToast(
+        context,
+        'Please add ${missing.map((d) => d.title).join(', ')} to continue',
+      );
+      return;
+    }
+
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
 
@@ -226,14 +238,14 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
               children: [
                 _DocsTopBar(
                   title: 'Verify your documents',
-                  stepLabel: 'Step 4 of 5',
+                  stepLabel: 'Step 3 of 4',
                   onBack: () => Navigator.of(context).maybePop(),
                 ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: _DocsStepProgressBar(
-                    totalSteps: 5,
-                    currentIndex: 3,
+                    totalSteps: 4,
+                    currentIndex: 2,
                   ),
                 ),
                 Expanded(

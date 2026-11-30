@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -101,8 +102,10 @@ class _SosScreenState extends State<SosScreen> {
   }
 
   Future<void> _saveContact() async {
-    if (_name.text.trim().isEmpty || _phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
-      showToast(context, 'Enter a name and a valid phone number');
+    final bad = Validators.name(_name.text, what: 'the contact’s name') ??
+        Validators.mobile(_phone.text);
+    if (bad != null) {
+      showToast(context, bad);
       return;
     }
     setState(() => _saving = true);
@@ -110,7 +113,7 @@ class _SosScreenState extends State<SosScreen> {
       await widget.state.api.post('/v1/emergency-contacts', body: {
         'name': _name.text.trim(),
         'relationship': _relationship,
-        'phone': _phone.text.trim(),
+        'phone': Validators.normalizeMobile(_phone.text),
       });
       if (!mounted) return;
       showToast(context, 'Emergency contact saved');

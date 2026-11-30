@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/cities.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
@@ -42,7 +43,7 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _pickCity = false;
 
   String _vehicle = 'Motorbike';
-  bool _agree = true;
+  bool _agree = false;
   bool _busy = false;
   bool _submittedOnce = false;
 
@@ -152,31 +153,69 @@ class _SignupScreenState extends State<SignupScreen> {
     });
   }
 
+  /// The city exactly as it appears in [availableCities], or null.
+  String? get _matchedCity {
+    final v = _cityCtl.text.trim().toLowerCase();
+    for (final c in availableCities) {
+      if (c.toLowerCase() == v) return c;
+    }
+    return null;
+  }
+
+  String? _cityError(String raw) {
+    if (raw.trim().isEmpty) return 'Choose your city';
+    return _matchedCity == null ? 'Choose a city from the list' : null;
+  }
+
+  Widget _errText(String message) => Padding(
+        padding: const EdgeInsets.only(top: 6, left: 4),
+        child: Text(
+          message,
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            height: 1.35,
+            color: Color(0xFFB3261E),
+          ),
+        ),
+      );
+
   Future<void> _sendOtp() async {
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
     }
 
-    final name = _name.text.trim();
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final city = _cityCtl.text.trim();
+    final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final city = _matchedCity ?? _cityCtl.text.trim();
 
-    if (name.length < 2) {
+    final nameErr = Validators.name(name, what: 'your full name as on Aadhaar');
+    if (nameErr != null) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your full name as on Aadhaar');
+      showToast(context, nameErr);
       return;
     }
 
-    if (phone.length != 10) {
+    final mobileErr = Validators.mobile(_mobile.text);
+    if (mobileErr != null) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your 10-digit mobile number');
+      showToast(context, mobileErr);
+      return;
+    }
+    final phone = Validators.normalizeMobile(_mobile.text);
+
+    final cityErr = _cityError(_cityCtl.text);
+    if (cityErr != null) {
+      HapticFeedback.lightImpact();
+      showToast(context, cityErr);
       return;
     }
 
-    if (city.isEmpty) {
+    final refErr = Validators.referral(_ref.text);
+    if (refErr != null) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter or choose your city');
+      showToast(context, refErr);
       return;
     }
 
@@ -263,13 +302,13 @@ class _SignupScreenState extends State<SignupScreen> {
                 children: [
                   _SignupTopBar(
                     title: 'Create account',
-                    stepLabel: 'Step 1 of 5',
+                    stepLabel: 'Step 1 of 4',
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                     child: _SignupStepProgressBar(
-                      totalSteps: 5,
+                      totalSteps: 4,
                       currentIndex: 0,
                     ),
                   ),
@@ -452,7 +491,8 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildNameField() {
-    final hasError = _submittedOnce && _name.text.trim().length < 2;
+    final nameErr = Validators.name(_name.text, what: 'your full name as on Aadhaar');
+    final hasError = _submittedOnce && nameErr != null;
     return Column(
       key: _nameKey,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -482,6 +522,10 @@ class _SignupScreenState extends State<SignupScreen> {
             enabled: !_busy,
             textCapitalization: TextCapitalization.words,
             autofillHints: const [AutofillHints.name],
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r"[A-Za-z .'-]")),
+              LengthLimitingTextInputFormatter(60),
+            ],
             textInputAction: TextInputAction.next,
             onSubmitted: (_) => _mobileFocus.requestFocus(),
             onChanged: (_) {
@@ -514,13 +558,14 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
         ),
+        if (hasError) _errText(nameErr),
       ],
     );
   }
 
   Widget _buildMobileField() {
-    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final hasError = _submittedOnce && digits.length != 10;
+    final mobileErr = Validators.mobile(_mobile.text);
+    final hasError = _submittedOnce && mobileErr != null;
 
     return Column(
       key: _mobileKey,
@@ -602,23 +647,28 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        const Text(
-          'We will send a 6-digit OTP to this number.',
-          style: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            height: 1.4,
-            color: C.muted,
+        if (hasError)
+          _errText(mobileErr)
+        else ...[
+          const SizedBox(height: 6),
+          const Text(
+            'We will send a 6-digit OTP to this number.',
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              height: 1.4,
+              color: C.muted,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
 
   Widget _buildCityField() {
-    final hasError = _submittedOnce && _cityCtl.text.trim().isEmpty;
+    final cityErr = _cityError(_cityCtl.text);
+    final hasError = _submittedOnce && cityErr != null;
 
     return Column(
       key: _cityKey,
@@ -708,6 +758,7 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
         ),
+        if (hasError && !_pickCity) _errText(cityErr),
         AnimatedSize(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
@@ -862,7 +913,7 @@ class _SignupScreenState extends State<SignupScreen> {
         const SizedBox(height: 8),
         _SignupInputContainer(
           focused: _refFocus.hasFocus,
-          hasError: false,
+          hasError: _submittedOnce && Validators.referral(_ref.text) != null,
           leading: SvgPicture.asset(
             'assets/ui/gift.svg',
             width: 18,
@@ -874,6 +925,10 @@ class _SignupScreenState extends State<SignupScreen> {
             enabled: !_busy,
             textCapitalization: TextCapitalization.characters,
             textInputAction: TextInputAction.done,
+            inputFormatters: [LengthLimitingTextInputFormatter(20)],
+            onChanged: (_) {
+              if (_submittedOnce) setState(() {});
+            },
             onSubmitted: (_) {
               if (!_busy) _sendOtp();
             },
@@ -904,6 +959,8 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
         ),
+        if (_submittedOnce && Validators.referral(_ref.text) != null)
+          _errText(Validators.referral(_ref.text)!),
       ],
     );
   }
@@ -930,7 +987,12 @@ class _SignupScreenState extends State<SignupScreen> {
               decoration: BoxDecoration(
                 color: _agree ? C.green : Colors.white,
                 borderRadius: BorderRadius.circular(6),
-                border: _agree ? null : Border.all(color: C.line, width: 1.5),
+                border: _agree
+                    ? null
+                    : Border.all(
+                        color: _submittedOnce ? const Color(0xFFB3261E) : C.line,
+                        width: 1.5,
+                      ),
               ),
               alignment: Alignment.center,
               child: _agree

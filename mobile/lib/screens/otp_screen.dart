@@ -5,9 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'set_password_screen.dart';
+import 'upload_docs.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -150,25 +151,36 @@ class _OtpScreenState extends State<OtpScreen> {
     setState(() => _busy = true);
 
     try {
-      // Temporary local OTP verification.
-      if (_code != '123456') {
-        HapticFeedback.lightImpact();
-        showToast(context, 'Invalid OTP. Use 123456');
-        return;
-      }
-
-      if (!mounted) return;
-
       if (_isSignup) {
+        // Temporary local OTP verification for signup.
+        if (_code != '123456') {
+          HapticFeedback.lightImpact();
+          showToast(context, 'Invalid OTP. Use 123456');
+          return;
+        }
+
+        if (!mounted) return;
+
+        // No password step any more: after the mobile is verified the
+        // partner goes straight to document upload.
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => SetPasswordScreen(
-              state: widget.state,
-            ),
+            builder: (_) => UploadDocsScreen(state: widget.state),
           ),
         );
       } else {
+        // Login is by one-time code only.
+        await widget.state.loginOtpVerify(widget.phone, _code);
+        if (!mounted) return;
         Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    } catch (e) {
+      HapticFeedback.lightImpact();
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not verify the code. Try again.',
+        );
       }
     } finally {
       if (mounted) {
@@ -181,7 +193,31 @@ class _OtpScreenState extends State<OtpScreen> {
     if (_wait > 0) return;
 
     HapticFeedback.selectionClick();
-    // Local resend — no backend request.
+
+    if (!_isSignup && widget.onResend != null) {
+      // Login: ask the server for a fresh code.
+      try {
+        final res = await widget.onResend!();
+        final dev = res is Map ? (res['devCode']?.toString() ?? '') : '';
+        for (var i = 0; i < 6; i++) {
+          _controllers[i].text = i < dev.length ? dev[i] : '';
+        }
+        if (!mounted) return;
+        setState(() {});
+        _startTimer();
+        showToast(context, 'A new code has been sent');
+      } catch (e) {
+        if (mounted) {
+          showToast(
+            context,
+            e is ApiException ? e.message : 'Could not resend the code',
+          );
+        }
+      }
+      return;
+    }
+
+    // Signup: local resend — no backend request.
     for (var i = 0; i < 6; i++) {
       _controllers[i].text = '123456'[i];
     }
@@ -245,14 +281,14 @@ class _OtpScreenState extends State<OtpScreen> {
                 children: [
                   _OtpTopBar(
                     title: 'Verify mobile',
-                    stepLabel: _isSignup ? 'Step 2 of 5' : null,
+                    stepLabel: _isSignup ? 'Step 2 of 4' : null,
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   if (_isSignup)
                     const Padding(
                       padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                       child: _OtpStepProgressBar(
-                        totalSteps: 5,
+                        totalSteps: 4,
                         currentIndex: 1,
                       ),
                     ),

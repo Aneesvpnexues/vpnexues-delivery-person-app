@@ -5,7 +5,6 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'reset_password_screen.dart';
 import 'zone_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -106,11 +105,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _row(2, base: 549, h: 56, icon: LucideIcons.activity, title: 'Data saver', sub: 'Lighter maps on 3G / weak signal', right: toggle('dataSaver')),
 
           const DTxt('SECURITY', x: 20, y: 728, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
-          DBox(x: 20, y: 754, w: 372, h: 126, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          _row(0, base: 754, h: 63, icon: LucideIcons.lock, title: 'Change password',
-              right: const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ResetPasswordScreen(state: widget.state)))),
-          _row(1, base: 754, h: 63, icon: LucideIcons.shield, title: 'Fingerprint unlock', right: toggle('fingerprintUnlock')),
+          DBox(x: 20, y: 754, w: 372, h: 63, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          _row(0, base: 754, h: 63, icon: LucideIcons.shield, title: 'Fingerprint unlock', right: toggle('fingerprintUnlock')),
 
           if (_loading) const DTxt('Loading settings…', x: 80, y: 78, s: 11, lh: 15, c: C.muted),
         ],

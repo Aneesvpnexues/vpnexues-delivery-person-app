@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'otp_screen.dart';
-import 'reset_password_screen.dart';
 import 'signup_screen.dart';
 import 'support_screen.dart';
 
@@ -20,53 +21,45 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _mobile = TextEditingController();
-  final _password = TextEditingController();
-  String _tab = 'password';
-  bool _show = false;
   bool _keep = true;
   bool _busy = false;
+  bool _submittedOnce = false;
 
   @override
   void dispose() {
     _mobile.dispose();
-    _password.dispose();
     super.dispose();
   }
 
+  /// Login is by one-time code only: validate the mobile, then send the code.
   Future<void> _submit() async {
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    if (phone.length < 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
+    FocusScope.of(context).unfocus();
+    setState(() => _submittedOnce = true);
+
+    final err = Validators.mobile(_mobile.text);
+    if (err != null) {
+      showToast(context, err);
       return;
     }
-    if (_tab == 'password' && _password.text.isEmpty) {
-      showToast(context, 'Enter your password');
-      return;
-    }
+    final phone = Validators.normalizeMobile(_mobile.text);
+
     setState(() => _busy = true);
     try {
-      if (_tab == 'password') {
-        await widget.state.login(phone, _password.text);
-        await widget.state.saveLoginPhone(phone);
-        if (!mounted) return;
-        Navigator.of(context).popUntil((r) => r.isFirst);
-      } else {
-        final res = await widget.state.loginOtpStart(phone);
-        await widget.state.saveLoginPhone(phone);
-        if (!mounted) return;
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => OtpScreen(
-            state: widget.state,
-            phone: phone,
-            purpose: 'login',
-            devCode: res['devCode']?.toString(),
-            onResend: () => widget.state.loginOtpStart(phone),
-          ),
-        ));
-      }
+      final res = await widget.state.loginOtpStart(phone);
+      await widget.state.saveLoginPhone(phone);
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => OtpScreen(
+          state: widget.state,
+          phone: phone,
+          purpose: 'login',
+          devCode: res['devCode']?.toString(),
+          onResend: () => widget.state.loginOtpStart(phone),
+        ),
+      ));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not log you in');
+      showToast(context, e is ApiException ? e.message : 'Could not send the code');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -107,57 +100,6 @@ class _LoginScreenState extends State<LoginScreen> {
             const DTxt('Welcome back.', x: 20, y: 181, w: 372, s: 29, wt: FontWeight.w700, lh: 40.6),
             const DTxt("Log in to see today's deliveries and payouts.", x: 20, y: 224, w: 380, s: 15, wt: FontWeight.w500, lh: 21, c: C.muted),
 
-            // segmented control
-            DBox(
-              x: 20,
-              y: 262,
-              w: 372,
-              h: 56,
-              r: 28,
-              bg: Colors.white,
-              border: Border.all(color: C.line),
-            ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 200),
-              left: _tab == 'password' ? 24 : 206,
-              top: 266,
-              width: 182,
-              height: 48,
-              child: Container(
-                decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(24), boxShadow: sh(6, 10, .12)),
-              ),
-            ),
-            Positioned(
-              left: 24,
-              top: 266,
-              width: 182,
-              height: 48,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _tab = 'password'),
-                child: Center(
-                  child: Text('Password',
-                      style: TextStyle(
-                          fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: _tab == 'password' ? Colors.white : C.muted)),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 206,
-              top: 266,
-              width: 182,
-              height: 48,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _tab = 'otp'),
-                child: Center(
-                  child: Text('One-time code',
-                      style: TextStyle(
-                          fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: _tab == 'otp' ? Colors.white : C.muted)),
-                ),
-              ),
-            ),
-
             const DTxt('Mobile number', x: 20, y: 334, w: 372, wt: FontWeight.w600, lh: 18.2),
             DBox(
               x: 20,
@@ -166,7 +108,10 @@ class _LoginScreenState extends State<LoginScreen> {
               h: 55,
               r: 16,
               bg: Colors.white,
-              border: Border.all(color: C.line),
+              border: Border.all(
+                color: (_submittedOnce && Validators.mobile(_mobile.text) != null) ? const Color(0xFFB3261E) : C.line,
+                width: (_submittedOnce && Validators.mobile(_mobile.text) != null) ? 1.5 : 1,
+              ),
             ),
             const DTxt('+91', x: 37, y: 377, w: 38, s: 16, wt: FontWeight.w600, lh: 22.4),
             const DBox(x: 74.5, y: 377, w: 1, h: 21, bg: C.line),
@@ -178,7 +123,12 @@ class _LoginScreenState extends State<LoginScreen> {
               child: TextField(
                 controller: _mobile,
                 keyboardType: TextInputType.phone,
-                maxLength: 11,
+                maxLength: 10,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (_) {
+                  if (_submittedOnce) setState(() {});
+                },
+                onSubmitted: (_) => _busy ? null : _submit(),
                 cursorColor: C.green,
                 style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
                 decoration: const InputDecoration(
@@ -198,85 +148,9 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
 
-            if (_tab == 'password') ...[
-              const DTxt('Password', x: 20, y: 432, w: 372, wt: FontWeight.w600, lh: 18.2),
-              DTxt(
-                'Forgot password?',
-                x: 252,
-                y: 432,
-                w: 140,
-                wt: FontWeight.w700,
-                lh: 18.2,
-                c: C.green,
-                align: TextAlign.right,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => ResetPasswordScreen(state: widget.state)),
-                ),
-              ),
-              DBox(
-                x: 20,
-                y: 458,
-                w: 372,
-                h: 55,
-                r: 16,
-                bg: Colors.white,
-                border: Border.all(color: C.green, width: 1.5),
-                shadow: [BoxShadow(color: C.green.withValues(alpha: .08), blurRadius: 0, spreadRadius: 4)],
-              ),
-              const DSvg('assets/ui/lock.svg', x: 38, y: 476, w: 18, h: 18),
-              Positioned(
-                left: 67,
-                top: 466,
-                width: 250,
-                height: 42,
-                child: TextField(
-                  controller: _password,
-                  obscureText: !_show,
-                  cursorColor: C.green,
-                  onSubmitted: (_) => _busy ? null : _submit(),
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    hintText: 'Your password',
-                    hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-              Positioned(
-  left: 334,
-  top: 465,
-  width: 40,
-  height: 40,
-  child: Material(
-    color: Colors.transparent,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () {
-        setState(() {
-          _show = !_show;
-        });
-      },
-      child: Center(
-        child: SvgPicture.asset(
-          _show
-              ? 'assets/ui/eye.svg'
-              : 'assets/ui/eye-slash.png',
-          width: 18,
-          height: 18,
-        ),
-      ),
-    ),
-  ),
-),
-            ] else
+            if (_submittedOnce && Validators.mobile(_mobile.text) != null)
+              DTxt(Validators.mobile(_mobile.text)!, x: 20, y: 420, w: 372, s: 12, wt: FontWeight.w600, lh: 16.8, c: const Color(0xFFB3261E))
+            else
               const DTxt("We'll text a 6-digit one-time code to this number.", x: 20, y: 432, w: 372, s: 13, wt: FontWeight.w500, lh: 19.5, c: C.muted),
 
             DBox(
@@ -299,21 +173,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
             PrimaryButton(
               y: 687,
-              label: _busy ? 'PLEASE WAIT…' : (_tab == 'password' ? 'LOG IN' : 'SEND CODE'),
+              label: _busy ? 'PLEASE WAIT…' : 'SEND CODE',
               onTap: _busy ? null : _submit,
-            ),
-
-            const DSvg('assets/ui/fingerprint.svg', x: 113, y: 769, w: 17, h: 17),
-            DTxt(
-              'Log in with fingerprint',
-              x: 137,
-              y: 767,
-              w: 240,
-              s: 15,
-              wt: FontWeight.w700,
-              lh: 21,
-              c: C.green,
-              onTap: () => showToast(context, 'Fingerprint login arrives in a later version. Use your password for now.'),
             ),
 
             const DBox(x: 20, y: 820, w: 122, h: 1, bg: C.tint5),

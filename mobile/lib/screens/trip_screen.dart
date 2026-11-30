@@ -100,7 +100,7 @@ class _TripScreenState extends State<TripScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
-          RoundBtn(icon: LucideIcons.arrowLeft, y: 54, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 54, onTap: () => Navigator.of(context).maybePop()),
           DBox(
             x: 95,
             y: 48,

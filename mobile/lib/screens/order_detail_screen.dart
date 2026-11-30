@@ -146,7 +146,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-details.png', x: 0, y: 0, w: 412, h: 232),
-          RoundBtn(icon: LucideIcons.arrowLeft, y: 48, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 48, onTap: () => Navigator.of(context).maybePop()),
           Pill(x: 257, y: 60, w: 135, label: statusLabel(status), bg: C.green, fg: const Color(0xFFD6EE75)),
           Pill(
             x: 20,

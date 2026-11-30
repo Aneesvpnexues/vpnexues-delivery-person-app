@@ -291,6 +291,11 @@ class _ProfileTabState extends State<ProfileTab> {
                     onTap: () async {
                       setState(() => _out = false);
                       await widget.state.logout();
+                      // HomeShell can sit on top of the first route (e.g. right
+                      // after signup), so go back to the root gate, which now
+                      // shows the logged-out screen.
+                      if (!mounted) return;
+                      Navigator.of(context).popUntil((route) => route.isFirst);
                     },
                   ),
                   const SizedBox(height: 10),

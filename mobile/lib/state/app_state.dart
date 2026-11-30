@@ -383,19 +383,11 @@ class AppState extends ChangeNotifier {
   // LOGOUT
   // --------------------------------------------------
 
+  /// Signs out on this phone straight away. Revoking the token on the server
+  /// can take a long time when the server is asleep, so it runs in the
+  /// background and never keeps the partner waiting on a screen they left.
   Future<void> logout() async {
-    try {
-      if (api.refreshToken != null) {
-        await api.post(
-          '/v1/auth/logout',
-          body: {
-            'refreshToken': api.refreshToken,
-          },
-        );
-      }
-    } catch (e) {
-      debugPrint('Remote logout failed: $e');
-    }
+    final refreshToken = api.refreshToken;
 
     await api.clear();
 
@@ -405,6 +397,17 @@ class AppState extends ChangeNotifier {
 
     if (!_disposed) {
       notifyListeners();
+    }
+
+    if (refreshToken != null) {
+      unawaited(
+        api
+            .post('/v1/auth/logout', body: {'refreshToken': refreshToken})
+            .then<void>((_) {})
+            .catchError((Object e) {
+          debugPrint('Remote logout failed: $e');
+        }),
+      );
     }
   }
 
