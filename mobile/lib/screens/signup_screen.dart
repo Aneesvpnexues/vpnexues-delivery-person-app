@@ -145,7 +145,6 @@ class _SignupScreenState extends State<SignupScreen> {
           state: widget.state,
           phone: phone,
           purpose: 'signup',
-          devCode: res['devCode']?.toString(),
           onResend: () => widget.state.signupStart(
             fullName: name,
             phone: phone,

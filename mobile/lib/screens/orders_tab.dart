@@ -114,13 +114,13 @@ class _OrdersTabState extends State<OrdersTab> {
         : _items;
 
     return DesignCanvas(
-      bottomNav: BottomNav(
-        active: 'orders',
-        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 1),
-      ),
       child: Stack(
         children: [
           const Backdrop(),
+          BottomNav(
+            active: 'orders',
+            onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 1),
+          ),
           const DTxt('Orders', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: _tab == 'completed' ? LucideIcons.search : LucideIcons.bell,

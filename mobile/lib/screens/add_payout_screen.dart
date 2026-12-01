@@ -33,6 +33,8 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   void initState() {
     super.initState();
     _name.text = widget.state.name;
+    _primary = widget.state.payoutDraftPrimary;
+    _backup = widget.state.payoutDraftBackup;
     for (final c in [_acc, _acc2, _ifsc, _upi]) {
       c.addListener(() => setState(() {}));
     }
@@ -93,6 +95,8 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         'keepBankAsBackup': _backup,
       });
       if (!mounted) return;
+      widget.state.payoutDraftPrimary = true;
+      widget.state.payoutDraftBackup = true;
       showToast(context, 'UPI ID saved. Verification takes a few minutes.');
       Navigator.of(context).pop();
     } catch (e) {
@@ -353,8 +357,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
           onChanged: (v) => setState(() {
             if (i == 0) {
               _primary = v;
+              widget.state.payoutDraftPrimary = v;
             } else {
               _backup = v;
+              widget.state.payoutDraftBackup = v;
             }
           }),
           onColor: C.green,

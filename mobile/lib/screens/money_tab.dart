@@ -146,15 +146,14 @@ class _MoneyTabState extends State<MoneyTab> {
     final withdrawable = asInt(d?['availableBalancePaise']);
 
     return DesignCanvas(
-      bottomNav: _withdraw
-          ? null
-          : BottomNav(
-              active: 'earnings',
-              onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
-            ),
       child: Stack(
         children: [
           const Backdrop(),
+          if (!_withdraw)
+            BottomNav(
+              active: 'earnings',
+              onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
+            ),
           const DTxt('Earnings', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: LucideIcons.receipt,

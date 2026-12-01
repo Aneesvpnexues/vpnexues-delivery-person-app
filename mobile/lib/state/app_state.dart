@@ -1,3 +1,5 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter/foundation.dart';
 
 import '../core/api_client.dart';
@@ -28,6 +30,176 @@ class AppState extends ChangeNotifier {
   bool citiesLoading = false;
   bool citiesFailed = false;
   int unread = 0;
+  bool _disposed = false;
+
+  // Local-only document cache for the current app session.
+  final Map<String, Map<String, dynamic>> localDocuments = {};
+
+  static String documentTypeKey(String type) {
+    switch (type) {
+      case 'dl':
+      case 'driving_licence':
+        return 'driving_licence';
+      case 'rc':
+      case 'vehicle_rc':
+        return 'vehicle_rc';
+      default:
+        return type;
+    }
+  }
+
+  Map<String, dynamic>? getLocalDocument(String type) =>
+      localDocuments[documentTypeKey(type)];
+
+  void saveLocalDocument({
+    required String type,
+    required Uint8List bytes,
+    required String fileName,
+    String? number,
+    DateTime? validUntil,
+    bool consent = true,
+  }) {
+    final key = documentTypeKey(type);
+    localDocuments[key] = {
+      'type': key,
+      'status': 'uploaded',
+      'bytes': bytes,
+      'fileName': fileName,
+      'numberMasked': number == null || number.trim().isEmpty
+          ? ''
+          : '•••• ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
+      'validUntil': validUntil?.toIso8601String(),
+      'consent': consent,
+      'submittedAt': DateTime.now().toIso8601String(),
+    };
+    notifyListeners();
+  }
+
+  void clearLocalDocument(String type) {
+    localDocuments.remove(documentTypeKey(type));
+    notifyListeners();
+  }
+
+  int homeTabIndex = 0;
+  final List<Map<String, dynamic>> demoOrders = [];
+
+  void setHomeTabIndex(int index) {
+    homeTabIndex = index.clamp(0, 3).toInt();
+    if (!_disposed) notifyListeners();
+  }
+
+  void upsertDemoOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    final index = demoOrders.indexWhere((item) => asString(item['id']) == id);
+    final copy = Map<String, dynamic>.from(order);
+    if (index >= 0) {
+      demoOrders[index] = copy;
+    } else {
+      demoOrders.insert(0, copy);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  DateTime? _demoDeliveredAt(Map<String, dynamic> order) {
+    final raw = order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
+    if (raw is DateTime) return raw;
+    final parsed = DateTime.tryParse(asString(raw));
+    if (parsed != null) return parsed;
+    final timeline = mapList(order['timeline']);
+    for (final event in timeline.reversed) {
+      if (asString(event['status']).toLowerCase() == 'delivered') {
+        final at = event['at'];
+        if (at is DateTime) return at;
+        return DateTime.tryParse(asString(at));
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    return demoOrders.where((order) {
+      if (asString(order['status']).toLowerCase() != 'delivered') return false;
+      final deliveredAt = _demoDeliveredAt(order);
+      if (deliveredAt == null) return false;
+      final date = DateTime(deliveredAt.year, deliveredAt.month, deliveredAt.day);
+      switch (range) {
+        case 'today':
+          return date == today;
+        case 'week':
+          return !date.isBefore(weekStart) && !date.isAfter(today);
+        case 'month':
+          return date.year == now.year && date.month == now.month;
+        case 'year':
+          return date.year == now.year;
+        case 'all':
+          return true;
+        default:
+          return false;
+      }
+    }).toList();
+  }
+
+  int demoOrderEarning(Map<String, dynamic> order) {
+    final saved = asInt(order['earningPaise']);
+    return saved > 0
+        ? saved
+        : asInt(order['payBasePaise']) + asInt(order['payDistancePaise']) + asInt(order['tipPaise']);
+  }
+
+  int demoEarningsFor(String range) {
+    return demoDeliveredOrdersFor(range).fold<int>(0, (total, order) => total + demoOrderEarning(order));
+  }
+
+  int demoBasePayFor(String range) =>
+      demoDeliveredOrdersFor(range).fold<int>(0, (total, order) => total + asInt(order['payBasePaise']));
+  int demoDistancePayFor(String range) =>
+      demoDeliveredOrdersFor(range).fold<int>(0, (total, order) => total + asInt(order['payDistancePaise']));
+  int demoExtrasFor(String range) =>
+      demoDeliveredOrdersFor(range).fold<int>(0, (total, order) => total + asInt(order['tipPaise']));
+  int get demoDeliveriesToday => demoDeliveredOrdersFor('today').length;
+  int get demoEarningsToday => demoEarningsFor('today');
+  int get demoAvailableEarnings => demoEarningsFor('all');
+
+  Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
+  Future<void> saveSignupDraft(Map<String, dynamic> draft) => api.saveSignupDraft(draft);
+
+  bool payoutDraftPrimary = true;
+  bool payoutDraftBackup = true;
+  Future<void> saveLoginPhone(String phone) => api.saveLoginPhone(phone);
+
+  bool get isLocalizationTestMode => partner?['id'] == 999;
+
+  Locale get locale {
+    final String lang = isLocalizationTestMode
+        ? asString(settings['language'], 'en')
+        : asString(partner?['language'], 'en');
+    switch (lang) {
+      case 'en':
+        return const Locale('en');
+      case 'ta':
+        return const Locale('ta');
+      case 'hi':
+        return const Locale('hi');
+      case 'ml':
+        return const Locale('ml');
+      case 'te':
+        return const Locale('te');
+      case 'kn':
+        return const Locale('kn');
+      default:
+        return const Locale('en');
+    }
+  }
+
+  void updateLocalSettings(Map<String, dynamic> patch) {
+    settings = {...settings, ...patch};
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   bool get loggedIn => partner != null;
   bool get online => asBool(partner?['isOnline']);
@@ -93,10 +265,29 @@ class AppState extends ChangeNotifier {
       await api.flushPendingLogout();
       await loadCities();
       if (api.hasSession) {
-        await api.ensureFreshToken();
-        await loadMe();
+        if (api.isLocalSession) {
+          // Restore the locally saved profile instead of calling /v1/me.
+          partner = api.getLocalPartner();
+          if (partner == null) {
+            final phone = api.accessToken?.replaceFirst('dev-', '') ?? '';
+            partner = <String, dynamic>{
+              'id': 'dev',
+              'fullName': 'Dev Partner',
+              'phone': phone,
+              'isOnline': false,
+              'kycStatus': 'not_started',
+            };
+            await api.saveLocalPartner(partner!);
+          }
+          offline = true;
+        } else {
+          await api.ensureFreshToken();
+          await loadMe();
+          offline = false;
+        }
+      } else {
+        offline = false;
       }
-      offline = false;
     } on ApiException catch (e) {
       if (_invalidSession(e)) {
         await api.expireSession();
@@ -151,19 +342,52 @@ class AppState extends ChangeNotifier {
       citiesFailed = true;
     } finally {
       citiesLoading = false;
-      notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+      }
     }
   }
 
+  // --------------------------------------------------
+  // LOAD PARTNER DETAILS AND SETTINGS
+  // --------------------------------------------------
+
   Future<void> loadMe() async {
+    if (api.isLocalSession) {
+      partner = api.getLocalPartner() ?? partner;
+      if (!_disposed) notifyListeners();
+      return;
+    }
+
     final res = await api.get('/v1/me');
-    partner = Map<String, dynamic>.from(res as Map);
+    final raw = Map<String, dynamic>.from(res as Map);
+
+    // Accept both camelCase and snake_case from backend.
+    final fullName = asString(raw['fullName'], asString(raw['full_name']));
+    final phone = asString(raw['phone']);
+    final digitsOnly = fullName.replaceAll(RegExp(r'\D'), '');
+    final looksLikePhone = fullName.trim().isNotEmpty &&
+        RegExp(r'^[\d\s+\-()]+$').hasMatch(fullName.trim()) &&
+        digitsOnly.length >= 8;
+    final resolvedName =
+        (fullName.trim().isEmpty || looksLikePhone || fullName.trim() == phone.trim())
+            ? 'Partner'
+            : fullName.trim();
+
+    raw['fullName'] = resolvedName;
+    raw['full_name'] = resolvedName;
+
+    partner = raw;
+
     try {
       final s = await api.get('/v1/me/settings');
       settings = s is Map ? Map<String, dynamic>.from(s) : {};
     } catch (_) {}
     await refreshUnread();
-    notifyListeners();
+
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   Future<void> refreshUnread() async {
@@ -180,6 +404,42 @@ class AppState extends ChangeNotifier {
     await api.setTokens(Map<String, dynamic>.from(res as Map));
     await loadMe();
   }
+
+  /// Dev-mode login: opens a local session without calling the backend, so
+  /// the app can be used fully offline.
+  Future<void> loginLocally(String phone, {String? fullName}) async {
+    await api.setTokens({
+      'accessToken': 'dev-$phone',
+      'refreshToken': 'dev',
+    });
+
+    final existing = api.getLocalPartner();
+    final resolvedName = (fullName != null && fullName.trim().isNotEmpty)
+        ? fullName.trim()
+        : asString(existing?['fullName'], 'Dev Partner');
+
+    partner = <String, dynamic>{
+      ...?existing,
+      'id': 'dev',
+      'fullName': resolvedName == phone ? 'Dev Partner' : resolvedName,
+      'phone': phone,
+      'isOnline': true,
+      'kycStatus': 'not_started',
+    };
+    await api.saveLocalPartner(partner!);
+    offline = true;
+
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  // --------------------------------------------------
+  // SIGNUP
+  // --------------------------------------------------
+
+  /// Temporary dev OTP accepted to verify a mobile number without the backend.
+  static const String devOtpCode = '123456';
 
   Future<Map<String, dynamic>> signupStart({
     required String fullName,
@@ -304,5 +564,11 @@ class AppState extends ChangeNotifier {
     await api.clear();
     _clearSessionState();
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

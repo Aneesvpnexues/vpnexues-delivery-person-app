@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
 import 'core/firebase_startup.dart';
 import 'core/session_lifecycle.dart';
+import 'l10n/generated/app_localizations.dart';
 import 'screens/root_gate.dart';
 import 'state/app_state.dart';
 import 'ui/theme.dart';
@@ -27,14 +28,22 @@ class PartnerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'VP Nexues Partner',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      home: SessionLifecycle(
-        state: state,
-        child: RootGate(state: state),
-      ),
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'VP Nexues Partner',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(),
+          locale: state.locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SessionLifecycle(
+            state: state,
+            child: RootGate(state: state),
+          ),
+        );
+      },
     );
   }
 }

@@ -15,14 +15,12 @@ class OtpScreen extends StatefulWidget {
     required this.state,
     required this.phone,
     required this.purpose,
-    this.devCode,
     this.onResend,
   });
 
   final AppState state;
   final String phone;
   final String purpose;
-  final String? devCode;
   final Future Function()? onResend;
 
   @override
@@ -48,11 +46,6 @@ class _OtpScreenState extends State<OtpScreen> {
     super.initState();
     _editTapRecognizer = TapGestureRecognizer()
       ..onTap = () => Navigator.of(context).maybePop();
-
-    final dev = widget.devCode ?? '';
-    for (var i = 0; i < 6 && i < dev.length; i++) {
-      _controllers[i].text = dev[i];
-    }
 
     for (final node in _focus) {
       node.addListener(() => _handleFocus(node));

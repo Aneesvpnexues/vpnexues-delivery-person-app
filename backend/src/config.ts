@@ -34,7 +34,7 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().default(30),
   OTP_TTL_SECONDS: z.coerce.number().int().default(300),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().default(5),
-  OTP_DEV_ECHO: bool.default(true),       // return the OTP in the API response (never in production)
+  OTP_DEV_ECHO: bool.default(false),      // return the OTP in the API response (never in production)
   TRIAL_MODE: bool.default(false),        // hosted trial (Render/Supabase): allows OTP_DEV_ECHO with NODE_ENV=production
 
   // 32-byte key, base64. Encrypts bank account numbers at rest.

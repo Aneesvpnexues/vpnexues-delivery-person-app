@@ -190,7 +190,6 @@ class _LoginScreenState extends State<LoginScreen>
               state: widget.state,
               phone: phone,
               purpose: 'login',
-              devCode: res['devCode']?.toString(),
               onResend: () => widget.state.loginOtpStart(phone),
             ),
           ),

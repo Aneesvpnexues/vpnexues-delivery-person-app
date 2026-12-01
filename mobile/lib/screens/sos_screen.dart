@@ -326,7 +326,7 @@ Future<void> _sendHapticPattern() async {
   // Shizan's add-contact entry point is kept for the fixed-canvas helper;
   // the visible screen uses HEAD's themed Modal below.
   Future<void> _openAddContact() async {
-    if (_saving || _contacts.length >= 2) return;
+    if (_saving || _contacts.length >= 3) return;
     HapticFeedback.selectionClick();
     if (mounted) setState(() => _add = true);
   }
@@ -342,6 +342,7 @@ Future<void> _sendHapticPattern() async {
     setState(() => _saving = true);
 
     var savedToServer = false;
+    String? saveError;
     try {
       await widget.state.api.post('/v1/emergency-contacts', body: {
         'name': name,
@@ -349,10 +350,20 @@ Future<void> _sendHapticPattern() async {
         'phone': phone,
       });
       savedToServer = true;
-    } catch (_) {
-      // Offline/local dev flow: keep the contact in app state only.
+    } catch (e) {
+      if (widget.state.api.isLocalSession) {
+        // Offline/local dev flow: keep the contact in app state only.
+      } else {
+        saveError = e is ApiException ? e.message : 'Could not save emergency contact';
+      }
     }
     if (!mounted) return;
+
+    if (saveError != null) {
+      setState(() => _saving = false);
+      showToast(context, saveError);
+      return;
+    }
 
     if (savedToServer) {
       await _loadContacts();
@@ -870,39 +881,43 @@ AnimatedBuilder(
                                 ),
                               )
                             else if (_contacts.isEmpty)
-                              Row(
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'Add someone we should call if you’re in an accident.',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 12.5,
-                                        height: 1.35,
-                                        color: C.muted,
-                                      ),
+                                  const Text(
+                                    'Add someone we should call if you’re in an accident.',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12.5,
+                                      height: 1.35,
+                                      color: C.muted,
                                     ),
                                   ),
-                                  const SizedBox(width: 10),
-                                  OutlinedButton.icon(
-                                    onPressed: () {
-                                      HapticFeedback.selectionClick();
-                                      setState(() => _add = true);
-                                    },
-                                    icon: const Icon(LucideIcons.plus, size: 15),
-                                    label: const Text(
-                                      'ADD',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                  const SizedBox(height: 14),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 48,
+                                    child: OutlinedButton.icon(
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() => _add = true);
+                                      },
+                                      icon: const Icon(LucideIcons.plus, size: 16),
+                                      label: const Text(
+                                        'ADD CONTACT',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.5,
+                                        ),
                                       ),
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: C.green,
-                                      side: const BorderSide(color: C.green),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(14),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: C.green,
+                                        side: const BorderSide(color: C.green, width: 1.3),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(16),
+                                        ),
                                       ),
                                     ),
                                   ),

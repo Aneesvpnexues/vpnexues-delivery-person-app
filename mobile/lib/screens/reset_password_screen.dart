@@ -20,7 +20,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   final _password = TextEditingController();
   bool _sent = false;
   bool _loading = false;
-  String? _devCode;
 
   @override
   void dispose() {
@@ -38,13 +37,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     }
     setState(() => _loading = true);
     try {
-      final res = await widget.state.resetStart(phone);
+      await widget.state.resetStart(phone);
       if (!mounted) return;
-      final dev = res['devCode']?.toString();
       setState(() {
         _sent = true;
-        _devCode = dev;
-        if (dev != null) _code.text = dev;
       });
     } catch (e) {
       if (!mounted) return;
@@ -132,19 +128,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                 placeholder: 'New password',
                 obscure: true,
               ),
-              if (_devCode != null) ...[
-                DBox(
-                  x: 20,
-                  y: 492,
-                  w: 372,
-                  h: 48,
-                  r: 16,
-                  bg: const Color(0xFFE5F4E9),
-                  border: Border.all(color: const Color(0xFFC4E7CE)),
-                ),
-                const DSvg('assets/ui/check-green.svg', x: 36, y: 508, w: 16, h: 16),
-                DTxt('Trial code: $_devCode', x: 64, y: 506, w: 314, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.green),
-              ],
             ],
 
             PrimaryButton(
@@ -166,7 +149,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     ? null
                     : () => setState(() {
                           _sent = false;
-                          _devCode = null;
                           _code.clear();
                         }),
               ),
