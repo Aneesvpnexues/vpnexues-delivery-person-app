@@ -99,6 +99,7 @@ String statusLabel(String status) {
     'open': 'Open',
     'resolved': 'Resolved',
     'closed': 'Closed',
+    'onboarding': 'Onboarding',
     'active': 'Active',
     'suspended': 'Suspended',
     'deactivated': 'Deactivated',
@@ -109,6 +110,17 @@ String statusLabel(String status) {
     'weekly': 'Weekly',
   };
   return labels[status] ?? status.replaceAll('_', ' ');
+}
+
+/// KYC labels use the backend `kyc_status` enum verbatim in readable form.
+String kycStatusLabel(String status) {
+  const labels = {
+    'not_started': 'KYC not started',
+    'in_review': 'KYC in review',
+    'verified': 'KYC verified',
+    'rejected': 'KYC rejected',
+  };
+  return labels[status] ?? 'KYC ${statusLabel(status).toLowerCase()}';
 }
 
 String docLabel(String type) {

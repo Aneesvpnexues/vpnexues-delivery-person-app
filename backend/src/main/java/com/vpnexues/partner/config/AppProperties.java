@@ -15,7 +15,8 @@ public record AppProperties(
         String uploadDir,
         String publicBaseUrl,
         int instantPayoutFeePaise,
-        int instantPayoutMinPaise
+        int instantPayoutMinPaise,
+        FirebaseProperties firebase
 ) {
     public String[] corsOriginList() {
         return corsOrigins.split(",");

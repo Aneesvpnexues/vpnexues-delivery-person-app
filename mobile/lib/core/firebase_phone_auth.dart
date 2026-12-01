@@ -1,20 +1,25 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+
+import 'api_client.dart';
 
 /// Result of a real Firebase Phone Authentication sign-in.
 ///
-/// The Firebase ID token is intentionally not exposed. It is obtained only to
-/// confirm that a usable token exists for future Spring Boot integration.
+/// The ID token lives only in this short-lived in-memory value and is passed
+/// directly to the Spring Boot exchange endpoint. It is never persisted or
+/// logged by the app.
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
     required this.currentUserAvailable,
-    required this.idTokenAvailable,
+    required this.idToken,
   });
 
   final bool currentUserAvailable;
-  final bool idTokenAvailable;
+  final String idToken;
 
+  bool get idTokenAvailable => idToken.isNotEmpty;
   bool get isComplete => currentUserAvailable && idTokenAvailable;
 }
 
@@ -107,12 +112,16 @@ class FirebasePhoneOtpService implements PhoneOtpService {
       );
     }
 
-    // Obtain the token without returning, persisting or logging it.
+    // Keep the verified Firebase token in memory only until the backend
+    // exchange completes. It is never written to storage or logged.
     final idToken = await user.getIdToken(false);
-    return FirebasePhoneOtpResult(
-      currentUserAvailable: true,
-      idTokenAvailable: (idToken ?? '').isNotEmpty,
-    );
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'id-token-unavailable',
+        message: 'Firebase did not return a usable ID token.',
+      );
+    }
+    return FirebasePhoneOtpResult(currentUserAvailable: true, idToken: idToken);
   }
 
   @override
@@ -147,18 +156,106 @@ String firebasePhoneOtpMessage(Object error) {
       case 'quota-exceeded':
         return 'Firebase SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
+      case 'invalid-verification-id':
+      case 'missing-verification-id':
       case 'code-expired':
       case 'session-expired':
+      case 'credential-too-old':
+      case 'requires-recent-login':
         return 'That code is invalid or expired. Request a new one.';
+      case 'user-not-found':
+        return 'Firebase could not find that phone sign-in. Request a new code.';
+      case 'web-context-cancelled':
+        return 'Firebase verification was cancelled. Please try again.';
+      case 'captcha-check-failed':
+        return 'Firebase could not verify this device. Please try again.';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'This number is already linked to another sign-in method.';
       case 'user-disabled':
         return 'This Firebase account is disabled. Contact support.';
+      case 'id-token-unavailable':
+        return 'Firebase verification did not return a usable token. Try again.';
       case 'app-not-authorized':
       case 'invalid-app-credential':
         return 'This app is not authorized for Firebase Phone Authentication.';
     }
   }
   return 'Firebase phone verification failed. Please try again.';
+}
+
+/// Builds the network message shown after a verified Firebase sign-in cannot
+/// reach the backend. Debug builds explain the two addresses that commonly
+/// look correct but are not reachable from a physical Android phone.
+String firebaseNetworkMessage({
+  required TargetPlatform platform,
+  required String baseUrl,
+  required bool debug,
+}) {
+  const generic =
+      'Cannot reach the server. Check your connection and try again.';
+  if (!debug || platform != TargetPlatform.android) return generic;
+
+  final host = Uri.tryParse(baseUrl)?.host.toLowerCase() ?? '';
+  if (host == '127.0.0.1' || host == 'localhost') {
+    return '$generic On a phone, $host points to the phone itself; use your computer’s Wi-Fi IP instead.';
+  }
+  if (host == '10.0.2.2') {
+    return '$generic 10.0.2.2 only works in the Android emulator; use your computer’s Wi-Fi IP on a physical phone.';
+  }
+  return generic;
+}
+
+/// Maps backend exchange failures to clear, action-oriented messages.
+///
+/// Only stable error codes and generic details are used; Firebase ID tokens,
+/// JWTs and OTPs are never included in UI text or logs.
+String firebaseSignInMessage(Object error) {
+  if (error is ApiException) {
+    if (error.status == 0 || error.code == 'NETWORK') {
+      return firebaseNetworkMessage(
+        platform: defaultTargetPlatform,
+        baseUrl: ApiClient.baseUrl,
+        debug: kDebugMode,
+      );
+    }
+    switch (error.code) {
+      case 'FIREBASE_TOKEN_INVALID':
+      case 'UNAUTHENTICATED':
+      case 'INVALID_SESSION':
+        return error.status == 401
+            ? 'Firebase verification expired. Request a new code and sign in again.'
+            : error.message;
+      case 'FIREBASE_AUTH_UNAVAILABLE':
+      case 'SERVER':
+        return 'Firebase sign-in is temporarily unavailable. Please try again shortly.';
+      case 'FIREBASE_EXCHANGE_TOO_MANY':
+      case 'OTP_TOO_SOON':
+      case 'OTP_LOCKED':
+      case 'TOO_MANY_REQUESTS':
+        return 'Too many sign-in attempts. Please wait a moment and try again.';
+      case 'PARTNER_NOT_LINKED':
+        return error.message;
+      case 'PARTNER_IDENTITY_AMBIGUOUS':
+        return 'This verified number matches more than one partner account. Contact support.';
+      case 'PARTNER_BLOCKED':
+      case 'ACCOUNT_BLOCKED':
+        return 'Your account is not active. Contact support.';
+      case 'PARTNER_NOT_APPROVED':
+        return 'Your partner account is not approved for deliveries yet.';
+    }
+    if (error.status == 401) {
+      return 'Firebase verification expired. Request a new code and sign in again.';
+    }
+    if (error.status == 403) {
+      return 'This verified number is not approved for partner sign-in. Contact support.';
+    }
+    if (error.status == 429) {
+      return 'Too many sign-in attempts. Please wait a moment and try again.';
+    }
+    if (error.status >= 500) {
+      return 'The server is unavailable right now. Please try again shortly.';
+    }
+  }
+  return firebasePhoneOtpMessage(error);
 }

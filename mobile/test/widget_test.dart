@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
 import 'package:vpnexues_partner/core/format.dart';
-import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/login_screen.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
 import 'package:vpnexues_partner/ui/theme.dart';
@@ -32,15 +31,15 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final state = AppState(ApiClient(prefs));
 
-    await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(),
-      localizationsDelegates: const [AppLocalizations.delegate],
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: LoginScreen(state: state),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: LoginScreen(state: state),
+      ),
+    );
 
-    expect(find.text('Welcome back.'), findsOneWidget);
-    expect(find.text('LOG IN'), findsOneWidget);
+    expect(find.text('Welcome back!'), findsOneWidget);
+    expect(find.text('LOG IN →'), findsOneWidget);
     expect(find.text('Mobile number'), findsOneWidget);
   });
 }

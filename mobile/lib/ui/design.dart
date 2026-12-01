@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../l10n/generated/app_localizations.dart';
-
 const double kDesignW = 412;
 const double kDesignH = 915;
 const double kBottomSlack = 30;
@@ -37,72 +35,73 @@ const kGrad = LinearGradient(
 );
 
 List<BoxShadow> sh(double y, double blur, double opacity, [double x = 0]) => [
-      BoxShadow(
-        color: C.green.withValues(alpha: opacity),
-        offset: Offset(x, y),
-        blurRadius: blur,
-      ),
-    ];
+  BoxShadow(
+    color: C.green.withValues(alpha: opacity),
+    offset: Offset(x, y),
+    blurRadius: blur,
+  ),
+];
 
 /// 412x915 design canvas, uniformly scaled and centred like the original Phone.tsx.
 class DesignCanvas extends StatelessWidget {
-  const DesignCanvas({
-    super.key,
-    required this.child,
-    this.background,
-    this.bottomNav,
-  });
+  const DesignCanvas({super.key, required this.child, this.background});
 
   final Widget child;
   final Color? background;
-  final Widget? bottomNav;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      final desk = c.maxWidth > 600;
-      final s = desk
-          ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
-          : math.min(c.maxWidth / kDesignW, c.maxHeight / (kDesignH - kBottomSlack));
-      final w = kDesignW * s;
-      final h = kDesignH * s;
-      final left = (c.maxWidth - w) / 2;
-      final top = desk
-          ? math.max(0.0, (c.maxHeight - h) / 2)
-          : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
-      final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
-      return ColoredBox(
-        color: desk ? Theme.of(context).colorScheme.surfaceContainer : bg,
-        child: Stack(
-          children: [
-            Positioned(
-              left: left,
-              top: top,
-              width: w,
-              height: h,
-              child: FittedBox(
-                fit: BoxFit.fill,
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: kDesignW,
-                  height: kDesignH,
-                  // Every screen sits inside a Scaffold so that toasts
-                  // (ScaffoldMessenger), Material-dependent widgets and
-                  // keyboard presentation always have a host, while the
-                  // canvas keeps its fixed 412x915 design geometry.
-                  child: Scaffold(
-                    backgroundColor: bg,
-                    resizeToAvoidBottomInset: false,
-                    body: ColoredBox(color: bg, child: child),
+    return LayoutBuilder(
+      builder: (context, c) {
+        final desk = c.maxWidth > 600;
+        final s = desk
+            ? math.min(
+                1.0,
+                math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH),
+              )
+            : math.min(
+                c.maxWidth / kDesignW,
+                c.maxHeight / (kDesignH - kBottomSlack),
+              );
+        final w = kDesignW * s;
+        final h = kDesignH * s;
+        final left = (c.maxWidth - w) / 2;
+        final top = desk
+            ? math.max(0.0, (c.maxHeight - h) / 2)
+            : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
+        final bg = background ?? C.bg;
+        return ColoredBox(
+          color: desk ? const Color(0xFFE9ECE4) : bg,
+          child: Stack(
+            children: [
+              Positioned(
+                left: left,
+                top: top,
+                width: w,
+                height: h,
+                child: FittedBox(
+                  fit: BoxFit.fill,
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: kDesignW,
+                    height: kDesignH,
+                    // Every screen sits inside a Scaffold so that toasts
+                    // (ScaffoldMessenger), Material-dependent widgets and
+                    // keyboard presentation always have a host, while the
+                    // canvas keeps its fixed 412x915 design geometry.
+                    child: Scaffold(
+                      backgroundColor: bg,
+                      resizeToAvoidBottomInset: false,
+                      body: ColoredBox(color: bg, child: child),
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (bottomNav != null) bottomNav!,
-          ],
-        ),
-      );
-    });
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -173,7 +172,7 @@ class DTxt extends StatelessWidget {
     this.w = 372,
     this.s = 13,
     this.wt = FontWeight.w400,
-    this.c,
+    this.c = C.ink,
     this.lh,
     this.align = TextAlign.left,
     this.ls,
@@ -188,7 +187,7 @@ class DTxt extends StatelessWidget {
   final double w;
   final double s;
   final FontWeight wt;
-  final Color? c;
+  final Color c;
   final double? lh;
   final TextAlign align;
   final double? ls;
@@ -209,12 +208,13 @@ class DTxt extends StatelessWidget {
           text,
           textAlign: align,
           maxLines: maxLines,
-          overflow: overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),
+          overflow:
+              overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: s,
             fontWeight: wt,
-            color: c ?? Theme.of(context).colorScheme.onSurface,
+            color: c,
             height: lh == null ? 1.35 : lh! / s,
             letterSpacing: ls,
           ),
@@ -225,7 +225,16 @@ class DTxt extends StatelessWidget {
 }
 
 class DImg extends StatelessWidget {
-  const DImg(this.asset, {super.key, required this.x, required this.y, required this.w, required this.h, this.fit = BoxFit.fill, this.opacity = 1});
+  const DImg(
+    this.asset, {
+    super.key,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.fit = BoxFit.fill,
+    this.opacity = 1,
+  });
 
   final String asset;
   final double x;
@@ -251,7 +260,16 @@ class DImg extends StatelessWidget {
 }
 
 class DSvg extends StatelessWidget {
-  const DSvg(this.asset, {super.key, required this.x, required this.y, required this.w, required this.h, this.opacity = 1, this.fit = BoxFit.fill});
+  const DSvg(
+    this.asset, {
+    super.key,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.opacity = 1,
+    this.fit = BoxFit.fill,
+  });
 
   final String asset;
   final double x;
@@ -277,7 +295,15 @@ class DSvg extends StatelessWidget {
 }
 
 class DIcon extends StatelessWidget {
-  const DIcon(this.icon, {super.key, this.x, this.y, this.s = 20, this.c = C.green, this.sw = 1.7});
+  const DIcon(
+    this.icon, {
+    super.key,
+    this.x,
+    this.y,
+    this.s = 20,
+    this.c = C.green,
+    this.sw = 1.7,
+  });
 
   final IconData icon;
   final double? x;
@@ -306,19 +332,11 @@ class Logo extends StatelessWidget {
     final body = SizedBox(
       width: s,
       height: s,
-      child: ClipOval(
-        child: Stack(
-          clipBehavior: Clip.hardEdge,
-          children: [
-            Positioned(
-              left: -1.1589 * s,
-              top: -0.7059 * s,
-              width: 3.3113 * s,
-              height: 7.3529 * s,
-              child: Image.asset('assets/logo.png', fit: BoxFit.fill, gaplessPlayback: true),
-            ),
-          ],
-        ),
+      child: Image.asset(
+        'assets/vpnexues_official_logo.png',
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.high,
       ),
     );
     if (x == null || y == null) return body;
@@ -338,7 +356,8 @@ class Backdrop extends StatelessWidget {
         const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
         const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
         const DImg('assets/art/leaves.png', x: 326, y: 0, w: 86, h: 86),
-        for (final o in outlines) DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
+        for (final o in outlines)
+          DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
       ],
     );
   }
@@ -362,7 +381,6 @@ class BackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return Stack(
       children: [
         Positioned(
@@ -382,9 +400,27 @@ class BackBar extends StatelessWidget {
           ),
         ),
         if (title != null)
-          DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
+          DTxt(
+            title!,
+            x: 80,
+            y: 51,
+            w: 246,
+            s: 20,
+            wt: FontWeight.w700,
+            lh: 28,
+          ),
         if (step != null)
-          DTxt(l.stepOf5(step!), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(
+            'Step $step of 5',
+            x: 325,
+            y: 57,
+            w: 68,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.muted,
+            align: TextAlign.right,
+          ),
         if (right != null) right!,
       ],
     );
@@ -392,7 +428,14 @@ class BackBar extends StatelessWidget {
 }
 
 class RoundBtn extends StatelessWidget {
-  const RoundBtn({super.key, required this.icon, this.x = 344, this.y = 40, this.dot = false, this.onTap});
+  const RoundBtn({
+    super.key,
+    required this.icon,
+    this.x = 344,
+    this.y = 40,
+    this.dot = false,
+    this.onTap,
+  });
 
   final IconData icon;
   final double x;
@@ -408,12 +451,16 @@ class RoundBtn extends StatelessWidget {
       w: 48,
       h: 48,
       r: 24,
-      bg: Theme.of(context).colorScheme.surface,
+      bg: Colors.white,
       shadow: sh(4, 12, .05),
       onTap: onTap,
       child: Stack(
         children: [
-          Positioned(left: 14, top: 14, child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary)),
+          Positioned(
+            left: 14,
+            top: 14,
+            child: Icon(icon, size: 20, color: C.green),
+          ),
           if (dot)
             Positioned(
               left: 29,
@@ -421,7 +468,10 @@ class RoundBtn extends StatelessWidget {
               child: Container(
                 width: 5,
                 height: 5,
-                decoration: const BoxDecoration(color: Color(0xFFE5484D), shape: BoxShape.circle),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE5484D),
+                  shape: BoxShape.circle,
+                ),
               ),
             ),
         ],
@@ -456,19 +506,34 @@ class Pill extends StatelessWidget {
       width: w,
       height: 24,
       padding: const EdgeInsets.symmetric(horizontal: 11),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         mainAxisSize: w == null ? MainAxisSize.min : MainAxisSize.max,
-        mainAxisAlignment: w == null ? MainAxisAlignment.start : MainAxisAlignment.center,
+        mainAxisAlignment: w == null
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.center,
         children: [
-          Container(width: 7, height: 7, decoration: BoxDecoration(color: dot ?? fg, shape: BoxShape.circle)),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dot ?? fg, shape: BoxShape.circle),
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w700, color: fg, height: 15.4 / 11),
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                height: 15.4 / 11,
+              ),
             ),
           ),
         ],
@@ -480,7 +545,17 @@ class Pill extends StatelessWidget {
 }
 
 class Tile extends StatelessWidget {
-  const Tile({super.key, this.x, this.y, this.s = 36, this.bg = const Color(0xFFEEF5DB), required this.icon, this.c, this.r = 14, this.isize = 21});
+  const Tile({
+    super.key,
+    this.x,
+    this.y,
+    this.s = 36,
+    this.bg = const Color(0xFFEEF5DB),
+    required this.icon,
+    this.c,
+    this.r = 14,
+    this.isize = 21,
+  });
 
   final double? x;
   final double? y;
@@ -496,7 +571,9 @@ class Tile extends StatelessWidget {
     final body = SizedBox(
       width: s,
       height: s,
-      child: Center(child: Icon(icon, size: isize, color: c ?? C.green)),
+      child: Center(
+        child: Icon(icon, size: isize, color: c ?? C.green),
+      ),
     );
     if (x == null) return body;
     return Positioned(left: x, top: y ?? 0, child: body);
@@ -504,7 +581,14 @@ class Tile extends StatelessWidget {
 }
 
 class ToggleSwitch extends StatelessWidget {
-  const ToggleSwitch({super.key, this.x, this.y, required this.on, required this.onChanged, this.onColor = C.accent});
+  const ToggleSwitch({
+    super.key,
+    this.x,
+    this.y,
+    required this.on,
+    required this.onChanged,
+    this.onColor = C.accent,
+  });
 
   final double? x;
   final double? y;
@@ -534,7 +618,13 @@ class ToggleSwitch extends StatelessWidget {
             decoration: BoxDecoration(
               color: Colors.white,
               shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), offset: const Offset(0, 2), blurRadius: 4)],
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .15),
+                  offset: const Offset(0, 2),
+                  blurRadius: 4,
+                ),
+              ],
             ),
           ),
         ),
@@ -586,7 +676,13 @@ class PrimaryButton extends StatelessWidget {
           alignment: Alignment.center,
           child: Text(
             label,
-            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: color, letterSpacing: .2),
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: color,
+              letterSpacing: .2,
+            ),
           ),
         ),
       ),
@@ -595,7 +691,12 @@ class PrimaryButton extends StatelessWidget {
 }
 
 class OutlineButton extends StatelessWidget {
-  const OutlineButton({super.key, required this.y, required this.label, this.onTap});
+  const OutlineButton({
+    super.key,
+    required this.y,
+    required this.label,
+    this.onTap,
+  });
 
   final double y;
   final String label;
@@ -613,14 +714,19 @@ class OutlineButton extends StatelessWidget {
         onTap: onTap,
         child: Container(
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: Colors.white,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2),
+            border: Border.all(color: C.green, width: 2),
           ),
           alignment: Alignment.center,
           child: Text(
             label,
-            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+            style: const TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: C.green,
+            ),
           ),
         ),
       ),
@@ -631,7 +737,19 @@ class OutlineButton extends StatelessWidget {
 enum BtnKind { primary, outline, yellow, muted, danger }
 
 class Btn extends StatelessWidget {
-  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon});
+  const Btn({
+    super.key,
+    this.x = 20,
+    this.y,
+    this.w = 372,
+    this.h = 56,
+    required this.label,
+    this.onTap,
+    this.kind = BtnKind.primary,
+    this.fs = 14,
+    this.icon,
+    this.iconAfter = false,
+  });
 
   final double x;
   final double? y;
@@ -642,14 +760,25 @@ class Btn extends StatelessWidget {
   final BtnKind kind;
   final double fs;
   final IconData? icon;
+  final bool iconAfter;
 
   @override
   Widget build(BuildContext context) {
     final (bg, fg, border, shadow) = switch (kind) {
       BtnKind.primary => (C.green, Colors.white, null, sh(10, 18, .18)),
-      BtnKind.outline => (Colors.white, C.green, Border.all(color: C.green, width: 2), null),
+      BtnKind.outline => (
+        Colors.white,
+        C.green,
+        Border.all(color: C.green, width: 2),
+        null,
+      ),
       BtnKind.yellow => (C.yellow, C.green, null, sh(10, 18, .18)),
-      BtnKind.muted => (const Color(0xFFE3EBDE), const Color(0xFF405947), null, null),
+      BtnKind.muted => (
+        const Color(0xFFE3EBDE),
+        const Color(0xFF405947),
+        null,
+        null,
+      ),
       BtnKind.danger => (C.danger, Colors.white, null, sh(10, 18, .2)),
     };
     final body = GestureDetector(
@@ -658,20 +787,37 @@ class Btn extends StatelessWidget {
       child: Container(
         width: w,
         height: h,
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(h / 2), border: border, boxShadow: shadow),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(h / 2),
+          border: border,
+          boxShadow: shadow,
+        ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
+            if (icon != null && !iconAfter) ...[
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 8),
+            ],
             Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontFamily: 'Inter', fontSize: fs, fontWeight: FontWeight.w700, color: fg),
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: fs,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
               ),
             ),
+            if (icon != null && iconAfter) ...[
+              const SizedBox(width: 8),
+              Icon(icon, size: 16, color: fg),
+            ],
           ],
         ),
       ),
@@ -722,20 +868,32 @@ class Field extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (label != null) ...[
-          Text(label!, style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface, height: 18.2 / 13)),
+          Text(
+            label!,
+            style: const TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: C.ink,
+              height: 18.2 / 13,
+            ),
+          ),
           const SizedBox(height: 8),
         ],
         Container(
           height: h,
           padding: const EdgeInsets.symmetric(horizontal: 17),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: ok ? const Color(0xFF81C895) : Theme.of(context).dividerColor),
+            border: Border.all(color: ok ? const Color(0xFF81C895) : C.line),
           ),
           child: Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant), const SizedBox(width: 11)],
+              if (icon != null) ...[
+                Icon(icon, size: 18, color: C.muted),
+                const SizedBox(width: 11),
+              ],
               Expanded(
                 child: TextField(
                   controller: controller,
@@ -743,8 +901,13 @@ class Field extends StatelessWidget {
                   onTap: onTap,
                   obscureText: obscure,
                   keyboardType: keyboard,
-                  cursorColor: Theme.of(context).colorScheme.primary,
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
+                  cursorColor: C.green,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: C.ink,
+                  ),
                   decoration: InputDecoration(
                     isDense: true,
                     filled: false,
@@ -755,7 +918,12 @@ class Field extends StatelessWidget {
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
                     hintText: placeholder,
-                    hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
+                    hintStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF9AA69E),
+                    ),
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
@@ -784,86 +952,62 @@ class BottomNav extends StatelessWidget {
     ('profile', 'Profile', LucideIcons.user),
   ];
 
-  static String _label(AppLocalizations l, String key) {
-    switch (key) {
-      case 'orders':
-        return l.navOrders;
-      case 'earnings':
-        return l.navEarnings;
-      case 'profile':
-        return l.navProfile;
-      default:
-        return l.navHome;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-
-    return Positioned(
-      left: 20,
-      right: 20,
-      bottom: 16 + MediaQuery.of(context).padding.bottom,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          height: 68,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 7,
-          ),
-          decoration: BoxDecoration(
-            color: C.green,
-            borderRadius: BorderRadius.circular(26),
-            boxShadow: sh(12, 24, .2),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < tabs.length; i++)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onTap(tabs[i].$1),
-                    child: Container(
-                      decoration: BoxDecoration(
+    return DBox(
+      x: 20,
+      y: 816,
+      w: 372,
+      h: 68,
+      r: 26,
+      bg: C.green,
+      shadow: sh(12, 24, .2),
+      child: Stack(
+        children: [
+          for (var i = 0; i < tabs.length; i++)
+            Positioned(
+              left: 17 + i * 90.0,
+              top: 7,
+              width: 68,
+              height: 54,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onTap(tabs[i].$1),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: tabs[i].$1 == active
+                        ? const Color(0xFF246849)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        tabs[i].$3,
+                        size: 20,
                         color: tabs[i].$1 == active
-                            ? const Color(0xFF246849)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(18),
+                            ? C.yellow
+                            : const Color(0xFFCEE3D0),
                       ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            tabs[i].$3,
-                            size: 20,
-                            color: tabs[i].$1 == active
-                                ? C.yellow
-                                : const Color(0xFFCEE3D0),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _label(l, tabs[i].$1),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: tabs[i].$1 == active
-                                  ? C.yellow
-                                  : const Color(0xFFCEE3D0),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(height: 4),
+                      Text(
+                        tabs[i].$2,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: tabs[i].$1 == active
+                              ? C.yellow
+                              : const Color(0xFFCEE3D0),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -876,10 +1020,19 @@ class Steps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return Stack(
       children: [
-        DTxt(l.stepOf5(step), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+        DTxt(
+          'Step $step of 5',
+          x: 325,
+          y: 57,
+          w: 68,
+          s: 11,
+          wt: FontWeight.w700,
+          lh: 15.4,
+          c: C.muted,
+          align: TextAlign.right,
+        ),
         for (var i = 0; i < 5; i++)
           DBox(
             x: 20 + i * 76.0,
@@ -895,7 +1048,12 @@ class Steps extends StatelessWidget {
 }
 
 class Modal extends StatelessWidget {
-  const Modal({super.key, required this.onClose, required this.child, this.w = 372});
+  const Modal({
+    super.key,
+    required this.onClose,
+    required this.child,
+    this.w = 372,
+  });
 
   final VoidCallback onClose;
   final Widget child;
@@ -915,9 +1073,15 @@ class Modal extends StatelessWidget {
               width: w,
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
+                color: Colors.white,
                 borderRadius: BorderRadius.circular(28),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 60, offset: const Offset(0, 24))],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .25),
+                    blurRadius: 60,
+                    offset: const Offset(0, 24),
+                  ),
+                ],
               ),
               child: child,
             ),
@@ -937,9 +1101,14 @@ void showToast(BuildContext context, String message) {
       SnackBar(
         content: Text(
           message,
-          style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
         ),
-        backgroundColor: Theme.of(context).colorScheme.primary,
+        backgroundColor: C.green,
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.fromLTRB(20, 0, 20, 24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -966,7 +1135,9 @@ class GradientText extends StatelessWidget {
   Widget build(BuildContext context) {
     return ShaderMask(
       blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => gradient.createShader(Rect.fromLTWH(0, 0, bounds.width, bounds.height)),
+      shaderCallback: (bounds) => gradient.createShader(
+        Rect.fromLTWH(0, 0, bounds.width, bounds.height),
+      ),
       child: Text(text, textAlign: align, style: style),
     );
   }

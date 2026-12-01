@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:country_code_picker/country_code_picker.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../state/app_state.dart';
@@ -10,7 +9,11 @@ import 'firebase_phone_auth_screen.dart';
 import 'otp_screen.dart';
 import 'reset_password_screen.dart';
 import 'signup_screen.dart';
-import 'support_screen.dart';
+
+Duration _motion(BuildContext context, int milliseconds) =>
+    (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+    ? Duration.zero
+    : Duration(milliseconds: milliseconds);
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.state});
@@ -21,124 +24,165 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _mobile = TextEditingController();
   final _password = TextEditingController();
-
   final _mobileFocus = FocusNode();
   final _passwordFocus = FocusNode();
-
-  final _mobileKey = GlobalKey();
-  final _passwordKey = GlobalKey();
-
-  final _scrollController = ScrollController();
-
-  // Shizan's international-phone state, wired into HEAD's prefix widget.
-  String _selectedCountryCode = '+91';
-  String _selectedCountryIso = 'IN';
-
-  /// HEAD keeps the 10-digit default; other calling codes use Shizan's E.164
-  /// headroom calculation so the active field still respects 15 digits total.
-  int get _maxNationalDigits => _selectedCountryCode == '+91'
-      ? 10
-      : (15 - _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length)
-          .clamp(1, 15)
-          .toInt();
-
-  int get _minNationalDigits => _selectedCountryCode == '+91'
-      ? 10
-      : (8 - _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length)
-          .clamp(1, 15)
-          .toInt();
+  late final AnimationController _intro;
 
   String _tab = 'password';
   bool _show = false;
-  bool _keep = true;
   bool _busy = false;
-  bool _submittedOnce = false;
+  String _focused = '';
+  String? _mobileError;
+  String? _passwordError;
+  String? _formError;
+
+  ModalRoute<dynamic>? _route;
+  bool _introStarted = false;
 
   @override
   void initState() {
     super.initState();
-    _mobileFocus.addListener(() => _handleFocus(_mobileFocus, _mobileKey));
-    _passwordFocus.addListener(() => _handleFocus(_passwordFocus, _passwordKey));
+    _intro = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 780),
+    );
+    _mobileFocus.addListener(() => _trackFocus(_mobileFocus, 'mobile'));
+    _passwordFocus.addListener(() => _trackFocus(_passwordFocus, 'password'));
+    WidgetsBinding.instance.addObserver(this);
   }
 
-  void _handleFocus(FocusNode node, GlobalKey fieldKey) {
-    if (mounted) setState(() {});
-    if (!node.hasFocus) return;
+  void _trackFocus(FocusNode node, String key) {
+    if (!mounted) return;
+    setState(
+      () => _focused = node.hasFocus ? key : (_focused == key ? '' : _focused),
+    );
+  }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
-        final ctx = fieldKey.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-            alignment: 0.28,
-          );
-        }
-      });
-    });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // ModalRoute.of keeps this State dependent on route status changes, so
+    // didChangeDependencies runs when this screen is covered or revealed.
+    _route = ModalRoute.of(context);
+    if (!_introStarted) {
+      _introStarted = true;
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _intro.value = 1;
+      } else {
+        _intro.forward(from: 0);
+      }
+    }
+    _syncPlayback();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncPlayback();
+
+  void _syncPlayback() {
+    if (!mounted) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _intro.stop();
+      _intro.value = 1;
+      return;
+    }
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final onScreen =
+        (_route?.isCurrent ?? true) &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+    if (!onScreen) {
+      _intro.stop();
+      return;
+    }
+    if (_intro.value < 1 && !_intro.isAnimating) {
+      _intro.forward();
+    }
+  }
+
+  double _section(double begin, double end) {
+    final raw = ((_intro.value - begin) / (end - begin)).clamp(0.0, 1.0);
+    return Curves.easeOutCubic.transform(raw.toDouble());
+  }
+
+  Widget _entry(double begin, double end, double slide, Widget child) {
+    return AnimatedBuilder(
+      animation: _intro,
+      builder: (context, slot) => _LoginEntrance(
+        progress: _section(begin, end),
+        slide: slide,
+        child: slot!,
+      ),
+      child: child,
+    );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _mobile.dispose();
     _password.dispose();
     _mobileFocus.dispose();
     _passwordFocus.dispose();
-    _scrollController.dispose();
+    _intro.dispose();
     super.dispose();
   }
 
+  void _changeTab(String value) {
+    if (value == _tab) return;
+    setState(() {
+      _tab = value;
+      _mobileError = null;
+      _passwordError = null;
+      _formError = null;
+    });
+  }
+
+  void _onMobileChanged(String _) {
+    if (_mobileError == null && _formError == null) return;
+    setState(() {
+      _mobileError = null;
+      _formError = null;
+    });
+  }
+
+  void _onPasswordChanged(String _) {
+    if (_passwordError == null && _formError == null) return;
+    setState(() {
+      _passwordError = null;
+      _formError = null;
+    });
+  }
+
   Future<void> _submit() async {
-    FocusScope.of(context).unfocus();
-    if (!_submittedOnce) {
-      setState(() => _submittedOnce = true);
-    }
-
-    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    // Shizan's full international number is passed to the dev login/OTP flows.
-    final phone = '$_selectedCountryCode$nationalNumber';
-    final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
-
-    // Keep HEAD's 10-digit rule (and its string) for the default India prefix;
-    // use Shizan's E.164 bounds for every other calling code.
-    final invalidIndia = _selectedCountryCode == '+91' &&
-        nationalNumber.length < _minNationalDigits;
-    final invalidInternational = _selectedCountryCode != '+91' &&
-        (internationalDigits.length < 8 || internationalDigits.length > 15);
-    if (invalidIndia || invalidInternational) {
-      HapticFeedback.lightImpact();
-      showToast(
-        context,
-        _selectedCountryCode == '+91'
-            ? 'Enter your 10-digit mobile number'
-            : 'Enter a valid international mobile number',
-      );
+    setState(() {
+      _mobileError = null;
+      _passwordError = null;
+      _formError = null;
+    });
+    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    if (phone.length < 10) {
+      final message = 'Enter your 10-digit mobile number';
+      setState(() => _mobileError = message);
+      showToast(context, message);
       return;
     }
     if (_tab == 'password' && _password.text.isEmpty) {
-      HapticFeedback.lightImpact();
-      showToast(context, 'Enter your password');
+      final message = 'Enter your password';
+      setState(() => _passwordError = message);
+      showToast(context, message);
       return;
     }
-
-    HapticFeedback.mediumImpact();
     setState(() => _busy = true);
     try {
       if (_tab == 'password') {
-        // Dev mode: log in locally without calling the server.
-        await widget.state.loginLocally(phone);
-        await widget.state.saveLoginPhone(phone);
+        await widget.state.login(phone, _password.text);
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
-        // Dev mode: go straight to the OTP screen without calling the server.
-        await widget.state.saveLoginPhone(phone);
+        final res = await widget.state.loginOtpStart(phone);
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -146,227 +190,608 @@ class _LoginScreenState extends State<LoginScreen> {
               state: widget.state,
               phone: phone,
               purpose: 'login',
-              devCode: AppState.devOtpCode,
+              devCode: res['devCode']?.toString(),
+              onResend: () => widget.state.loginOtpStart(phone),
             ),
           ),
         );
       }
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not log you in');
+      final message = e is ApiException ? e.message : 'Could not log you in';
+      setState(() => _formError = message);
+      showToast(context, message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  void _showHelp() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text(
+          'Need help signing in?',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: C.ink,
+          ),
+        ),
+        content: const Text(
+          'If you forgot your password, use Forgot password below. Support chat becomes available after you sign in.',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13.5,
+            color: C.muted,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('GOT IT'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openFirebaseOtp() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FirebasePhoneAuthScreen(state: widget.state),
+      ),
+    );
+  }
+
+  void _openSignup() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SignupScreen(state: widget.state)),
+    );
+  }
+
+  void _openResetPassword() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ResetPasswordScreen(state: widget.state),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final keyboardInset = media.viewInsets.bottom;
-    final bottomSafe = media.padding.bottom;
+    final focusDuration = _motion(context, 180);
+    final tabDuration = _motion(context, 220);
+    final entryDuration = _motion(context, 320);
+    final actionDuration = _motion(context, 200);
 
-    return GestureDetector(
-      onTap: () => FocusScope.of(context).unfocus(),
-      behavior: HitTestBehavior.translucent,
-      child: Scaffold(
-        resizeToAvoidBottomInset: false,
-        backgroundColor: Colors.white,
-        body: Stack(
-          children: [
-            // Preserved full-bleed background design; immune to keyboard resizing.
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  alignment: Alignment.topCenter,
-                  child: SizedBox(
-                    width: 412,
-                    height: 915,
-                    child: Stack(
-                      children: [
-                        Backdrop(
-                          outlines: [
-                            Rect.fromLTWH(89.6, 80, 261.7, 444.2),
-                            Rect.fromLTWH(128.8, 470.9, 222.5, 53.3),
-                            Rect.fromLTWH(239.1, 470.9, 112.2, 53.3),
-                            Rect.fromLTWH(299.9, 51.1, 51.4, 473.1),
-                          ],
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7FBF3),
+      // The outer Scaffold shrinks with the keyboard; the inner scroll view
+      // handles anything that still cannot fit on a short device.
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = constraints.maxWidth < 360 ? 16.0 : 20.0;
+
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(painter: const _LoginBackdropPainter()),
+                  ),
+                ),
+                Positioned(
+                  right: -8,
+                  bottom: 8,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: .26,
+                      child: Transform.rotate(
+                        angle: .5,
+                        child: SvgPicture.asset(
+                          'assets/leaf-deco.svg',
+                          width: 46,
+                          height: 70,
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-
-            // Foreground responsive layout
-            SafeArea(
-              bottom: false,
-              child: Column(
-                children: [
-                  _LoginTopBar(
-                    onBack: () => Navigator.of(context).maybePop(),
-                    onHelp: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => SupportScreen(state: widget.state),
+                SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: 460,
+                        minHeight: constraints.maxHeight,
                       ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        child: AutofillGroup(
-                          child: SingleChildScrollView(
-                            controller: _scrollController,
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            physics: const BouncingScrollPhysics(
-                              parent: AlwaysScrollableScrollPhysics(),
-                            ),
-                            padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _buildBrandHeader(),
-                                const SizedBox(height: 22),
-                                const Text(
-                                  'Welcome back.',
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 29,
-                                    fontWeight: FontWeight.w700,
-                                    height: 1.25,
-                                    color: C.ink,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  "Log in to see today's deliveries and payouts.",
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w500,
-                                    height: 1.4,
-                                    color: C.muted,
-                                  ),
-                                ),
-                                const SizedBox(height: 22),
-                                _buildSegmentedTabs(),
-                                const SizedBox(height: 22),
-                                _buildMobileField(),
-                                const SizedBox(height: 18),
-                                AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 220),
-                                  switchInCurve: Curves.easeOutCubic,
-                                  switchOutCurve: Curves.easeInCubic,
-                                  child: _tab == 'password'
-                                      ? _buildPasswordField()
-                                      : _buildOtpNotice(),
-                                ),
-                                const SizedBox(height: 18),
-                                _buildKeepLoggedInRow(),
-                                const SizedBox(height: 12),
-                                _buildFirebaseOtpLink(),
-                              ],
-                            ),
-                          ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontal,
+                          vertical: 12,
                         ),
-                      ),
-                    ),
-                  ),
-
-                  // Sticky bottom CTA bar that glides smoothly above the keyboard
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      12,
-                      20,
-                      keyboardInset > 0
-                          ? keyboardInset + 12
-                          : (bottomSafe > 0 ? bottomSafe + 12 : 20),
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.94),
-                      border: Border(
-                        top: BorderSide(
-                          color: C.line.withValues(alpha: 0.7),
-                          width: 1,
-                        ),
-                      ),
-                    ),
-                    child: Align(
-                      alignment: Alignment.center,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
                         child: Column(
-                          mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _LoginPrimaryButton(
-                              label: _busy
-                                  ? 'PLEASE WAIT…'
-                                  : (_tab == 'password'
-                                      ? 'LOG IN'
-                                      : 'SEND CODE'),
-                              busy: _busy,
-                              onTap: _busy ? null : _submit,
-                            ),
-                            if (keyboardInset == 0) ...[
-                              const SizedBox(height: 12),
-                              Center(
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    showToast(
-                                      context,
-                                      'Fingerprint login arrives in a later version. Use your password for now.',
-                                    );
-                                  },
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
+                            _entry(
+                              0,
+                              .22,
+                              10,
+                              Row(
+                                children: [
+                                  Semantics(
+                                    button: true,
+                                    label: 'Back',
+                                    child: SizedBox(
+                                      width: 48,
+                                      height: 48,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () =>
+                                            Navigator.of(context).maybePop(),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            shape: BoxShape.circle,
+                                            boxShadow: sh(4, 12, .10),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: const Icon(
+                                            Icons.arrow_back_ios_new,
+                                            size: 18,
+                                            color: C.green,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                    child: Row(
+                                  ),
+                                  const Spacer(),
+                                  TextButton.icon(
+                                    onPressed: _showHelp,
+                                    icon: const Icon(
+                                      Icons.support_agent,
+                                      size: 16,
+                                      color: C.green,
+                                    ),
+                                    label: const Text(
+                                      'Need help?',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: C.green,
+                                      ),
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      minimumSize: const Size(104, 44),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      shape: StadiumBorder(
+                                        side: BorderSide(color: C.line),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _entry(
+                              .10,
+                              .34,
+                              10,
+                              Row(
+                                children: const [
+                                  Logo(key: Key('login-logo'), s: 44),
+                                  SizedBox(width: 11),
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'VP NEXUES',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.w800,
+                                          color: C.green,
+                                          letterSpacing: .4,
+                                          height: 1.2,
+                                        ),
+                                      ),
+                                      SizedBox(height: 3),
+                                      Text(
+                                        'DELIVERY PARTNER',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: C.accent,
+                                          letterSpacing: 1.1,
+                                          height: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            _entry(
+                              .20,
+                              .48,
+                              14,
+                              const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Welcome back!',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800,
+                                      color: C.ink,
+                                      height: 1.12,
+                                      letterSpacing: -.4,
+                                    ),
+                                  ),
+                                  SizedBox(height: 6),
+                                  Text(
+                                    'Sign in to manage your deliveries and earnings.',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: C.muted,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            _entry(
+                              .30,
+                              .60,
+                              14,
+                              _SegmentedTabs(
+                                tab: _tab,
+                                duration: tabDuration,
+                                onChanged: _changeTab,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            _entry(
+                              .40,
+                              .76,
+                              16,
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Text(
+                                    'Mobile number',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: C.ink,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _InputCard(
+                                    focused: _focused == 'mobile',
+                                    error: _mobileError != null,
+                                    duration: focusDuration,
+                                    prefix: const Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _LoginDesignAsset(
-                                          'assets/ui/fingerprint.svg',
-                                          width: 17,
-                                          height: 17,
-                                        ),
-                                        SizedBox(width: 8),
                                         Text(
-                                          'Log in with fingerprint',
+                                          '+91',
                                           style: TextStyle(
                                             fontFamily: 'Inter',
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
-                                            height: 1.4,
-                                            color: C.green,
+                                            color: C.ink,
+                                          ),
+                                        ),
+                                        SizedBox(width: 9),
+                                        SizedBox(
+                                          width: 1,
+                                          height: 22,
+                                          child: ColoredBox(color: C.line),
+                                        ),
+                                        SizedBox(width: 11),
+                                      ],
+                                    ),
+                                    child: TextField(
+                                      controller: _mobile,
+                                      focusNode: _mobileFocus,
+                                      keyboardType: TextInputType.phone,
+                                      maxLength: 11,
+                                      cursorColor: C.green,
+                                      onChanged: _onMobileChanged,
+                                      style: const TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                        color: C.ink,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        isDense: true,
+                                        counterText: '',
+                                        filled: false,
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        disabledBorder: InputBorder.none,
+                                        errorBorder: InputBorder.none,
+                                        focusedErrorBorder: InputBorder.none,
+                                        hintText: '10-digit number',
+                                        hintStyle: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF9AA69E),
+                                        ),
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                    ),
+                                  ),
+                                  _ErrorLine(
+                                    text: _mobileError,
+                                    duration: entryDuration,
+                                    errorKey: const Key('mobile-error'),
+                                  ),
+                                  if (_tab == 'password') ...[
+                                    const SizedBox(height: 16),
+                                    Row(
+                                      children: [
+                                        const Text(
+                                          'Password',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: C.ink,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: _openResetPassword,
+                                          child: const Padding(
+                                            padding: EdgeInsets.symmetric(
+                                              vertical: 6,
+                                            ),
+                                            child: Text(
+                                              'Forgot password?',
+                                              style: TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: C.green,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ),
+                                    const SizedBox(height: 8),
+                                    _InputCard(
+                                      focused: _focused == 'password',
+                                      error: _passwordError != null,
+                                      duration: focusDuration,
+                                      prefix: Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 11,
+                                        ),
+                                        child: SvgPicture.asset(
+                                          'assets/ui/lock.svg',
+                                          width: 18,
+                                          height: 18,
+                                        ),
+                                      ),
+                                      suffix: Semantics(
+                                        button: true,
+                                        label: _show
+                                            ? 'Hide password'
+                                            : 'Show password',
+                                        child: SizedBox(
+                                          width: 48,
+                                          height: 48,
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () =>
+                                                setState(() => _show = !_show),
+                                            child: Stack(
+                                              children: [
+                                                Positioned.fill(
+                                                  child: SvgPicture.asset(
+                                                    'assets/ui/eye-button.svg',
+                                                    fit: BoxFit.fill,
+                                                  ),
+                                                ),
+                                                Positioned.fill(
+                                                  child: SvgPicture.asset(
+                                                    _show
+                                                        ? 'assets/ui/eye.svg'
+                                                        : 'assets/ui/eye-slash.svg',
+                                                    width: 16,
+                                                    height: 16,
+                                                    fit: BoxFit.scaleDown,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      child: TextField(
+                                        controller: _password,
+                                        focusNode: _passwordFocus,
+                                        obscureText: !_show,
+                                        cursorColor: C.green,
+                                        onChanged: _onPasswordChanged,
+                                        onSubmitted: (_) =>
+                                            _busy ? null : _submit(),
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          color: C.ink,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          isDense: true,
+                                          filled: false,
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          disabledBorder: InputBorder.none,
+                                          errorBorder: InputBorder.none,
+                                          focusedErrorBorder: InputBorder.none,
+                                          hintText: 'Enter your password',
+                                          hintStyle: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xFF9AA69E),
+                                          ),
+                                          contentPadding: EdgeInsets.zero,
+                                        ),
+                                      ),
+                                    ),
+                                    _ErrorLine(
+                                      text: _passwordError,
+                                      duration: entryDuration,
+                                      errorKey: const Key('password-error'),
+                                    ),
+                                  ] else
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 16),
+                                      child: Text(
+                                        'We will text a 6-digit one-time code to this number.',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: C.muted,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                              const SizedBox(height: 12),
-                              const Row(
+                            ),
+                            const SizedBox(height: 18),
+                            _entry(
+                              .56,
+                              .94,
+                              16,
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(
-                                    child: Divider(
-                                      color: C.tint5,
-                                      thickness: 1,
+                                  _ErrorLine(
+                                    text: _formError,
+                                    duration: entryDuration,
+                                    errorKey: const Key('form-error'),
+                                  ),
+                                  _LoginButton(
+                                    busy: _busy,
+                                    label: _tab == 'password'
+                                        ? 'LOG IN →'
+                                        : 'SEND CODE →',
+                                    duration: actionDuration,
+                                    onTap: _busy ? null : _submit,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  const Row(
+                                    children: [
+                                      Expanded(
+                                        child: Divider(
+                                          color: C.line,
+                                          height: 1,
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        child: Text(
+                                          'OR',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: C.muted,
+                                            letterSpacing: 1.2,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Divider(
+                                          color: C.line,
+                                          height: 1,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 14),
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _openFirebaseOtp,
+                                    child: Container(
+                                      height: 52,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEAF4DD),
+                                        borderRadius: BorderRadius.circular(26),
+                                        border: Border.all(
+                                          color: const Color(0xFFD3E8C1),
+                                        ),
+                                      ),
+                                      child: const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            LucideIcons.shield,
+                                            size: 17,
+                                            color: C.green,
+                                          ),
+                                          SizedBox(width: 9),
+                                          Text(
+                                            'VERIFY WITH FIREBASE OTP',
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: C.green,
+                                              letterSpacing: .2,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                  Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 12),
+                                  const SizedBox(height: 18),
+                                  const Center(
                                     child: Text(
                                       'New to VP Nexues?',
                                       style: TextStyle(
@@ -377,1378 +802,328 @@ class _LoginScreenState extends State<LoginScreen> {
                                       ),
                                     ),
                                   ),
-                                  Expanded(
-                                    child: Divider(
-                                      color: C.tint5,
-                                      thickness: 1,
-                                    ),
+                                  const SizedBox(height: 8),
+                                  Btn(
+                                    kind: BtnKind.outline,
+                                    w: double.infinity,
+                                    h: 52,
+                                    fs: 12.5,
+                                    label: 'CREATE A PARTNER ACCOUNT',
+                                    onTap: _openSignup,
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 12),
-                              _LoginOutlineButton(
-                                label: 'CREATE A PARTNER ACCOUNT',
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        SignupScreen(state: widget.state),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
+                            const SizedBox(height: 24),
                           ],
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBrandHeader() {
-    return const Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 56,
-          height: 56,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Logo(x: 0, y: 0, s: 56),
-            ],
-          ),
-        ),
-        SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'VP NEXUES PARTNER',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.9,
-                  height: 1.4,
-                  color: C.accent,
-                ),
-              ),
-              SizedBox(height: 2),
-              Text(
-                'Delivery partner app',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  height: 1.4,
-                  color: C.muted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSegmentedTabs() {
-    return Container(
-      height: 56,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: C.line),
-      ),
-      child: Stack(
-        children: [
-          AnimatedAlign(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: _tab == 'password'
-                ? Alignment.centerLeft
-                : Alignment.centerRight,
-            child: FractionallySizedBox(
-              widthFactor: 0.5,
-              heightFactor: 1.0,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: C.green,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: sh(6, 10, .12),
-                ),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _busy
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _tab = 'password');
-                        },
-                  child: Center(
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 180),
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'password' ? Colors.white : C.muted,
-                      ),
-                      child: const Text('Password'),
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _busy
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _tab = 'otp');
-                        },
-                  child: Center(
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 180),
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'otp' ? Colors.white : C.muted,
-                      ),
-                      child: const Text('One-time code'),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMobileField() {
-    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final hasError = _submittedOnce && digits.length < _minNationalDigits;
-
-    return Column(
-      key: _mobileKey,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Mobile number',
-          style: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            height: 1.3,
-            color: C.ink,
-          ),
-        ),
-        const SizedBox(height: 8),
-        _LoginInputContainer(
-          focused: _mobileFocus.hasFocus,
-          hasError: hasError,
-          leading: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildCountryCodeTrigger(),
-              const SizedBox(width: 10),
-              Container(
-                width: 1,
-                height: 22,
-                color: C.line,
-              ),
-            ],
-          ),
-          child: TextField(
-            controller: _mobile,
-            focusNode: _mobileFocus,
-            enabled: !_busy,
-            keyboardType: TextInputType.phone,
-            autofillHints: const [AutofillHints.telephoneNumber],
-            textInputAction:
-                _tab == 'password' ? TextInputAction.next : TextInputAction.done,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(_maxNationalDigits),
-            ],
-            onSubmitted: (_) {
-              if (_tab == 'password') {
-                _passwordFocus.requestFocus();
-              } else if (!_busy) {
-                _submit();
-              }
-            },
-            onChanged: (_) {
-              if (_submittedOnce) setState(() {});
-            },
-            cursorColor: C.green,
-            textAlignVertical: TextAlignVertical.center,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              height: 1.25,
-              color: C.ink,
-            ),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              // HEAD's string stays on the default prefix; Shizan's generic
-              // hint is used once a different calling code is selected.
-              hintText: _selectedCountryCode == '+91'
-                  ? '10-digit number'
-                  : 'Mobile number',
-              hintStyle: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-                height: 1.25,
-                color: Color(0xFF9AA69E),
-              ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// HEAD's visible '+91' prefix is preserved; Shizan's CountryCodePicker is
-  /// layered invisibly on top so its callback/state updates still work.
-  Widget _buildCountryCodeTrigger() {
-    return Stack(
-      alignment: Alignment.centerLeft,
-      children: [
-        Text(
-          _selectedCountryCode,
-          style: const TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: C.ink,
-          ),
-        ),
-        Positioned.fill(
-          child: CountryCodePicker(
-            initialSelection: _selectedCountryIso,
-            favorite: const ['+91', '+94', '+1', '+44'],
-            showCountryOnly: false,
-            showOnlyCountryWhenClosed: false,
-            showFlag: false,
-            showDropDownButton: false,
-            alignLeft: true,
-            padding: EdgeInsets.zero,
-            dialogSize: Size(
-              MediaQuery.sizeOf(context).width * 0.9,
-              MediaQuery.sizeOf(context).height * 0.72,
-            ),
-            searchDecoration: InputDecoration(
-              hintText: 'Search country or calling code',
-              hintStyle: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF8A978F),
-              ),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                size: 20,
-                color: Color(0xFF718078),
-              ),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 46,
-                minHeight: 48,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 14,
-              ),
-              filled: true,
-              fillColor: const Color(0xFFF7F9F5),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFFDCE4D9)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(
-                  color: Color(0xFF247947),
-                  width: 1.4,
-                ),
-              ),
-            ),
-            onChanged: _handleCountryChanged,
-            builder: (_) => const SizedBox.expand(),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Shizan's country-selection behaviour: update code/ISO, trim the typed
-  /// national number to the E.164-safe limit, and clear HEAD's submitted state.
-  void _handleCountryChanged(CountryCode country) {
-    final newCode = country.dialCode ?? '+91';
-    final newIso = country.code ?? 'IN';
-
-    setState(() {
-      _selectedCountryCode = newCode;
-      _selectedCountryIso = newIso;
-
-      final currentDigits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-      final maxDigits = _maxNationalDigits;
-      if (currentDigits.length > maxDigits) {
-        _mobile.text = currentDigits.substring(0, maxDigits);
-        _mobile.selection = TextSelection.collapsed(
-          offset: _mobile.text.length,
-        );
-      }
-      if (_submittedOnce) _submittedOnce = false;
-    });
-    HapticFeedback.selectionClick();
-  }
-
-  Widget _buildPasswordField() {
-    final hasError = _submittedOnce && _password.text.isEmpty;
-
-    return Column(
-      key: _passwordKey,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Password',
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                height: 1.3,
-                color: C.ink,
-              ),
-            ),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
-                ),
-              ),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text(
-                  'Forgot password?',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: C.green,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        _LoginInputContainer(
-          focused: _passwordFocus.hasFocus,
-          hasError: hasError,
-          leading: const _LoginDesignAsset(
-            'assets/ui/lock.svg',
-            width: 18,
-            height: 18,
-          ),
-          trailing: _LoginVisibilityToggleButton(
-            visible: _show,
-            semanticLabel: _show ? 'Hide password' : 'Show password',
-            onTap: _busy ? null : () => setState(() => _show = !_show),
-          ),
-          child: TextField(
-            controller: _password,
-            focusNode: _passwordFocus,
-            enabled: !_busy,
-            obscureText: !_show,
-            autocorrect: false,
-            enableSuggestions: false,
-            autofillHints: const [AutofillHints.password],
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) {
-              if (!_busy) _submit();
-            },
-            onChanged: (_) {
-              if (_submittedOnce) setState(() {});
-            },
-            cursorColor: C.green,
-            textAlignVertical: TextAlignVertical.center,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              height: 1.25,
-              color: C.ink,
-            ),
-            decoration: const InputDecoration(
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              hintText: 'Your password',
-              hintStyle: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-                height: 1.25,
-                color: Color(0xFF9AA69E),
-              ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildOtpNotice() {
-    return Container(
-      key: const ValueKey('otp-notice'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEEF5DB),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFDFEBC3)),
-      ),
-      child: const Text(
-        "We'll text a 6-digit one-time code to this number.",
-        style: TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          height: 1.45,
-          color: C.ink,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildKeepLoggedInRow() {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: _busy
-          ? null
-          : () {
-              HapticFeedback.selectionClick();
-              setState(() => _keep = !_keep);
-            },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: _keep ? C.green : Colors.white,
-                borderRadius: BorderRadius.circular(6),
-                border: _keep ? null : Border.all(color: C.line, width: 1.5),
-              ),
-              alignment: Alignment.center,
-              child: _keep
-                  ? SvgPicture.asset(
-                      'assets/ui/check2.svg',
-                      width: 18,
-                      height: 18,
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Text(
-                'Keep me logged in on this phone',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  height: 1.4,
-                  color: C.muted,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Firebase phone OTP entry point added on origin/rashi. It is kept alongside
-  /// the password and backend OTP flows so none of the sign-in options is lost.
-  Widget _buildFirebaseOtpLink() {
-    return Center(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const FirebasePhoneAuthScreen(),
-            ),
-          );
-        },
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Text(
-            'VERIFY WITH FIREBASE OTP',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              height: 1.4,
-              color: C.green,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Absolute-position design preserved from origin/anees.
-  ///
-  /// This is kept as an alternative layout (e.g. for a design preview or a
-  /// future switch back to the fixed 412x915 canvas) and is not wired into
-  /// [build] by default. It deliberately keeps Anees's original strings,
-  /// fixed coordinates and design widgets intact.
-  // ignore: unused_element
-  Widget _buildLegacyDesign(BuildContext context) {
-    return DesignCanvas(
-      child: Stack(
-        children: [
-          const Backdrop(outlines: [
-            Rect.fromLTWH(89.6, 80, 261.7, 444.2),
-            Rect.fromLTWH(128.8, 470.9, 222.5, 53.3),
-            Rect.fromLTWH(239.1, 470.9, 112.2, 53.3),
-            Rect.fromLTWH(299.9, 51.1, 51.4, 473.1),
-          ]),
-          BackBar(
-            onBack: () => Navigator.of(context).maybePop(),
-            right: DTxt(
-              'Need help?',
-              x: 286,
-              y: 57,
-              w: 106,
-              s: 12,
-              wt: FontWeight.w700,
-              lh: 16.8,
-              c: C.green,
-              align: TextAlign.right,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SupportScreen(state: widget.state),
-                ),
-              ),
-            ),
-          ),
-          const Logo(x: 20, y: 102, s: 56),
-          const DTxt('VPNEXUES PARTNER',
-              x: 90,
-              y: 114,
-              w: 280,
-              s: 11,
-              wt: FontWeight.w700,
-              lh: 15.4,
-              c: C.accent,
-              ls: .9),
-          const DTxt('Delivery partner app',
-              x: 90,
-              y: 129,
-              w: 280,
-              s: 12,
-              wt: FontWeight.w500,
-              lh: 16.8,
-              c: C.muted),
-          const DTxt('Welcome back.',
-              x: 20,
-              y: 164,
-              w: 372,
-              s: 29,
-              wt: FontWeight.w700,
-              lh: 40.6),
-          const DTxt("Log in to see today's deliveries and payouts.",
-              x: 20,
-              y: 202,
-              w: 380,
-              s: 15,
-              wt: FontWeight.w500,
-              lh: 21,
-              c: C.muted),
-
-          // segmented control
-          DBox(
-            x: 20,
-            y: 236,
-            w: 372,
-            h: 56,
-            r: 28,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-          ),
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            left: _tab == 'password' ? 24 : 206,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: Container(
-              decoration: BoxDecoration(
-                color: C.green,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: sh(6, 10, .12),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 24,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = 'password'),
-              child: Center(
-                child: Text('Password',
-                    style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'password' ? Colors.white : C.muted)),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 206,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = 'otp'),
-              child: Center(
-                child: Text('One-time code',
-                    style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'otp' ? Colors.white : C.muted)),
-              ),
-            ),
-          ),
-
-          const DTxt('Mobile number',
-              x: 20, y: 308, w: 372, wt: FontWeight.w600, lh: 18.2),
-          DBox(
-            x: 20,
-            y: 332,
-            w: 372,
-            h: 55,
-            r: 16,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-          ),
-          const DTxt('+91',
-              x: 37, y: 349, w: 38, s: 16, wt: FontWeight.w600, lh: 22.4),
-          const DBox(x: 74.5, y: 349, w: 1, h: 21, bg: C.line),
-          Positioned(
-            left: 87,
-            top: 332,
-            width: 280,
-            height: 55,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextField(
-                controller: _mobile,
-                keyboardType: TextInputType.phone,
-                maxLength: 11,
-                cursorColor: C.green,
-                style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: C.ink),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  isCollapsed: true,
-                  counterText: '',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  hintText: '10-digit number',
-                  hintStyle: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF9AA69E)),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-          ),
-
-          if (_tab == 'password') ...[
-            const DTxt('Password',
-                x: 20, y: 399, w: 372, wt: FontWeight.w600, lh: 18.2),
-            DTxt(
-              'Forgot password?',
-              x: 252,
-              y: 399,
-              w: 140,
-              wt: FontWeight.w700,
-              lh: 18.2,
-              c: C.green,
-              align: TextAlign.right,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
-                ),
-              ),
-            ),
-            DBox(
-              x: 20,
-              y: 423,
-              w: 372,
-              h: 55,
-              r: 16,
-              bg: Colors.white,
-              border: Border.all(color: C.green, width: 1.5),
-              shadow: [
-                BoxShadow(
-                  color: C.green.withValues(alpha: .08),
-                  blurRadius: 0,
-                  spreadRadius: 4,
                 ),
               ],
-            ),
-            const DSvg('assets/ui/lock.svg', x: 38, y: 441, w: 18, h: 18),
-            Positioned(
-              left: 67,
-              top: 423,
-              width: 250,
-              height: 55,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextField(
-                  controller: _password,
-                  obscureText: !_show,
-                  cursorColor: C.green,
-                  onSubmitted: (_) => _busy ? null : _submit(),
-                  style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: C.ink),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    isCollapsed: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    hintText: 'Your password',
-                    hintStyle: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF9AA69E)),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-            ),
-            DBox(
-              x: 334,
-              y: 430,
-              w: 40,
-              h: 40,
-              onTap: () => setState(() => _show = !_show),
-              child: Stack(
-                children: [
-                  const DSvg('assets/ui/eye-button.svg',
-                      x: 0, y: 0, w: 40, h: 40),
-                  if (_show)
-                    const DSvg('assets/ui/eye.svg',
-                        x: 12, y: 12, w: 16, h: 16)
-                  else
-                    const DSvg('assets/ui/eye-slash.svg',
-                        x: 11, y: 11, w: 18, h: 18),
-                ],
-              ),
-            ),
-          ] else
-            const DTxt("We'll text a 6-digit one-time code to this number.",
-                x: 20,
-                y: 399,
-                w: 372,
-                s: 13,
-                wt: FontWeight.w500,
-                lh: 19.5,
-                c: C.muted),
-
-          DBox(
-            x: 20,
-            y: 496,
-            w: 22,
-            h: 22,
-            r: 4,
-            bg: _keep ? C.green : Colors.white,
-            border: _keep ? null : Border.all(color: C.line, width: 1.5),
-            onTap: () => setState(() => _keep = !_keep),
-            child: _keep
-                ? Padding(
-                    padding: const EdgeInsets.only(left: 2, top: 1),
-                    child: SvgPicture.asset(
-                      'assets/ui/check2.svg',
-                      width: 20,
-                      height: 20,
-                    ),
-                  )
-                : null,
-          ),
-          const DTxt('Keep me logged in on this phone',
-              x: 54, y: 497, w: 338, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-
-          PrimaryButton(
-            y: 560,
-            label: _busy
-                ? 'PLEASE WAIT...'
-                : (_tab == 'password' ? 'LOG IN' : 'SEND CODE'),
-            onTap: _busy ? null : _submit,
-          ),
-
-          const DSvg('assets/ui/fingerprint.svg',
-              x: 113, y: 636, w: 17, h: 17),
-          DTxt(
-            'Log in with fingerprint',
-            x: 137,
-            y: 634,
-            w: 240,
-            s: 15,
-            wt: FontWeight.w700,
-            lh: 21,
-            c: C.green,
-            onTap: () => showToast(
-              context,
-              'Fingerprint login arrives in a later version. Use your password for now.',
-            ),
-          ),
-
-          // Firebase OTP link from origin/rashi, positioned to fit this
-          // alternative fixed-canvas layout between the fingerprint row and
-          // the sign-up divider.
-          DTxt(
-            'VERIFY WITH FIREBASE OTP',
-            x: 20,
-            y: 668,
-            w: 372,
-            s: 13,
-            wt: FontWeight.w700,
-            lh: 18.2,
-            c: C.green,
-            align: TextAlign.center,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const FirebasePhoneAuthScreen(),
-              ),
-            ),
-          ),
-
-          const DBox(x: 20, y: 705, w: 122, h: 1, bg: C.tint5),
-          const DBox(x: 270, y: 705, w: 122, h: 1, bg: C.tint5),
-          const DTxt('New to VPNEXUES?',
-              x: 144,
-              y: 697,
-              w: 125,
-              s: 12,
-              wt: FontWeight.w500,
-              lh: 16.8,
-              c: C.muted,
-              align: TextAlign.center),
-          OutlineButton(
-            y: 728,
-            label: 'CREATE A PARTNER ACCOUNT',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SignupScreen(state: widget.state),
-              ),
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _LoginDesignAsset extends StatelessWidget {
-  const _LoginDesignAsset(
-    this.asset, {
-    required this.width,
-    required this.height,
-  });
-
-  final String asset;
-  final double width;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: width,
-      height: height,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height),
-        ],
-      ),
-    );
-  }
-}
-
-class _LoginTopBar extends StatelessWidget {
-  const _LoginTopBar({
-    required this.onBack,
-    required this.onHelp,
-  });
-
-  final VoidCallback onBack;
-  final VoidCallback onHelp;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 16, 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Semantics(
-            button: true,
-            label: 'Back',
-            child: InkResponse(
-              onTap: onBack,
-              radius: 24,
-              child: const SizedBox(
-                width: 48,
-                height: 48,
-                child: Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 20,
-                  color: C.ink,
-                ),
-              ),
-            ),
-          ),
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onHelp,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Text(
-                'Need help?',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: C.green,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LoginInputContainer extends StatelessWidget {
-  const _LoginInputContainer({
-    required this.focused,
-    required this.hasError,
+class _LoginEntrance extends StatelessWidget {
+  const _LoginEntrance({
+    required this.progress,
+    required this.slide,
     required this.child,
-    this.leading,
-    this.trailing,
   });
 
-  final bool focused;
-  final bool hasError;
-  final Widget? leading;
-  final Widget? trailing;
+  final double progress;
+  final double slide;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final borderColor = hasError
-        ? const Color(0xFFB3261E)
-        : (focused ? C.green : C.line);
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: EdgeInsets.only(
-        left: 16,
-        right: trailing != null ? 8 : 16,
+    return Opacity(
+      opacity: progress,
+      alwaysIncludeSemantics: true,
+      child: Transform.translate(
+        offset: Offset(0, (1 - progress) * slide),
+        child: child,
       ),
+    );
+  }
+}
+
+class _ErrorLine extends StatelessWidget {
+  const _ErrorLine({required this.text, required this.duration, this.errorKey});
+
+  final String? text;
+  final Duration duration;
+  final Key? errorKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.centerLeft,
+      child: text == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.circleAlert, size: 13, color: C.danger),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      text!,
+                      key: errorKey,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: C.danger,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _SegmentedTabs extends StatelessWidget {
+  const _SegmentedTabs({
+    required this.tab,
+    required this.duration,
+    required this.onChanged,
+  });
+
+  final String tab;
+  final Duration duration;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAF4DD),
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final segmentWidth = (constraints.maxWidth - 8) / 2;
+          return Stack(
+            children: [
+              AnimatedAlign(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                alignment: tab == 'otp'
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                child: Container(
+                  width: segmentWidth,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: C.green,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: sh(4, 9, .12),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  _segment('Password', 'password', segmentWidth),
+                  _segment('One-time code', 'otp', segmentWidth),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _segment(String label, String value, double width) {
+    final selected = tab == value;
+    return SizedBox(
+      width: width,
+      height: 48,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(value),
+        child: Container(
+          alignment: Alignment.center,
+          child: AnimatedDefaultTextStyle(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : C.inkSoft,
+            ),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InputCard extends StatelessWidget {
+  const _InputCard({
+    required this.focused,
+    required this.duration,
+    required this.child,
+    this.error = false,
+    this.prefix,
+    this.suffix,
+  });
+
+  final bool focused;
+  final bool error;
+  final Duration duration;
+  final Widget? prefix;
+  final Widget? suffix;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = focused || error;
+    final accent = error ? C.danger : C.green;
+    return AnimatedContainer(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: borderColor,
-          width: focused && !hasError ? 1.5 : 1.0,
+          color: active ? accent : C.line,
+          width: active ? 1.6 : 1.2,
         ),
-        boxShadow: focused && !hasError
-            ? [
-                BoxShadow(
-                  color: C.green.withValues(alpha: 0.08),
-                  spreadRadius: 4,
-                  blurRadius: 0,
-                ),
-              ]
-            : null,
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: active ? .08 : 0),
+            offset: const Offset(0, 6),
+            blurRadius: 14,
+          ),
+        ],
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (leading != null) ...[
-            leading!,
-            const SizedBox(width: 12),
-          ],
+          ?prefix,
           Expanded(child: child),
-          if (trailing != null) ...[
-            const SizedBox(width: 6),
-            trailing!,
-          ],
+          ?suffix,
         ],
       ),
     );
   }
 }
 
-class _LoginVisibilityToggleButton extends StatelessWidget {
-  const _LoginVisibilityToggleButton({
-    required this.visible,
-    required this.semanticLabel,
+class _LoginButton extends StatelessWidget {
+  const _LoginButton({
+    required this.busy,
+    required this.label,
+    required this.duration,
     required this.onTap,
   });
 
-  final bool visible;
-  final String semanticLabel;
+  final bool busy;
+  final String label;
+  final Duration duration;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: semanticLabel,
-      child: InkResponse(
-        onTap: onTap == null
-            ? null
-            : () {
-                HapticFeedback.selectionClick();
-                onTap!();
-              },
-        radius: 22,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const _LoginDesignAsset(
-                    'assets/ui/eye-button.svg',
-                    width: 40,
-                    height: 40,
-                  ),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(end: visible ? 1.0 : 0.0),
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeInOutCubic,
-                    builder: (context, progress, _) {
-                      return CustomPaint(
-                        size: const Size(20, 20),
-                        painter: _LoginAnimatedEyePainter(
-                          openProgress: progress,
-                          color: const Color(0xFF1B5E20),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
+      label: busy ? 'Please wait' : label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          height: 56,
+          decoration: BoxDecoration(
+            color: busy ? C.green.withValues(alpha: .94) : C.green,
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: sh(10, 18, busy ? .12 : .18),
           ),
+          alignment: Alignment.center,
+          // The container colour/elevation transition above carries the loading
+          // feedback; keeping a single label node avoids duplicate semantics
+          // during a fast tab switch.
+          child: busy
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    letterSpacing: .2,
+                  ),
+                ),
         ),
       ),
     );
   }
 }
 
-class _LoginAnimatedEyePainter extends CustomPainter {
-  const _LoginAnimatedEyePainter({
-    required this.openProgress,
-    required this.color,
-  });
-
-  final double openProgress;
-  final Color color;
-
-  Offset _quadBezier(Offset p0, Offset p1, Offset p2, double t) {
-    final u = 1.0 - t;
-    return Offset(
-      u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
-      u * u * p0.dy + 2 * u * t * p1.dy + t * t * p2.dy,
-    );
-  }
+class _LoginBackdropPainter extends CustomPainter {
+  const _LoginBackdropPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final cy = h * 0.52;
-    final left = Offset(w * 0.14, cy);
-    final right = Offset(w * 0.86, cy);
 
-    final strokePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+    final back = Path()
+      ..moveTo(0, h * .86)
+      ..quadraticBezierTo(w * .26, h * .74, w * .54, h * .86)
+      ..quadraticBezierTo(w * .78, h * .96, w, h * .82)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(
+      back,
+      Paint()..color = const Color(0xFFDCEEC9).withValues(alpha: .30),
+    );
 
-    final lowerControlY = cy + h * (0.28 + 0.24 * openProgress);
-    final lowerControl = Offset(w * 0.5, lowerControlY);
-    final lowerLid = Path()
-      ..moveTo(left.dx, left.dy)
-      ..quadraticBezierTo(lowerControl.dx, lowerControl.dy, right.dx, right.dy);
-    canvas.drawPath(lowerLid, strokePaint);
-
-    final upperOpenY = cy - h * 0.52;
-    final upperClosedY = lowerControlY;
-    final upperControlY =
-        upperClosedY + (upperOpenY - upperClosedY) * openProgress;
-    final upperControl = Offset(w * 0.5, upperControlY);
-
-    final upperLid = Path()
-      ..moveTo(left.dx, left.dy)
-      ..quadraticBezierTo(upperControl.dx, upperControl.dy, right.dx, right.dy);
-    canvas.drawPath(upperLid, strokePaint);
-
-    if (openProgress > 0.18) {
-      final pupilT = ((openProgress - 0.18) / 0.82).clamp(0.0, 1.0);
-      final center = Offset(w * 0.5, cy);
-
-      final pupilPaint = Paint()
-        ..color = color.withValues(alpha: pupilT)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(center, w * 0.16 * pupilT, pupilPaint);
-
-      final glintPaint = Paint()
-        ..color = Colors.white.withValues(alpha: 0.9 * pupilT)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(
-        Offset(center.dx - w * 0.05, center.dy - h * 0.05),
-        w * 0.045 * pupilT,
-        glintPaint,
-      );
-    }
-
-    final lashLength = w * 0.15;
-    final verticalSign = 1.0 - 2.0 * openProgress;
-    final lashPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..strokeCap = StrokeCap.round;
-
-    const lashSpecs = [
-      (t: 0.26, dx: -0.55, dy: 0.83),
-      (t: 0.50, dx: 0.0, dy: 1.0),
-      (t: 0.74, dx: 0.55, dy: 0.83),
-    ];
-
-    for (final lash in lashSpecs) {
-      final base = _quadBezier(left, upperControl, right, lash.t);
-      final tip = Offset(
-        base.dx + lash.dx * lashLength,
-        base.dy + lash.dy * verticalSign * lashLength,
-      );
-      canvas.drawLine(base, tip, lashPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LoginAnimatedEyePainter oldDelegate) {
-    return oldDelegate.openProgress != openProgress ||
-        oldDelegate.color != color;
-  }
-}
-
-class _LoginPrimaryButton extends StatelessWidget {
-  const _LoginPrimaryButton({
-    required this.label,
-    required this.busy,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool busy;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      label: label,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 180),
-        opacity: busy ? 0.82 : 1.0,
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          child: Ink(
-            height: 56,
-            decoration: BoxDecoration(
-              // HEAD's dark-green styling kept; Shizan's kGrad direction hook
-              // is reused so theme-level gradient direction stays shared.
-              gradient: LinearGradient(
-                colors: const [
-                  Color(0xFF064E32), // Dark green
-                  Color(0xFF0B6B43), // Slightly lighter green
-                ],
-                begin: kGrad.begin,
-                end: kGrad.end,
-              ),
-              borderRadius: BorderRadius.circular(18),
-              boxShadow: [
-                BoxShadow(
-                  color: C.green.withValues(alpha: 0.24),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(18),
-              child: Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (busy) ...[
-                      const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(Colors.white),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    final front = Path()
+      ..moveTo(0, h * .93)
+      ..quadraticBezierTo(w * .30, h * .84, w * .58, h * .93)
+      ..quadraticBezierTo(w * .82, h * .99, w, h * .90)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(
+      front,
+      Paint()..color = const Color(0xFFCDE8C0).withValues(alpha: .24),
     );
   }
-}
-
-class _LoginOutlineButton extends StatelessWidget {
-  const _LoginOutlineButton({
-    required this.label,
-    required this.onTap,
-  });
-
-  final String label;
-  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      label: label,
-      child: Material(
-        color: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: C.green, width: 1.5),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            height: 54,
-            child: Center(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.5,
-                  color: C.green,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  bool shouldRepaint(covariant _LoginBackdropPainter oldDelegate) => false;
 }

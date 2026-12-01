@@ -53,6 +53,10 @@ app:
   bootstrap-admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
   bootstrap-admin-name: ${APP_BOOTSTRAP_ADMIN_NAME:Ops Owner}
   demo-seed: ${APP_DEMO_SEED:false}
+  # Firebase Admin verification is opt-in. Credentials come only from ADC.
+  firebase:
+    enabled: ${APP_FIREBASE_ENABLED:false}
+    project-id: ${APP_FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
 
 logging:
   level:

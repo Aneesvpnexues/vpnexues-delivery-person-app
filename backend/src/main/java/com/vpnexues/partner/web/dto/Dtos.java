@@ -39,6 +39,8 @@ public final class Dtos {
 
     public record RefreshBody(@NotBlank String refreshToken) {}
 
+    public record FirebaseExchange(@NotBlank @Size(max = 4096) String idToken) {}
+
     // ---- Partner ----
     public record UpdateMe(String email, String dateOfBirth, String bloodGroup, String address, String language) {}
 

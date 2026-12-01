@@ -8,6 +8,10 @@ import com.vpnexues.partner.common.Db;
 import com.vpnexues.partner.common.Json;
 import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.security.CurrentUser;
+import com.vpnexues.partner.security.FirebaseExchangeLimiter;
+import com.vpnexues.partner.security.FirebaseIdentity;
+import com.vpnexues.partner.security.FirebaseTokenVerifier;
+import com.vpnexues.partner.security.FirebaseVerificationException;
 import com.vpnexues.partner.security.JwtService;
 import com.vpnexues.partner.web.dto.Dtos;
 import org.slf4j.Logger;
@@ -33,15 +37,21 @@ public class AuthService {
     private final AppProperties props;
     private final PasswordEncoder encoder;
     private final ObjectMapper mapper;
+    private final FirebaseTokenVerifier firebaseVerifier;
+    private final FirebaseExchangeLimiter firebaseExchangeLimiter;
     private final String dummyHash;
 
-    public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder, ObjectMapper mapper) {
+    public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder,
+                       ObjectMapper mapper, FirebaseTokenVerifier firebaseVerifier,
+                       FirebaseExchangeLimiter firebaseExchangeLimiter) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
         this.props = props;
         this.encoder = encoder;
         this.mapper = mapper;
+        this.firebaseVerifier = firebaseVerifier;
+        this.firebaseExchangeLimiter = firebaseExchangeLimiter;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
 
@@ -254,6 +264,70 @@ public class AuthService {
             if (p == null) throw ApiException.notFound("Account");
             return issueTokens(String.valueOf(p.get("id")));
         });
+    }
+
+    // ---------------- Firebase phone identity ----------------
+
+    /**
+     * Exchanges a server-verified Firebase identity for the existing backend
+     * session. The phone number must come from the signed Firebase token; the
+     * client never supplies it here.
+     */
+    public Map<String, Object> loginWithFirebaseIdToken(String idToken) {
+        try {
+            // Process-local only. A distributed limit needs shared infrastructure.
+            firebaseExchangeLimiter.check(idToken);
+            Map<String, Object> tokens = issueTokensForFirebaseIdentity(firebaseVerifier.verify(idToken));
+            log.info("[firebase:audit] exchange outcome=success provider=phone");
+            return tokens;
+        } catch (FirebaseVerificationException e) {
+            log.warn("[firebase:audit] exchange outcome=rejected reason={}", e.reason());
+            if (e.reason() == FirebaseVerificationException.Reason.UNAVAILABLE) {
+                throw new ApiException(503, "FIREBASE_AUTH_UNAVAILABLE", "Firebase sign-in is not available");
+            }
+            throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
+        } catch (ApiException e) {
+            log.warn("[firebase:audit] exchange outcome=rejected code={}", e.code());
+            throw e;
+        }
+    }
+
+    public Map<String, Object> issueTokensForFirebaseIdentity(FirebaseIdentity identity) {
+        if (identity == null || identity.uid() == null || identity.uid().isBlank()
+                || !"phone".equals(identity.signInProvider())
+                || identity.phone() == null
+                || !identity.phone().matches("^\\+[1-9]\\d{7,14}$")) {
+            throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
+        }
+
+        String phone = identity.phone();
+        Map<String, Object> matches = db.one("SELECT count(*)::int AS n FROM partners WHERE phone = ?", phone);
+        int count = matches == null ? 0 : ((Number) matches.get("n")).intValue();
+        if (count == 0) {
+            throw new ApiException(403, "PARTNER_NOT_LINKED",
+                    "No approved delivery partner is linked to this verified phone number");
+        }
+        if (count > 1) {
+            throw new ApiException(403, "PARTNER_IDENTITY_AMBIGUOUS",
+                    "More than one partner matches this verified phone number");
+        }
+
+        Map<String, Object> partner = db.one(
+                "SELECT id, status, phone_verified_at IS NOT NULL AS phone_verified FROM partners WHERE phone = ?",
+                phone);
+        if (partner == null || !Boolean.TRUE.equals(partner.get("phoneVerified"))) {
+            throw new ApiException(403, "PARTNER_NOT_LINKED",
+                    "No approved delivery partner is linked to this verified phone number");
+        }
+        String status = String.valueOf(partner.get("status"));
+        if ("suspended".equals(status) || "deactivated".equals(status)) {
+            throw ApiException.forbidden("PARTNER_BLOCKED", "Your account is not active. Contact support");
+        }
+        if (!"active".equals(status)) {
+            throw ApiException.forbidden("PARTNER_NOT_APPROVED",
+                    "Your partner account is not approved for deliveries yet");
+        }
+        return issueTokens(String.valueOf(partner.get("id")));
     }
 
     // ---------------- password reset ----------------
