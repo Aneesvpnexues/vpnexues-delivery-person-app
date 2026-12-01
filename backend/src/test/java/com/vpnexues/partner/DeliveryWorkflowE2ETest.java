@@ -8,6 +8,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -146,11 +147,19 @@ class DeliveryWorkflowE2ETest {
         REPORT.append("LOCAL_DELIVERY_WORKFLOW_REPORT\n");
         try {
             // Local Flyway verification on the embedded disposable database.
+            // Derive the expected count from the migration scripts on the classpath
+            // so this assertion stays correct as new V* migrations are added.
+            int expectedMigrations = new PathMatchingResourcePatternResolver()
+                    .getResources("classpath:db/migration/V*__*.sql").length;
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V11|ASSERT|expected=11|actual=").append(applied)
-                    .append('|').append(applied == 11 ? "PASS" : "FAIL")
+            int failedMigrations = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = false", Integer.class);
+            REPORT.append("LOCAL_FLYWAY_V1_V").append(expectedMigrations)
+                    .append("|ASSERT|expected=").append(expectedMigrations)
+                    .append("|actual=").append(applied)
+                    .append('|').append(applied == expectedMigrations ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 11, "V1-V11 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == expectedMigrations && failedMigrations == 0,
+                    "expected=" + expectedMigrations + ",applied=" + applied + ",failed=" + failedMigrations);
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
