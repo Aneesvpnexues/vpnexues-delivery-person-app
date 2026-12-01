@@ -63,6 +63,17 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -q test
+      - name: Surface test failures
+        if: failure()
+        run: |
+          if ls target/surefire-reports/*.txt >/dev/null 2>&1; then
+            for f in target/surefire-reports/*.txt; do
+              body=$(sed -e 's/%/%25/g' -e 's/\r//' -e ':a;N;$!ba;s/\n/%0A/g' "$f" | head -c 3000)
+              echo "::error title=$(basename "$f")::$body"
+            done
+          else
+            echo "::error::No surefire reports were produced"
+          fi
 
   backend-node:
     name: Backend (Node) tests + typecheck
