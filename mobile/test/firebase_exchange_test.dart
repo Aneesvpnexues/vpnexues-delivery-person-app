@@ -22,7 +22,9 @@ http.Response partnerResponse(String path) {
   switch (path) {
     case '/v1/me':
       return jsonResponse(200, {
+        'id': 'firebase-partner-uuid',
         'fullName': 'Firebase Partner',
+        'status': 'active',
         'isOnline': false,
         'kycStatus': 'verified',
       });
@@ -31,46 +33,54 @@ http.Response partnerResponse(String path) {
     case '/v1/notifications':
       return jsonResponse(200, {'unreadCount': 0});
     default:
-      return jsonResponse(404, {'error': {'code': 'NOT_FOUND', 'message': 'Unexpected'}});
+      return jsonResponse(404, {
+        'error': {'code': 'NOT_FOUND', 'message': 'Unexpected'},
+      });
   }
 }
 
 void main() {
-  test('exchanges only the Firebase ID token and installs a backend session',
-      () async {
-    final vault = MemoryVault();
-    final requests = <http.Request>[];
-    final state = await buildState(
-      vault,
-      MockClient((request) async {
-        requests.add(request);
-        final path = request.url.path;
-        if (path == '/v1/auth/login/firebase') {
-          return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
-        }
-        return partnerResponse(path);
-      }),
-    );
+  test(
+    'exchanges only the Firebase ID token and installs a backend session',
+    () async {
+      final vault = MemoryVault();
+      final requests = <http.Request>[];
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          requests.add(request);
+          final path = request.url.path;
+          if (path == '/v1/auth/login/firebase') {
+            return jsonResponse(
+              200,
+              tokenResponse('access-new', 'refresh-new'),
+            );
+          }
+          return partnerResponse(path);
+        }),
+      );
 
-    await state.loginWithFirebaseIdToken(_firebaseToken);
+      await state.loginWithFirebaseIdToken(_firebaseToken);
 
-    final exchange = requests.firstWhere(
-      (r) => r.url.path == '/v1/auth/login/firebase',
-    );
-    expect(exchange.method, 'POST');
-    expect(exchange.headers['Authorization'], isNull);
-    expect(jsonDecode(exchange.body), {'idToken': _firebaseToken});
+      final exchange = requests.firstWhere(
+        (r) => r.url.path == '/v1/auth/login/firebase',
+      );
+      expect(exchange.method, 'POST');
+      expect(exchange.headers['Authorization'], isNull);
+      expect(jsonDecode(exchange.body), {'idToken': _firebaseToken});
 
-    expect(state.api.accessToken, 'access-new');
-    expect(state.api.refreshToken, 'refresh-new');
-    expect(vault.pair?.accessToken, 'access-new');
-    expect(vault.pair?.refreshToken, 'refresh-new');
-    expect(state.partner?['fullName'], 'Firebase Partner');
-    expect(state.loggedIn, isTrue);
+      expect(state.api.accessToken, 'access-new');
+      expect(state.api.refreshToken, 'refresh-new');
+      expect(vault.pair?.accessToken, 'access-new');
+      expect(vault.pair?.refreshToken, 'refresh-new');
+      expect(state.partner?['fullName'], 'Firebase Partner');
+      expect(state.partnerId, 'firebase-partner-uuid');
+      expect(state.loggedIn, isTrue);
 
-    final me = requests.firstWhere((r) => r.url.path == '/v1/me');
-    expect(me.headers['Authorization'], 'Bearer access-new');
-  });
+      final me = requests.firstWhere((r) => r.url.path == '/v1/me');
+      expect(me.headers['Authorization'], 'Bearer access-new');
+    },
+  );
 
   test('backend rejection leaves no partner session or stored token', () async {
     final vault = MemoryVault();
@@ -105,6 +115,41 @@ void main() {
     expect(state.loggedIn, isFalse);
   });
 
+  test(
+    'Firebase Admin unavailable fails closed and clears an old account',
+    () async {
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient(
+          (request) async => jsonResponse(503, {
+            'error': {
+              'code': 'FIREBASE_AUTH_UNAVAILABLE',
+              'message': 'Firebase sign-in is not available',
+            },
+          }),
+        ),
+      );
+      await state.api.setTokens(tokenResponse('old-access', 'old-refresh'));
+      state.partner = {'id': 'old-partner', 'fullName': 'Old Partner'};
+
+      await expectLater(
+        state.loginWithFirebaseIdToken(_firebaseToken),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.code,
+            'code',
+            'FIREBASE_AUTH_UNAVAILABLE',
+          ),
+        ),
+      );
+
+      expect(state.partner, isNull);
+      expect(state.api.hasSession, isFalse);
+      expect(vault.pair, isNull);
+    },
+  );
+
   test('empty Firebase token is rejected without a network call', () async {
     var called = false;
     final state = await buildState(
@@ -118,7 +163,11 @@ void main() {
     await expectLater(
       state.loginWithFirebaseIdToken('   '),
       throwsA(
-        isA<ApiException>().having((e) => e.code, 'code', 'FIREBASE_TOKEN_INVALID'),
+        isA<ApiException>().having(
+          (e) => e.code,
+          'code',
+          'FIREBASE_TOKEN_INVALID',
+        ),
       ),
     );
     expect(called, isFalse);

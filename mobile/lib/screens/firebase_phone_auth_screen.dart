@@ -6,16 +6,42 @@ import 'package:flutter/services.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../widgets/international_phone_field.dart';
+import 'set_password_screen.dart';
 
 enum _Step { phone, code, signedIn }
+
+class FirebaseSignupProfile {
+  const FirebaseSignupProfile({
+    required this.fullName,
+    required this.cityId,
+    required this.vehicleType,
+    this.referralCode,
+  });
+
+  final String fullName;
+  final int cityId;
+  final String vehicleType;
+  final String? referralCode;
+}
 
 /// Firebase Phone OTP flow that exchanges the verified Firebase identity for
 /// the existing Spring Boot partner session before navigating onwards.
 class FirebasePhoneAuthScreen extends StatefulWidget {
-  const FirebasePhoneAuthScreen({super.key, required this.state, this.service});
+  const FirebasePhoneAuthScreen({
+    super.key,
+    required this.state,
+    this.service,
+    this.initialPhoneNumber,
+    this.signupProfile,
+  });
 
   final AppState state;
   final PhoneOtpService? service;
+  final String? initialPhoneNumber;
+  final FirebaseSignupProfile? signupProfile;
+
+  bool get isSignup => signupProfile != null;
 
   @override
   State<FirebasePhoneAuthScreen> createState() =>
@@ -42,15 +68,28 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   bool _sendLocked = false;
   bool _verifyLocked = false;
   bool _exchangeLocked = false;
+  String? _phoneE164;
+  bool _phoneValid = false;
   int _wait = 30;
   Timer? _timer;
 
-  String get _digits => _phone.text.replaceAll(RegExp(r'\D'), '');
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialPhoneNumber;
+    if (widget.isSignup && initial != null) {
+      _phoneE164 = initial;
+      _phoneValid = true; // The signup form's country-aware field validated it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sendCode();
+      });
+    }
+  }
 
   String get _maskedPhone {
-    final digits = _digits;
-    if (digits.length < 10) return '+91 $digits';
-    return '+91 ${digits.substring(0, 2)}••• ••${digits.substring(8)}';
+    final phone = _phoneE164 ?? '';
+    if (phone.length < 5) return phone;
+    return '${phone.substring(0, phone.length - 4)}••••';
   }
 
   @override
@@ -87,10 +126,12 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   Future<void> _sendCode({bool resend = false}) async {
     if (_busy || _sendLocked) return;
     _sendLocked = true;
-    final digits = _digits;
-    if (digits.length != 10) {
+    final phone = _phoneE164;
+    if (!_phoneValid || phone == null) {
       _sendLocked = false;
-      setState(() => _error = 'Enter your 10-digit mobile number');
+      setState(
+        () => _error = 'Enter a valid mobile number for the selected country',
+      );
       return;
     }
 
@@ -102,7 +143,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
     try {
       await _service.sendCode(
-        phoneNumber: '+91$digits',
+        phoneNumber: phone,
         resendToken: resend ? _resendToken : null,
         onCodeSent: (verificationId, resendToken) {
           if (!mounted) return;
@@ -210,7 +251,18 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _status = 'Exchanging Firebase verification for your partner session…';
     });
     try {
-      await widget.state.loginWithFirebaseIdToken(idToken);
+      if (widget.isSignup) {
+        final profile = widget.signupProfile!;
+        await widget.state.signupWithFirebaseIdToken(
+          idToken,
+          fullName: profile.fullName,
+          cityId: profile.cityId,
+          vehicleType: profile.vehicleType,
+          referralCode: profile.referralCode,
+        );
+      } else {
+        await widget.state.loginWithFirebaseIdToken(idToken);
+      }
       // Firebase sign-out is best-effort after backend authorisation; a local
       // sign-out failure must not strand an already-approved partner.
       try {
@@ -223,7 +275,15 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
         _status = 'Partner session ready.';
       });
       if (!mounted) return;
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      if (widget.isSignup) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => SetPasswordScreen(state: widget.state),
+          ),
+        );
+      } else {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
     } catch (e) {
       // The Firebase token is short-lived and must not survive a failed
       // backend exchange. A retry requires a fresh verification.
@@ -317,7 +377,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   List<Widget> _phoneStep() => [
     BackBar(
-      title: 'Firebase OTP',
+      title: widget.isSignup ? 'Verify your number' : 'Firebase OTP',
       onBack: () => Navigator.of(context).maybePop(),
     ),
     const Logo(x: 20, y: 110, s: 56),
@@ -342,8 +402,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 16.8,
       c: C.muted,
     ),
-    const DTxt(
-      'Verify with Firebase',
+    DTxt(
+      widget.isSignup ? 'Verify your number' : 'Verify with Firebase',
       x: 20,
       y: 181,
       w: 372,
@@ -351,8 +411,10 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       wt: FontWeight.w700,
       lh: 40.6,
     ),
-    const DTxt(
-      'Use the number configured in Firebase Console. Existing password and OTP login stay unchanged.',
+    DTxt(
+      widget.isSignup
+          ? 'Confirm your mobile number to create your partner account.'
+          : 'Use your mobile number to sign in. Existing password and OTP login stay available.',
       x: 20,
       y: 224,
       w: 380,
@@ -361,72 +423,39 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 20,
       c: C.muted,
     ),
-    const DTxt(
-      'Mobile number',
+    DTxt(
+      widget.isSignup ? 'Signup mobile number' : 'Mobile number',
       x: 20,
       y: 334,
       w: 372,
       wt: FontWeight.w600,
       lh: 18.2,
     ),
-    DBox(
-      x: 20,
-      y: 360,
-      w: 372,
-      h: 55,
-      r: 16,
-      bg: Colors.white,
-      border: Border.all(color: C.line),
-    ),
-    const DTxt(
-      '+91',
-      x: 37,
-      y: 377,
-      w: 38,
-      s: 16,
-      wt: FontWeight.w600,
-      lh: 22.4,
-    ),
-    const DBox(x: 74.5, y: 377, w: 1, h: 21, bg: C.line),
-    Positioned(
-      left: 87,
-      top: 366,
-      width: 280,
-      height: 44,
-      child: TextField(
-        controller: _phone,
-        keyboardType: TextInputType.phone,
-        maxLength: 10,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        cursorColor: C.green,
-        onSubmitted: (_) => _busy ? null : _sendCode(),
-        style: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: C.ink,
-        ),
-        decoration: const InputDecoration(
-          isDense: true,
-          counterText: '',
-          filled: false,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          disabledBorder: InputBorder.none,
-          errorBorder: InputBorder.none,
-          focusedErrorBorder: InputBorder.none,
-          hintText: '10-digit number',
-          hintStyle: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF9AA69E),
-          ),
-          contentPadding: EdgeInsets.zero,
+    if (widget.isSignup)
+      DTxt(
+        _maskedPhone,
+        x: 20,
+        y: 360,
+        w: 372,
+        s: 18,
+        wt: FontWeight.w700,
+        lh: 25,
+      )
+    else
+      Positioned(
+        left: 20,
+        top: 360,
+        width: 372,
+        height: 55,
+        child: InternationalPhoneField(
+          controller: _phone,
+          borderColor: C.line,
+          onChanged: (value) => setState(() {
+            _phoneE164 = value.e164;
+            _phoneValid = value.isValid;
+          }),
         ),
       ),
-    ),
     DBox(
       x: 20,
       y: 432,
@@ -470,11 +499,13 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     ),
     OutlineButton(
       y: 620,
-      label: 'BACK TO LOGIN',
+      label: widget.isSignup ? 'BACK TO SIGNUP' : 'BACK TO LOGIN',
       onTap: () => Navigator.of(context).maybePop(),
     ),
-    const DTxt(
-      'Firebase sign-in is verified separately from the Spring Boot partner session.',
+    DTxt(
+      widget.isSignup
+          ? 'Your partner account is created only after Spring Boot verifies Firebase.'
+          : 'Firebase sign-in is verified separately from the Spring Boot partner session.',
       x: 30,
       y: 700,
       w: 352,
@@ -488,7 +519,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   List<Widget> _codeStep() => [
     BackBar(
-      title: 'Verify with Firebase',
+      title: widget.isSignup ? 'Verify signup code' : 'Verify with Firebase',
       onBack: () => Navigator.of(context).maybePop(),
     ),
     const Backdrop(
@@ -666,7 +697,11 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     ),
     PrimaryButton(
       y: 808,
-      label: _busy ? 'VERIFYING…' : 'VERIFY & SIGN IN',
+      label: _busy
+          ? 'VERIFYING…'
+          : widget.isSignup
+          ? 'VERIFY & CREATE ACCOUNT'
+          : 'VERIFY & SIGN IN',
       onTap: _busy ? null : _verifyCode,
     ),
   ];
@@ -747,7 +782,13 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       child: Icon(Icons.check_circle_outline, size: 36, color: Colors.white),
     ),
     DTxt(
-      _error == null ? 'Firebase sign-in complete' : 'Partner sign-in failed',
+      _error == null
+          ? (widget.isSignup
+                ? 'Partner account created'
+                : 'Firebase sign-in complete')
+          : (widget.isSignup
+                ? 'Signup could not complete'
+                : 'Partner sign-in failed'),
       x: 20,
       y: 294,
       w: 372,
@@ -758,7 +799,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     ),
     DTxt(
       _error == null
-          ? 'Signing in to your partner account.'
+          ? widget.isSignup
+                ? 'Preparing your secure partner session.'
+                : 'Signing in to your partner account.'
           : 'Firebase verification succeeded. Check the message below.',
       x: 20,
       y: 334,
@@ -805,7 +848,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     PrimaryButton(
       y: 548,
       label: _busy
-          ? 'SIGNING IN…'
+          ? (widget.isSignup ? 'CREATING ACCOUNT…' : 'SIGNING IN…')
           : _error == null
           ? 'SIGN OUT OF FIREBASE'
           : 'REQUEST A NEW CODE',

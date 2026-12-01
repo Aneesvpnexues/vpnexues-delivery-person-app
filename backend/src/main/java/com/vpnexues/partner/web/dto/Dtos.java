@@ -41,6 +41,14 @@ public final class Dtos {
 
     public record FirebaseExchange(@NotBlank @Size(max = 4096) String idToken) {}
 
+    public record FirebaseSignup(
+            @NotBlank @Size(max = 4096) String idToken,
+            @NotBlank @Size(min = 2, max = 80) String fullName,
+            @NotNull @Positive Integer cityId,
+            @NotBlank String vehicleType,
+            @Size(max = 80) String referralCode,
+            @NotNull Boolean acceptedTerms) {}
+
     // ---- Partner ----
     public record UpdateMe(String email, String dateOfBirth, String bloodGroup, String address, String language) {}
 

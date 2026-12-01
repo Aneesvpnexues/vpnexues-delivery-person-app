@@ -342,7 +342,10 @@ void main() {
     await tester.tap(find.text('LOG IN →'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('mobile-error')), findsOneWidget);
-    expect(find.text('Enter your 10-digit mobile number'), findsWidgets);
+    expect(
+      find.text('Enter a valid mobile number for the selected country'),
+      findsWidgets,
+    );
 
     await tester.enterText(find.byType(TextField).first, '9876543210');
     await tester.pump(const Duration(milliseconds: 250));

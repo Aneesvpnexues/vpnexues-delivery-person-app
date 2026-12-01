@@ -214,7 +214,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
   Future<void> _apply() async {
     setState(() => _busy = true);
     try {
-      await widget.state.api.patch('/v1/me/settings', body: {'language': _sel, 'voiceNavigation': _voice});
+      await widget.state.saveProfile({'language': _sel});
+      await widget.state.saveSettings({'voiceNavigation': _voice});
       await widget.state.loadMe();
       if (!mounted) return;
       showToast(context, 'Language set to ${langLabel(_sel)}');

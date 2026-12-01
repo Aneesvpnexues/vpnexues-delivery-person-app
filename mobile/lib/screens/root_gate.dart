@@ -9,6 +9,8 @@ import '../ui/design.dart';
 import 'home_shell.dart';
 import 'login_screen.dart';
 import 'signup_screen.dart';
+import 'docs_screen.dart';
+import 'personal_info_screen.dart';
 
 class RootGate extends StatelessWidget {
   const RootGate({super.key, required this.state});
@@ -25,6 +27,33 @@ class RootGate extends StatelessWidget {
           content = const SplashScreen(loading: true);
         } else if (!state.loggedIn) {
           content = SplashScreen(state: state);
+        } else if (state.accountStatus == 'suspended' ||
+            state.accountStatus == 'deactivated') {
+          content = _AccountStatusScreen(
+            state: state,
+            title: 'Account unavailable',
+            message:
+                'Your partner account is restricted. Contact support for help.',
+          );
+        } else if (state.accountStatus != 'active' ||
+            state.kycStatus != 'verified') {
+          content = _AccountStatusScreen(
+            state: state,
+            title: state.kycStatus == 'in_review'
+                ? 'Application under review'
+                : state.kycStatus == 'rejected'
+                ? 'Documents need attention'
+                : 'Complete your verification',
+            message: state.kycStatus == 'in_review'
+                ? 'Your documents are with our team. We’ll update you when review is complete.'
+                : state.kycStatus == 'rejected'
+                ? 'Review the document feedback and upload corrected documents.'
+                : state.kycStatus == 'verified'
+                ? 'Your profile is still being reviewed before delivery access is enabled.'
+                : 'Complete your partner profile and submit the required documents to activate your account.',
+            showProfile: state.accountStatus == 'onboarding',
+            showDocuments: state.kycStatus != 'verified',
+          );
         } else {
           content = HomeShell(state: state);
         }
@@ -36,6 +65,97 @@ class RootGate extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _AccountStatusScreen extends StatelessWidget {
+  const _AccountStatusScreen({
+    required this.state,
+    required this.title,
+    required this.message,
+    this.showDocuments = false,
+    this.showProfile = false,
+  });
+
+  final AppState state;
+  final String title;
+  final String message;
+  final bool showDocuments;
+  final bool showProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7FBF3),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.verified_user_outlined,
+                    size: 54,
+                    color: Color(0xFF247947),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 15,
+                      height: 1.5,
+                      color: Color(0xFF64756A),
+                    ),
+                  ),
+                  if (showProfile) ...[
+                    const SizedBox(height: 24),
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PersonalInfoScreen(state: state),
+                        ),
+                      ),
+                      child: const Text('Complete personal information'),
+                    ),
+                  ],
+                  if (showDocuments) ...[
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DocsScreen(state: state),
+                        ),
+                      ),
+                      child: const Text('Continue verification'),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  TextButton(
+                    onPressed: state.logout,
+                    child: const Text('Log out'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

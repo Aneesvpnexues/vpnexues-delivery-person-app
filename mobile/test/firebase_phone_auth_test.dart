@@ -91,7 +91,9 @@ http.Response partnerResponse(String path) {
   switch (path) {
     case '/v1/me':
       return jsonResponse(200, {
+        'id': 'firebase-partner-id',
         'fullName': 'Firebase Partner',
+        'status': 'active',
         'isOnline': false,
         'kycStatus': 'verified',
       });
@@ -193,6 +195,10 @@ void main() {
       contains('temporarily unavailable'),
     );
     expect(
+      firebaseSignInMessage(ApiException(409, 'PHONE_TAKEN', 'raw detail')),
+      contains('Log in instead'),
+    );
+    expect(
       firebaseSignInMessage(ApiException(0, 'NETWORK', 'raw detail')),
       contains('Check your connection'),
     );
@@ -275,10 +281,11 @@ void main() {
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
 
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
-    expect(service.lastPhone, '+911234567890');
+    expect(service.lastPhone, '+919876543210');
 
     await enterCode(tester);
     await tester.tap(find.text('VERIFY & SIGN IN'));
@@ -317,7 +324,8 @@ void main() {
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
 
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
     await enterCode(tester);
@@ -356,7 +364,8 @@ void main() {
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
 
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
 
@@ -384,7 +393,8 @@ void main() {
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
     await enterCode(tester);
@@ -412,7 +422,8 @@ void main() {
     await tester.pumpWidget(harness(state, failingService));
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
 
@@ -442,7 +453,8 @@ void main() {
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
 
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await tester.pump();
@@ -481,7 +493,8 @@ void main() {
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
     await enterCode(tester);
@@ -533,7 +546,8 @@ void main() {
     await tester.pumpWidget(harness(state, service));
     await tester.tap(find.text('ROOT SCREEN'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
     await tester.tap(find.text('SEND FIREBASE CODE'));
     await settle(tester);
     await enterCode(tester);

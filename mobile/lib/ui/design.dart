@@ -981,22 +981,24 @@ class BottomNav extends StatelessWidget {
                     borderRadius: BorderRadius.circular(18),
                   ),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
                         tabs[i].$3,
-                        size: 20,
+                        size: 18,
                         color: tabs[i].$1 == active
                             ? C.yellow
                             : const Color(0xFFCEE3D0),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(
                         tabs[i].$2,
                         style: TextStyle(
                           fontFamily: 'Inter',
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w600,
+                          height: 1,
                           color: tabs[i].$1 == active
                               ? C.yellow
                               : const Color(0xFFCEE3D0),

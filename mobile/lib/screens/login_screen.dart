@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../widgets/international_phone_field.dart';
 import 'firebase_phone_auth_screen.dart';
 import 'otp_screen.dart';
 import 'reset_password_screen.dart';
@@ -39,6 +40,8 @@ class _LoginScreenState extends State<LoginScreen>
   String? _mobileError;
   String? _passwordError;
   String? _formError;
+  String? _phoneE164;
+  bool _phoneValid = false;
 
   ModalRoute<dynamic>? _route;
   bool _introStarted = false;
@@ -140,11 +143,12 @@ class _LoginScreenState extends State<LoginScreen>
     });
   }
 
-  void _onMobileChanged(String _) {
-    if (_mobileError == null && _formError == null) return;
+  void _onMobileValueChanged(InternationalPhoneValue value) {
     setState(() {
       _mobileError = null;
       _formError = null;
+      _phoneE164 = value.e164;
+      _phoneValid = value.isValid;
     });
   }
 
@@ -162,9 +166,9 @@ class _LoginScreenState extends State<LoginScreen>
       _passwordError = null;
       _formError = null;
     });
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    if (phone.length < 10) {
-      final message = 'Enter your 10-digit mobile number';
+    final phone = _phoneE164;
+    if (!_phoneValid || phone == null) {
+      final message = 'Enter a valid mobile number for the selected country';
       setState(() => _mobileError = message);
       showToast(context, message);
       return;
@@ -495,64 +499,13 @@ class _LoginScreenState extends State<LoginScreen>
                                     ),
                                   ),
                                   const SizedBox(height: 8),
-                                  _InputCard(
-                                    focused: _focused == 'mobile',
-                                    error: _mobileError != null,
-                                    duration: focusDuration,
-                                    prefix: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          '+91',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: C.ink,
-                                          ),
-                                        ),
-                                        SizedBox(width: 9),
-                                        SizedBox(
-                                          width: 1,
-                                          height: 22,
-                                          child: ColoredBox(color: C.line),
-                                        ),
-                                        SizedBox(width: 11),
-                                      ],
-                                    ),
-                                    child: TextField(
-                                      controller: _mobile,
-                                      focusNode: _mobileFocus,
-                                      keyboardType: TextInputType.phone,
-                                      maxLength: 11,
-                                      cursorColor: C.green,
-                                      onChanged: _onMobileChanged,
-                                      style: const TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600,
-                                        color: C.ink,
-                                      ),
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        counterText: '',
-                                        filled: false,
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        disabledBorder: InputBorder.none,
-                                        errorBorder: InputBorder.none,
-                                        focusedErrorBorder: InputBorder.none,
-                                        hintText: '10-digit number',
-                                        hintStyle: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w500,
-                                          color: Color(0xFF9AA69E),
-                                        ),
-                                        contentPadding: EdgeInsets.zero,
-                                      ),
-                                    ),
+                                  InternationalPhoneField(
+                                    controller: _mobile,
+                                    focusNode: _mobileFocus,
+                                    borderColor: _mobileError == null
+                                        ? C.line
+                                        : const Color(0xFFDC2626),
+                                    onChanged: _onMobileValueChanged,
                                   ),
                                   _ErrorLine(
                                     text: _mobileError,
@@ -766,27 +719,36 @@ class _LoginScreenState extends State<LoginScreen>
                                           color: const Color(0xFFD3E8C1),
                                         ),
                                       ),
-                                      child: const Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                            LucideIcons.shield,
-                                            size: 17,
-                                            color: C.green,
-                                          ),
-                                          SizedBox(width: 9),
-                                          Text(
-                                            'VERIFY WITH FIREBASE OTP',
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w800,
+                                      child: const Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.shield,
+                                              size: 17,
                                               color: C.green,
-                                              letterSpacing: .2,
                                             ),
-                                          ),
-                                        ],
+                                            SizedBox(width: 9),
+                                            Flexible(
+                                              child: Text(
+                                                'VERIFY WITH FIREBASE OTP',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'Inter',
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: C.green,
+                                                  letterSpacing: .2,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),

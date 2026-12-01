@@ -122,6 +122,19 @@ class FirebaseExchangeIntegrationTest {
     }
 
     @Test
+    void internationalVerifiedPhoneReturnsTheExistingPartnerSession() {
+        String phone = "+971501234567";
+        String partnerId = partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> response = exchange(Map.of("idToken", ID_TOKEN));
+
+        assertEquals(200, response.getStatusCode().value());
+        assertSession(response, partnerId);
+        assertEquals(1, countPartners(phone));
+    }
+
+    @Test
     void auditLogsContainOutcomeButNeverTokens() {
         String phone = "+919810000011";
         partner(phone, "active", true);
@@ -204,11 +217,44 @@ class FirebaseExchangeIntegrationTest {
     }
 
     @Test
-    void unapprovedPartnerIsRejected() {
-        String phone = "+919810000006";
-        partner(phone, "onboarding", true);
+    void deactivatedPartnerIsRejected() {
+        String phone = "+919810000013";
+        partner(phone, "deactivated", true);
         when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
-        assertError(403, "PARTNER_NOT_APPROVED");
+        assertError(403, "PARTNER_BLOCKED");
+    }
+
+    @Test
+    void onboardingPartnerGetsSessionToContinueOnboarding() {
+        String phone = "+919810000006";
+        String partnerId = partner(phone, "onboarding", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> response = exchange(Map.of("idToken", ID_TOKEN));
+
+        assertEquals(200, response.getStatusCode().value());
+        assertSession(response, partnerId);
+        ResponseEntity<Map> me = get("/v1/me", String.valueOf(response.getBody().get("accessToken")));
+        assertEquals(200, me.getStatusCode().value());
+        assertEquals(partnerId, String.valueOf(me.getBody().get("id")));
+        assertEquals("onboarding", me.getBody().get("status"));
+    }
+
+    @Test
+    void inReviewPartnerGetsSessionForPendingApprovalRoute() {
+        String phone = "+919810000012";
+        String partnerId = partner(phone, "active", true);
+        jdbc.update("UPDATE partners SET kyc_status = 'in_review' WHERE id = ?::uuid", partnerId);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> response = exchange(Map.of("idToken", ID_TOKEN));
+
+        assertEquals(200, response.getStatusCode().value());
+        assertSession(response, partnerId);
+        ResponseEntity<Map> me = get("/v1/me", String.valueOf(response.getBody().get("accessToken")));
+        assertEquals(200, me.getStatusCode().value());
+        assertEquals(partnerId, String.valueOf(me.getBody().get("id")));
+        assertEquals("in_review", me.getBody().get("kycStatus"));
     }
 
     @Test

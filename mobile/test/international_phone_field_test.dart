@@ -1,0 +1,46 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vpnexues_partner/widgets/international_phone_field.dart';
+
+void main() {
+  test('formats selected country numbers as E.164', () {
+    const cases = <(String, String, String)>[
+      ('0771234567', 'LK', '+94771234567'),
+      ('9876543210', 'IN', '+919876543210'),
+      ('501234567', 'AE', '+971501234567'),
+      ('7400123456', 'GB', '+447400123456'),
+      ('2025550123', 'US', '+12025550123'),
+    ];
+
+    for (final (national, country, expected) in cases) {
+      final result = InternationalPhoneField.parse(national, country);
+      expect(result.isValid, isTrue, reason: '$country $national');
+      expect(result.e164, expected);
+    }
+  });
+
+  test('rejects invalid numbers and unsupported country identifiers', () {
+    expect(InternationalPhoneField.parse('123', 'IN').isValid, isFalse);
+    expect(InternationalPhoneField.parse('1234567890', 'IN').isValid, isFalse);
+    expect(InternationalPhoneField.parse('2025550123', 'ZZ').isValid, isFalse);
+  });
+
+  testWidgets('emits normalized value as the user types', (tester) async {
+    final controller = TextEditingController();
+    InternationalPhoneValue? value;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InternationalPhoneField(
+            controller: controller,
+            onChanged: (next) => value = next,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '9876543210');
+    expect(value?.isValid, isTrue);
+    expect(value?.e164, '+919876543210');
+    controller.dispose();
+  });
+}

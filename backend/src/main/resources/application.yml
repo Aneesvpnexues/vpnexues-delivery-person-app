@@ -36,6 +36,12 @@ app:
   refresh-token-ttl-days: ${APP_REFRESH_TOKEN_TTL_DAYS:30}
   otp-ttl-seconds: ${APP_OTP_TTL_SECONDS:300}
   otp-max-attempts: ${APP_OTP_MAX_ATTEMPTS:5}
+  otp-ip-max-requests: ${APP_OTP_IP_MAX_REQUESTS:10}
+  otp-ip-window-seconds: ${APP_OTP_IP_WINDOW_SECONDS:900}
+  sms:
+    provider: ${APP_SMS_PROVIDER:disabled}
+    aws-region: ${APP_SMS_AWS_REGION:${AWS_REGION:ap-south-1}}
+    sender-id: ${APP_SMS_SENDER_ID:}
   migration-target: ${APP_MIGRATION_TARGET:none}
   otp-dev-echo: ${APP_OTP_DEV_ECHO:false}
   trial-mode: ${APP_TRIAL_MODE:false}

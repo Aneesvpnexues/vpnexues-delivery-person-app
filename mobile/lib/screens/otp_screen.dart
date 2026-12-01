@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 
 import '../core/api_client.dart';
 import '../state/app_state.dart';
@@ -34,6 +35,7 @@ class _OtpScreenState extends State<OtpScreen> {
   final _controllers = List.generate(6, (_) => TextEditingController());
   final _focus = List.generate(6, (_) => FocusNode());
   bool _busy = false;
+  bool _resendBusy = false;
   int _wait = 30;
   Timer? _timer;
 
@@ -85,9 +87,11 @@ class _OtpScreenState extends State<OtpScreen> {
       if (_isSignup) {
         await widget.state.signupVerify(widget.phone, _code);
         if (!mounted) return;
-        Navigator.of(context).pushReplacement(MaterialPageRoute(
-          builder: (_) => SetPasswordScreen(state: widget.state),
-        ));
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => SetPasswordScreen(state: widget.state),
+          ),
+        );
       } else {
         await widget.state.loginOtpVerify(widget.phone, _code);
         if (!mounted) return;
@@ -95,14 +99,18 @@ class _OtpScreenState extends State<OtpScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not verify the code');
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not verify the code',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _resend() async {
-    if (_wait > 0 || widget.onResend == null) return;
+    if (_wait > 0 || widget.onResend == null || _resendBusy || _busy) return;
+    setState(() => _resendBusy = true);
     try {
       final res = await widget.onResend!();
       if (!mounted) return;
@@ -114,15 +122,28 @@ class _OtpScreenState extends State<OtpScreen> {
       showToast(context, 'A new code is on its way');
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not resend the code');
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not resend the code',
+      );
+    } finally {
+      if (mounted) setState(() => _resendBusy = false);
     }
   }
 
   String get _masked {
-    final digits = widget.phone.replaceAll(RegExp(r'\D'), '');
-    final last10 = digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
-    if (last10.length < 10) return '+91 $last10';
-    return '+91 ${last10.substring(0, 2)}••• ••${last10.substring(8)}';
+    try {
+      final parsed = PhoneNumber.parse(widget.phone);
+      final national = parsed.nsn;
+      if (national.length < 5) return '+${parsed.countryCode} $national';
+      return '+${parsed.countryCode} ${national.substring(0, 2)}••• ••${national.substring(national.length - 2)}';
+    } on Object {
+      final digits = widget.phone.replaceAll(RegExp(r'\D'), '');
+      final tail = digits.length > 4
+          ? digits.substring(digits.length - 4)
+          : digits;
+      return '+${digits.substring(0, digits.length - tail.length)}•••$tail';
+    }
   }
 
   @override
@@ -131,11 +152,13 @@ class _OtpScreenState extends State<OtpScreen> {
       body: DesignCanvas(
         child: Stack(
           children: [
-            const Backdrop(outlines: [
-              Rect.fromLTWH(13.5, 453, 338, 71.1),
-              Rect.fromLTWH(193.2, 62.2, 158.1, 462),
-              Rect.fromLTWH(325.6, 453, 25.8, 71.1),
-            ]),
+            const Backdrop(
+              outlines: [
+                Rect.fromLTWH(13.5, 453, 338, 71.1),
+                Rect.fromLTWH(193.2, 62.2, 158.1, 462),
+                Rect.fromLTWH(325.6, 453, 25.8, 71.1),
+              ],
+            ),
             BackBar(
               title: 'Verify mobile',
               step: _isSignup ? 2 : null,
@@ -143,11 +166,36 @@ class _OtpScreenState extends State<OtpScreen> {
             ),
             if (_isSignup)
               for (var i = 0; i < 5; i++)
-                DBox(x: 20 + i * 76.0, y: 104, w: 70, h: 6, r: 3, bg: i == 0 ? C.green : (i == 1 ? C.lime : C.line)),
+                DBox(
+                  x: 20 + i * 76.0,
+                  y: 104,
+                  w: 70,
+                  h: 6,
+                  r: 3,
+                  bg: i == 0 ? C.green : (i == 1 ? C.lime : C.line),
+                ),
 
-            const DSvg('assets/ui/halo-outer.svg', x: 126, y: 130, w: 160, h: 160),
-            const DSvg('assets/ui/halo-inner.svg', x: 140, y: 144, w: 132, h: 132),
-            const DSvg('assets/ui/halo-disc.svg', x: 146, y: 162, w: 120, h: 120),
+            const DSvg(
+              'assets/ui/halo-outer.svg',
+              x: 126,
+              y: 130,
+              w: 160,
+              h: 160,
+            ),
+            const DSvg(
+              'assets/ui/halo-inner.svg',
+              x: 140,
+              y: 144,
+              w: 132,
+              h: 132,
+            ),
+            const DSvg(
+              'assets/ui/halo-disc.svg',
+              x: 146,
+              y: 162,
+              w: 120,
+              h: 120,
+            ),
             DBox(
               x: 170,
               y: 174,
@@ -161,7 +209,15 @@ class _OtpScreenState extends State<OtpScreen> {
               ),
               shadow: sh(12, 20, .22),
             ),
-            const Positioned(left: 188, top: 192, child: Icon(LucideIcons.smartphone, size: 36, color: Colors.white)),
+            const Positioned(
+              left: 188,
+              top: 192,
+              child: Icon(
+                LucideIcons.smartphone,
+                size: 36,
+                color: Colors.white,
+              ),
+            ),
             DBox(
               x: 222,
               y: 164,
@@ -171,25 +227,49 @@ class _OtpScreenState extends State<OtpScreen> {
               bg: C.yellow,
               border: Border.all(color: C.bg, width: 3),
               shadow: sh(4, 10, .18),
-              child: const Icon(LucideIcons.messageSquare, size: 15, color: C.green),
+              child: const Icon(
+                LucideIcons.messageSquare,
+                size: 15,
+                color: C.green,
+              ),
             ),
 
-            const DTxt('Enter the 6-digit code', x: 20, y: 294, w: 372, s: 28, wt: FontWeight.w700, lh: 36.4, align: TextAlign.center),
+            const DTxt(
+              'Enter the 6-digit code',
+              x: 20,
+              y: 294,
+              w: 372,
+              s: 28,
+              wt: FontWeight.w700,
+              lh: 36.4,
+              align: TextAlign.center,
+            ),
             Positioned(
               left: 20,
               top: 334,
               width: 372,
               child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: 'Sent to $_masked · '),
-                  TextSpan(
-                    text: 'Edit',
-                    style: const TextStyle(color: C.green, fontWeight: FontWeight.w700),
-                    recognizer: null,
-                  ),
-                ]),
+                TextSpan(
+                  children: [
+                    TextSpan(text: 'Sent to $_masked · '),
+                    TextSpan(
+                      text: 'Edit',
+                      style: const TextStyle(
+                        color: C.green,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      recognizer: null,
+                    ),
+                  ],
+                ),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 14.5, fontWeight: FontWeight.w500, color: C.muted, height: 20.3 / 14.5),
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: C.muted,
+                  height: 20.3 / 14.5,
+                ),
               ),
             ),
 
@@ -206,7 +286,12 @@ class _OtpScreenState extends State<OtpScreen> {
                   textAlign: TextAlign.center,
                   maxLength: 1,
                   cursorColor: C.green,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 24, fontWeight: FontWeight.w700, color: C.ink),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
                   onChanged: (v) {
                     if (v.isNotEmpty && i < 5) _focus[i + 1].requestFocus();
                     if (v.isEmpty && i > 0) _focus[i - 1].requestFocus();
@@ -226,7 +311,9 @@ class _OtpScreenState extends State<OtpScreen> {
                       borderRadius: BorderRadius.circular(15),
                       borderSide: const BorderSide(color: C.green, width: 1.4),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
                   ),
                 ),
               ),
@@ -240,7 +327,13 @@ class _OtpScreenState extends State<OtpScreen> {
               bg: const Color(0xFFE5F4E9),
               border: Border.all(color: const Color(0xFFC4E7CE)),
             ),
-            const DSvg('assets/ui/check-green.svg', x: 36, y: 475, w: 16, h: 16),
+            const DSvg(
+              'assets/ui/check-green.svg',
+              x: 36,
+              y: 475,
+              w: 16,
+              h: 16,
+            ),
             DTxt(
               widget.devCode != null
                   ? 'Trial code: ${widget.devCode} · filled in for you'
@@ -265,18 +358,28 @@ class _OtpScreenState extends State<OtpScreen> {
               shadow: sh(8, 15, .04),
             ),
             const DSvg('assets/ui/clock.svg', x: 37, y: 548, w: 16, h: 16),
-            const DTxt('Need another code?', x: 64, y: 547, w: 200, s: 13.5, lh: 18.9, c: Color(0xFF222222)),
+            const DTxt(
+              'Need another code?',
+              x: 64,
+              y: 547,
+              w: 200,
+              s: 13.5,
+              lh: 18.9,
+              c: Color(0xFF222222),
+            ),
             DTxt(
-              _wait > 0 ? 'Resend in ${_wait}s' : 'Resend',
+              _resendBusy
+                  ? 'Sending…'
+                  : (_wait > 0 ? 'Resend in ${_wait}s' : 'Resend'),
               x: 267,
               y: 547,
               w: 101,
               s: 13.5,
               wt: FontWeight.w700,
               lh: 18.9,
-              c: _wait > 0 ? const Color(0xFF90A496) : C.green,
+              c: _wait > 0 || _resendBusy ? const Color(0xFF90A496) : C.green,
               align: TextAlign.right,
-              onTap: _resend,
+              onTap: _resendBusy ? null : _resend,
             ),
 
             DTxt(
@@ -289,12 +392,17 @@ class _OtpScreenState extends State<OtpScreen> {
               lh: 18.9,
               c: C.muted,
               align: TextAlign.center,
-              onTap: () => showToast(context, 'Call-based codes are coming soon. Use Resend for now.'),
+              onTap: () => showToast(
+                context,
+                'Call-based codes are coming soon. Use Resend for now.',
+              ),
             ),
 
             PrimaryButton(
               y: 808,
-              label: _busy ? 'VERIFYING…' : (_isSignup ? 'VERIFY & CONTINUE' : 'VERIFY & LOG IN'),
+              label: _busy
+                  ? 'VERIFYING…'
+                  : (_isSignup ? 'VERIFY & CONTINUE' : 'VERIFY & LOG IN'),
               onTap: _busy ? null : _verify,
             ),
           ],

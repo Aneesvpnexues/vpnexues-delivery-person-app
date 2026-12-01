@@ -144,10 +144,10 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V11|ASSERT|expected=11|actual=").append(applied)
+            REPORT.append("LOCAL_FLYWAY_V1_V12|ASSERT|expected=12|actual=").append(applied)
                     .append('|').append(applied == 11 ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 11, "V1-V11 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == 12, "V1-V12 applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
@@ -490,6 +490,10 @@ class DeliveryWorkflowE2ETest {
                     .map(r -> String.valueOf(r.get("table_name"))).toList();
             List<String> localAppTables = localTables.stream()
                     .filter(t -> !"flyway_schema_history".equals(t)).toList();
+            Set<String> javaOnlyInfrastructureTables = Set.of("otp_ip_rate_limits");
+            Set<String> localRemoteComparableTables = localAppTables.stream()
+                    .filter(t -> !javaOnlyInfrastructureTables.contains(t))
+                    .collect(java.util.stream.Collectors.toSet());
             List<String> localEnums = jdbc.queryForList(
                     "SELECT t.typname AS typname FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid "
                             + "GROUP BY t.typname ORDER BY t.typname").stream()
@@ -518,17 +522,19 @@ class DeliveryWorkflowE2ETest {
                     "notification_category", "order_status", "otp_purpose", "partner_status", "payout_kind",
                     "payout_method_type", "payout_status", "sos_status", "ticket_status", "vehicle_type",
                     "verification_status");
-            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 25, "25 local app tables");
+            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 26, "26 local tables including Java-only OTP rate limiting");
             check("LOCAL_ENUM_COUNT", localEnums.size() == 16, "16 local enum types");
-            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(new HashSet<>(localAppTables)),
-                    "local app tables match verified remote public app tables");
+            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(localRemoteComparableTables),
+                    "local shared app tables match verified remote public app tables");
             check("SCHEMA_COMPARE_ENUMS", expectedRemoteEnums.equals(new HashSet<>(localEnums)),
                     "local enum types match verified remote public enums");
             check("LOCAL_RLS_TABLES", rlsCount == localAppTables.size(),
-                    "all 25 local app tables RLS-enabled");
+                    "all 26 local app and infrastructure tables RLS-enabled");
             check("LOCAL_RLS_POLICIES", policyCount == 0, "no local public RLS policies");
             REPORT.append("EXPECTED_DIFFERENCE|remote public.schema_migrations vs local public.flyway_schema_history|"
                     + "both migration-history tables are outside the 25 app tables\n");
+            REPORT.append("EXPECTED_DIFFERENCE|local public.otp_ip_rate_limits|"
+                    + "Java-only OTP throttling table; do not apply Java migrations to production Supabase\n");
             REPORT.append("EXPECTED_DIFFERENCE|remote public citext email/referral_code/upi_vpa vs local text|"
                     + "documented Spring/Supabase compatibility difference, API access is through JDBC\n");
 

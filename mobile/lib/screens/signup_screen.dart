@@ -5,15 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../widgets/international_phone_field.dart';
 import 'login_screen.dart';
-import 'otp_screen.dart';
+import 'firebase_phone_auth_screen.dart';
 
 class SignupScreen extends StatefulWidget {
-  const SignupScreen({super.key, required this.state});
+  const SignupScreen({super.key, required this.state, this.firebaseOtpService});
 
   final AppState state;
+  final PhoneOtpService? firebaseOtpService;
 
   @override
   State<SignupScreen> createState() => _SignupScreenState();
@@ -31,6 +34,8 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _busy = false;
   bool _submitting = false;
   String? _error;
+  String? _phoneE164;
+  bool _phoneValid = false;
 
   static const vehicles = [
     ('Motorbike', 'motorbike', 20.0, 89.0),
@@ -73,9 +78,11 @@ class _SignupScreenState extends State<SignupScreen> {
     final selected = _selectedCity?['name']?.toString().toLowerCase();
     if (q.isEmpty || q == selected) return all;
     return all
-        .where((c) =>
-            c['name'].toString().toLowerCase().contains(q) ||
-            c['state'].toString().toLowerCase().contains(q))
+        .where(
+          (c) =>
+              c['name'].toString().toLowerCase().contains(q) ||
+              c['state'].toString().toLowerCase().contains(q),
+        )
         .toList();
   }
 
@@ -89,7 +96,9 @@ class _SignupScreenState extends State<SignupScreen> {
     setState(() {
       _cityId = c['id'] as int;
       _cityCtl.text = c['name'].toString();
-      _cityCtl.selection = TextSelection.collapsed(offset: _cityCtl.text.length);
+      _cityCtl.selection = TextSelection.collapsed(
+        offset: _cityCtl.text.length,
+      );
       _pickCity = false;
     });
   }
@@ -105,15 +114,15 @@ class _SignupScreenState extends State<SignupScreen> {
     _submitting = true;
     try {
       final name = _name.text.trim();
-      final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
+      final phone = _phoneE164;
       // Mirror AuthService.signupStart validation so invalid input is caught
       // before an OTP is issued.
       if (name.length < 2 || name.length > 80) {
         _showError('Enter your full name (2–80 characters) as on Aadhaar');
         return;
       }
-      if (!RegExp(r'^[6-9]\d{9}$').hasMatch(phone)) {
-        _showError('Enter a 10-digit mobile number starting with 6–9');
+      if (!_phoneValid || phone == null) {
+        _showError('Enter a valid mobile number for the selected country');
         return;
       }
       if (_cityId == null) {
@@ -132,29 +141,22 @@ class _SignupScreenState extends State<SignupScreen> {
       }
       final vehicle = vehicles.firstWhere((v) => v.$1 == _vehicle).$2;
       final referral = _ref.text.trim();
-      final res = await widget.state.signupStart(
-        fullName: name,
-        phone: phone,
-        cityId: _cityId!,
-        vehicleType: vehicle,
-        referralCode: referral,
-      );
       if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OtpScreen(
-          state: widget.state,
-          phone: phone,
-          purpose: 'signup',
-          devCode: res['devCode']?.toString(),
-          onResend: () => widget.state.signupStart(
-            fullName: name,
-            phone: phone,
-            cityId: _cityId!,
-            vehicleType: vehicle,
-            referralCode: referral,
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => FirebasePhoneAuthScreen(
+            state: widget.state,
+            service: widget.firebaseOtpService,
+            initialPhoneNumber: phone,
+            signupProfile: FirebaseSignupProfile(
+              fullName: name,
+              cityId: _cityId!,
+              vehicleType: vehicle,
+              referralCode: referral,
+            ),
           ),
         ),
-      ));
+      );
     } on ApiException catch (e) {
       _showError(e.message);
     } catch (_) {
@@ -183,7 +185,10 @@ class _SignupScreenState extends State<SignupScreen> {
       height: 44,
       child: Row(
         children: [
-          if (iconAsset != null) ...[SvgPicture.asset(iconAsset, width: 18, height: 18), const SizedBox(width: 11)],
+          if (iconAsset != null) ...[
+            SvgPicture.asset(iconAsset, width: 18, height: 18),
+            const SizedBox(width: 11),
+          ],
           Expanded(
             child: TextField(
               controller: controller,
@@ -191,7 +196,12 @@ class _SignupScreenState extends State<SignupScreen> {
               maxLength: maxLength,
               inputFormatters: inputFormatters,
               cursorColor: C.green,
-              style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: C.ink,
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 counterText: '',
@@ -203,7 +213,12 @@ class _SignupScreenState extends State<SignupScreen> {
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
                 hintText: hint,
-                hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
+                hintStyle: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF9AA69E),
+                ),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
@@ -222,10 +237,31 @@ class _SignupScreenState extends State<SignupScreen> {
         child: Stack(
           children: [
             const Backdrop(),
-            BackBar(title: 'Create account', step: 1, onBack: () => Navigator.of(context).maybePop()),
+            BackBar(
+              title: 'Create account',
+              step: 1,
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
             for (var i = 0; i < 5; i++)
-              DBox(x: 20 + i * 76.0, y: 104, w: 70, h: 6, r: 3, bg: i == 0 ? C.lime : C.line),
-            const DTxt('JOIN THE HARVEST CREW', x: 20, y: 129, w: 372, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+              DBox(
+                x: 20 + i * 76.0,
+                y: 104,
+                w: 70,
+                h: 6,
+                r: 3,
+                bg: i == 0 ? C.lime : C.line,
+              ),
+            const DTxt(
+              'JOIN THE HARVEST CREW',
+              x: 20,
+              y: 129,
+              w: 372,
+              s: 11,
+              wt: FontWeight.w700,
+              lh: 15.4,
+              c: C.accent,
+              ls: 1.2,
+            ),
             Positioned(
               left: 20,
               top: 149,
@@ -233,21 +269,61 @@ class _SignupScreenState extends State<SignupScreen> {
               child: Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Text('Ride with us. ',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 29, fontWeight: FontWeight.w700, height: 34.8 / 29, color: C.ink)),
+                  const Text(
+                    'Ride with us. ',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 29,
+                      fontWeight: FontWeight.w700,
+                      height: 34.8 / 29,
+                      color: C.ink,
+                    ),
+                  ),
                   const GradientText(
                     'Earn fresh.',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 29, fontWeight: FontWeight.w700, height: 34.8 / 29),
-                    gradient: LinearGradient(colors: [Color(0xFF247947), Color(0xFF8A7600)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 29,
+                      fontWeight: FontWeight.w700,
+                      height: 34.8 / 29,
+                    ),
+                    gradient: LinearGradient(
+                      colors: [Color(0xFF247947), Color(0xFF8A7600)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                   ),
                 ],
               ),
             ),
-            const DTxt('Takes about 5 minutes. Keep your Aadhaar, driving licence\nand bank details ready.',
-                x: 20, y: 191, w: 385, s: 13.2, wt: FontWeight.w500, lh: 19.8, c: C.muted),
+            const DTxt(
+              'Takes about 5 minutes. Keep your Aadhaar, driving licence\nand bank details ready.',
+              x: 20,
+              y: 191,
+              w: 385,
+              s: 13.2,
+              wt: FontWeight.w500,
+              lh: 19.8,
+              c: C.muted,
+            ),
 
-            const DTxt('Full name (as on Aadhaar)', x: 20, y: 246, w: 372, wt: FontWeight.w600, lh: 18.2),
-            DBox(x: 20, y: 272, w: 372, h: 55, r: 16, bg: Colors.white, border: Border.all(color: C.line)),
+            const DTxt(
+              'Full name (as on Aadhaar)',
+              x: 20,
+              y: 246,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
+            DBox(
+              x: 20,
+              y: 272,
+              w: 372,
+              h: 55,
+              r: 16,
+              bg: Colors.white,
+              border: Border.all(color: C.line),
+            ),
             _input(
               left: 67,
               top: 278,
@@ -258,23 +334,47 @@ class _SignupScreenState extends State<SignupScreen> {
               iconAsset: 'assets/ui/user.svg',
             ),
 
-            const DTxt('Mobile number', x: 20, y: 343, w: 372, wt: FontWeight.w600, lh: 18.2),
-            DBox(x: 20, y: 369, w: 372, h: 55, r: 16, bg: Colors.white, border: Border.all(color: C.green, width: 1.5)),
-            const DTxt('+91', x: 37, y: 386, w: 38, s: 16, wt: FontWeight.w600, lh: 22.4),
-            const DBox(x: 74.5, y: 386, w: 1, h: 21, bg: C.line),
-            _input(
-              left: 87,
-              top: 375,
-              width: 260,
-              controller: _mobile,
-              hint: '10-digit number',
-              keyboard: TextInputType.phone,
-              maxLength: 10,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            const DTxt(
+              'Mobile number',
+              x: 20,
+              y: 343,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
             ),
-            const DTxt('We will send a 6-digit OTP to this number.', x: 20, y: 433, w: 372, s: 12, wt: FontWeight.w500, lh: 16.8, c: C.muted),
+            Positioned(
+              left: 20,
+              top: 369,
+              width: 372,
+              height: 55,
+              child: InternationalPhoneField(
+                controller: _mobile,
+                borderColor: C.green,
+                onChanged: (value) => setState(() {
+                  _phoneE164 = value.e164;
+                  _phoneValid = value.isValid;
+                }),
+              ),
+            ),
+            const DTxt(
+              'We will send a 6-digit OTP to this number.',
+              x: 20,
+              y: 433,
+              w: 372,
+              s: 12,
+              wt: FontWeight.w500,
+              lh: 16.8,
+              c: C.muted,
+            ),
 
-            const DTxt('City', x: 20, y: 466, w: 372, wt: FontWeight.w600, lh: 18.2),
+            const DTxt(
+              'City',
+              x: 20,
+              y: 466,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
             DBox(
               x: 20,
               y: 492,
@@ -296,10 +396,17 @@ class _SignupScreenState extends State<SignupScreen> {
                 onTap: () => setState(() => _pickCity = true),
                 onChanged: (_) => setState(() {
                   _pickCity = true;
-                  if (_cityCtl.text.trim() != (_selectedCity?['name']?.toString() ?? '')) _cityId = null;
+                  if (_cityCtl.text.trim() !=
+                      (_selectedCity?['name']?.toString() ?? ''))
+                    _cityId = null;
                 }),
                 cursorColor: C.green,
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: C.ink,
+                ),
                 decoration: InputDecoration(
                   isDense: true,
                   isCollapsed: true,
@@ -313,14 +420,26 @@ class _SignupScreenState extends State<SignupScreen> {
                   hintText: widget.state.citiesLoading && cities.isEmpty
                       ? 'Loading cities�?�'
                       : 'Type or choose your city',
-                  hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
+                  hintStyle: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF9AA69E),
+                  ),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
             ),
             const DSvg('assets/ui/down.svg', x: 358, y: 509, w: 19, h: 19),
 
-            const DTxt('How will you deliver?', x: 20, y: 562, w: 372, wt: FontWeight.w600, lh: 18.2),
+            const DTxt(
+              'How will you deliver?',
+              x: 20,
+              y: 562,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
             for (final v in vehicles)
               DBox(
                 x: v.$3,
@@ -344,8 +463,23 @@ class _SignupScreenState extends State<SignupScreen> {
                 ),
               ),
 
-            const DTxt('Referral code (optional)', x: 20, y: 658, w: 372, wt: FontWeight.w600, lh: 18.2),
-            DBox(x: 20, y: 683, w: 372, h: 55, r: 16, bg: Colors.white, border: Border.all(color: C.line)),
+            const DTxt(
+              'Referral code (optional)',
+              x: 20,
+              y: 658,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
+            DBox(
+              x: 20,
+              y: 683,
+              w: 372,
+              h: 55,
+              r: 16,
+              bg: Colors.white,
+              border: Border.all(color: C.line),
+            ),
             _input(
               left: 67,
               top: 689,
@@ -367,7 +501,11 @@ class _SignupScreenState extends State<SignupScreen> {
               child: _agree
                   ? Padding(
                       padding: const EdgeInsets.only(left: 2, top: 2),
-                      child: SvgPicture.asset('assets/ui/check.svg', width: 18, height: 18),
+                      child: SvgPicture.asset(
+                        'assets/ui/check.svg',
+                        width: 18,
+                        height: 18,
+                      ),
                     )
                   : null,
             ),
@@ -376,14 +514,27 @@ class _SignupScreenState extends State<SignupScreen> {
               top: 762.75,
               width: 340,
               child: Text.rich(
-                const TextSpan(children: [
-                  TextSpan(text: 'I agree to the '),
-                  TextSpan(text: 'Partner terms', style: TextStyle(fontWeight: FontWeight.w700)),
-                  TextSpan(text: ' and '),
-                  TextSpan(text: 'Privacy policy', style: TextStyle(fontWeight: FontWeight.w700)),
-                  TextSpan(text: ', and'),
-                ]),
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: C.muted, height: 17.5 / 12.5),
+                const TextSpan(
+                  children: [
+                    TextSpan(text: 'I agree to the '),
+                    TextSpan(
+                      text: 'Partner terms',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    TextSpan(text: ' and '),
+                    TextSpan(
+                      text: 'Privacy policy',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    TextSpan(text: ', and'),
+                  ],
+                ),
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 12.5,
+                  color: C.muted,
+                  height: 17.5 / 12.5,
+                ),
               ),
             ),
             PrimaryButton(
@@ -412,7 +563,9 @@ class _SignupScreenState extends State<SignupScreen> {
               align: TextAlign.center,
               c: const Color(0xFF222222),
               onTap: () => Navigator.of(context).pushReplacement(
-                MaterialPageRoute(builder: (_) => LoginScreen(state: widget.state)),
+                MaterialPageRoute(
+                  builder: (_) => LoginScreen(state: widget.state),
+                ),
               ),
             ),
             if (_pickCity) _cityPanel(),
@@ -434,27 +587,49 @@ class _SignupScreenState extends State<SignupScreen> {
             height: 50,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             decoration: BoxDecoration(
-              color: visible[i]['id'] == _cityId ? const Color(0xFFEEF5DB) : Colors.white,
-              border: i == 0 ? null : const Border(top: BorderSide(color: C.tint5)),
+              color: visible[i]['id'] == _cityId
+                  ? const Color(0xFFEEF5DB)
+                  : Colors.white,
+              border: i == 0
+                  ? null
+                  : const Border(top: BorderSide(color: C.tint5)),
             ),
             alignment: Alignment.centerLeft,
             child: Text.rich(
-              TextSpan(children: [
-                TextSpan(text: visible[i]['name'].toString()),
-                TextSpan(
-                  text: '  · ${visible[i]['state']}',
-                  style: const TextStyle(color: C.muted, fontWeight: FontWeight.w400, fontSize: 13),
-                ),
-              ]),
-              style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.ink),
+              TextSpan(
+                children: [
+                  TextSpan(text: visible[i]['name'].toString()),
+                  TextSpan(
+                    text: '  · ${visible[i]['state']}',
+                    style: const TextStyle(
+                      color: C.muted,
+                      fontWeight: FontWeight.w400,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: C.ink,
+              ),
             ),
           ),
         ),
       if (st.citiesLoading && st.cities.isEmpty)
         const Padding(
           padding: EdgeInsets.all(16),
-          child: Text('Loading cities…',
-              style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted)),
+          child: Text(
+            'Loading cities…',
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: C.muted,
+            ),
+          ),
         ),
       if (!st.citiesLoading && visible.isEmpty)
         Padding(
@@ -466,9 +641,14 @@ class _SignupScreenState extends State<SignupScreen> {
                 st.citiesFailed
                     ? "Couldn't load cities. Check your connection."
                     : q.isEmpty
-                        ? 'No cities available yet.'
-                        : 'No city matches "$q".',
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted),
+                    ? 'No cities available yet.'
+                    : 'No city matches "$q".',
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: C.muted,
+                ),
               ),
               if (st.citiesFailed || q.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -482,11 +662,12 @@ class _SignupScreenState extends State<SignupScreen> {
                   child: Text(
                     st.citiesFailed ? 'Retry' : 'Clear search',
                     style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: C.green,
-                        decoration: TextDecoration.underline),
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: C.green,
+                      decoration: TextDecoration.underline,
+                    ),
                   ),
                 ),
               ],
@@ -496,7 +677,10 @@ class _SignupScreenState extends State<SignupScreen> {
     ];
 
     final mq = MediaQuery.of(context);
-    final s = math.min(mq.size.width / kDesignW, mq.size.height / (kDesignH - kBottomSlack));
+    final s = math.min(
+      mq.size.width / kDesignW,
+      mq.size.height / (kDesignH - kBottomSlack),
+    );
     final keyboard = mq.viewInsets.bottom / s;
     final spaceBelow = (kDesignH - keyboard) - 555;
     final openBelow = spaceBelow >= 160;
@@ -507,7 +691,11 @@ class _SignupScreenState extends State<SignupScreen> {
       top: openBelow ? 551 : null,
       bottom: openBelow ? null : kDesignH - 487,
       child: Container(
-        constraints: BoxConstraints(maxHeight: openBelow ? math.max(120.0, math.min(250.0, spaceBelow)) : 250),
+        constraints: BoxConstraints(
+          maxHeight: openBelow
+              ? math.max(120.0, math.min(250.0, spaceBelow))
+              : 250,
+        ),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
@@ -516,7 +704,10 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
         clipBehavior: Clip.antiAlias,
         child: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: items),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: items,
+          ),
         ),
       ),
     );

@@ -105,7 +105,9 @@ void main() {
         }
         if (path.endsWith('/v1/me')) {
           return jsonResponse(200, {
+            'id': 'partner-restored-uuid',
             'fullName': 'Restored Partner',
+            'status': 'active',
             'isOnline': true,
             'kycStatus': 'verified',
           });
@@ -116,7 +118,9 @@ void main() {
         if (path.endsWith('/v1/notifications')) {
           return jsonResponse(200, {'unreadCount': 2});
         }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(500, {
+          'error': {'code': 'ERROR', 'message': 'Unexpected'},
+        });
       }),
     );
 
@@ -126,6 +130,8 @@ void main() {
     expect(state.offline, isFalse);
     expect(state.partner, isNotNull);
     expect(state.name, 'Restored Partner');
+    expect(state.partnerId, 'partner-restored-uuid');
+    expect(state.accountStatus, 'active');
     expect(state.online, isTrue);
     expect(state.settings['language'], 'en');
     expect(state.unread, 2);
@@ -137,94 +143,196 @@ void main() {
     expect(paths, contains('/v1/notifications'));
   });
 
-  test('concurrent resumes validate once and share a single proactive refresh', () async {
-    final vault = MemoryVault(
-      pair: TokenPair(
-        accessToken: 'access-old',
-        refreshToken: 'refresh-old',
-        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
-      ),
-    );
-    var meCalls = 0;
-    var refreshCalls = 0;
-    final authHeaders = <String?>[];
-    final state = await buildState(
-      vault,
-      MockClient((request) async {
-        final path = request.url.path;
-        if (path.endsWith('/v1/cities')) return http.Response('[]', 200);
-        if (path.endsWith('/v1/auth/refresh')) {
-          refreshCalls++;
-          return jsonResponse(200, backendTokenResponse('access-resumed', 'refresh-resumed'));
-        }
-        if (path.endsWith('/v1/me')) {
-          meCalls++;
-          authHeaders.add(request.headers['Authorization']);
-          return jsonResponse(200, {'fullName': 'Validated Partner'});
-        }
-        if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
-        if (path.endsWith('/v1/notifications')) {
-          return jsonResponse(200, {'unreadCount': 0});
-        }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
-      }),
-    );
+  test(
+    'concurrent resumes validate once and share a single proactive refresh',
+    () async {
+      final vault = MemoryVault(
+        pair: TokenPair(
+          accessToken: 'access-old',
+          refreshToken: 'refresh-old',
+          expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      var meCalls = 0;
+      var refreshCalls = 0;
+      final authHeaders = <String?>[];
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/cities')) return http.Response('[]', 200);
+          if (path.endsWith('/v1/auth/refresh')) {
+            refreshCalls++;
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-resumed', 'refresh-resumed'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            meCalls++;
+            authHeaders.add(request.headers['Authorization']);
+            return jsonResponse(200, {
+              'id': 'validated-partner',
+              'fullName': 'Validated Partner',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 0});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
 
-    await state.boot();
-    final meCallsAfterBoot = meCalls;
+      await state.boot();
+      final meCallsAfterBoot = meCalls;
 
-    // Simulate an access token that expired while the app was backgrounded.
-    state.api.expiresAt = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
-    await Future.wait([state.resumeSession(), state.resumeSession()]);
+      // Simulate an access token that expired while the app was backgrounded.
+      state.api.expiresAt = DateTime.now().toUtc().subtract(
+        const Duration(minutes: 1),
+      );
+      await Future.wait([state.resumeSession(), state.resumeSession()]);
 
-    expect(refreshCalls, 1, reason: 'resume refresh must be single-flight');
-    expect(meCalls, meCallsAfterBoot + 1);
-    expect(state.name, 'Validated Partner');
-    expect(state.offline, isFalse);
-    expect(state.api.accessToken, 'access-resumed');
-    expect(state.api.refreshToken, 'refresh-resumed');
-    expect(vault.pair?.refreshToken, 'refresh-resumed');
-    expect(authHeaders.last, 'Bearer access-resumed');
-  });
+      expect(refreshCalls, 1, reason: 'resume refresh must be single-flight');
+      expect(meCalls, meCallsAfterBoot + 1);
+      expect(state.name, 'Validated Partner');
+      expect(state.offline, isFalse);
+      expect(state.api.accessToken, 'access-resumed');
+      expect(state.api.refreshToken, 'refresh-resumed');
+      expect(vault.pair?.refreshToken, 'refresh-resumed');
+      expect(authHeaders.last, 'Bearer access-resumed');
+    },
+  );
 
-  test('retryAfterOffline restores data without discarding stored tokens', () async {
-    final vault = MemoryVault(
-      pair: TokenPair(
-        accessToken: 'access-old',
-        refreshToken: 'refresh-old',
-        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
-      ),
-    );
-    var online = false;
-    final state = await buildState(
-      vault,
-      MockClient((request) async {
-        if (!online) throw http.ClientException('offline');
-        final path = request.url.path;
-        if (path.endsWith('/v1/cities')) {
-          return http.Response('[{"id":1,"name":"Test City"}]', 200);
-        }
-        if (path.endsWith('/v1/me')) {
-          return jsonResponse(200, {'fullName': 'Reconnected Partner'});
-        }
-        if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
-        if (path.endsWith('/v1/notifications')) {
-          return jsonResponse(200, {'unreadCount': 0});
-        }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
-      }),
-    );
+  test(
+    'retryAfterOffline restores data without discarding stored tokens',
+    () async {
+      final vault = MemoryVault(
+        pair: TokenPair(
+          accessToken: 'access-old',
+          refreshToken: 'refresh-old',
+          expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      var online = false;
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          if (!online) throw http.ClientException('offline');
+          final path = request.url.path;
+          if (path.endsWith('/v1/cities')) {
+            return http.Response('[{"id":1,"name":"Test City"}]', 200);
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {
+              'id': 'reconnected-partner',
+              'fullName': 'Reconnected Partner',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 0});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
 
-    await state.boot();
-    expect(state.offline, isTrue);
-    expect(state.api.refreshToken, 'refresh-old');
+      await state.boot();
+      expect(state.offline, isTrue);
+      expect(state.api.refreshToken, 'refresh-old');
 
-    online = true;
-    await state.retryAfterOffline();
+      online = true;
+      await state.retryAfterOffline();
 
-    expect(state.offline, isFalse);
-    expect(state.name, 'Reconnected Partner');
-    expect(state.api.refreshToken, 'refresh-old');
-    expect(vault.pair?.refreshToken, 'refresh-old');
-  });
+      expect(state.offline, isFalse);
+      expect(state.name, 'Reconnected Partner');
+      expect(state.api.refreshToken, 'refresh-old');
+      expect(vault.pair?.refreshToken, 'refresh-old');
+    },
+  );
+
+  test(
+    'new login drops previous profile and settings before loading account',
+    () async {
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/auth/login')) {
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-new', 'refresh-new'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {
+              'id': 'partner-b',
+              'fullName': 'Partner B',
+              'status': 'onboarding',
+              'kycStatus': 'not_started',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) {
+            return jsonResponse(200, {'language': 'hi'});
+          }
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 1});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
+      state.partner = {'id': 'partner-a', 'fullName': 'Partner A'};
+      state.settings = {'language': 'ta'};
+      state.unread = 7;
+
+      await state.login('9000000000', 'Passw0rd!');
+
+      expect(state.partnerId, 'partner-b');
+      expect(state.name, 'Partner B');
+      expect(state.accountStatus, 'onboarding');
+      expect(state.settings['language'], 'hi');
+      expect(state.unread, 1);
+    },
+  );
+
+  test(
+    'profile without a server partner ID is rejected and session cleared',
+    () async {
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/auth/login')) {
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-new', 'refresh-new'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {'fullName': 'Missing ID'});
+          }
+          return jsonResponse(200, {});
+        }),
+      );
+
+      await expectLater(
+        state.login('9000000000', 'Passw0rd!'),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'INVALID_PROFILE'),
+        ),
+      );
+
+      expect(state.partner, isNull);
+      expect(state.api.hasSession, isFalse);
+      expect(vault.pair, isNull);
+    },
+  );
 }

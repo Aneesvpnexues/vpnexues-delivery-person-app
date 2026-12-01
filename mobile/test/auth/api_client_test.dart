@@ -38,12 +38,17 @@ void main() {
           }
           return jsonResponse(200, {'fullName': 'Partner'});
         }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(500, {
+          'error': {'code': 'ERROR', 'message': 'Unexpected'},
+        });
       }),
     );
 
     await client.setTokens(tokenResponse('access-old', 'refresh-old'));
-    final results = await Future.wait([client.get('/v1/me'), client.get('/v1/me')]);
+    final results = await Future.wait([
+      client.get('/v1/me'),
+      client.get('/v1/me'),
+    ]);
 
     expect(results.length, 2);
     expect(refreshCalls, 1, reason: 'refresh must be single-flight');
@@ -53,25 +58,28 @@ void main() {
     expect(vault.pair?.refreshToken, 'refresh-new');
   });
 
-  test('network failure keeps credentials and does not expire the session', () async {
-    var expiries = 0;
-    final vault = MemoryVault();
-    final client = await buildClient(
-      vault,
-      MockClient((request) async => throw http.ClientException('offline')),
-    );
-    client.onSessionExpired = () => expiries++;
+  test(
+    'network failure keeps credentials and does not expire the session',
+    () async {
+      var expiries = 0;
+      final vault = MemoryVault();
+      final client = await buildClient(
+        vault,
+        MockClient((request) async => throw http.ClientException('offline')),
+      );
+      client.onSessionExpired = () => expiries++;
 
-    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+      await client.setTokens(tokenResponse('access-old', 'refresh-old'));
 
-    await expectLater(
-      client.get('/v1/me'),
-      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'NETWORK')),
-    );
-    expect(client.refreshToken, 'refresh-old');
-    expect(vault.pair?.refreshToken, 'refresh-old');
-    expect(expiries, 0);
-  });
+      await expectLater(
+        client.get('/v1/me'),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'NETWORK')),
+      );
+      expect(client.refreshToken, 'refresh-old');
+      expect(vault.pair?.refreshToken, 'refresh-old');
+      expect(expiries, 0);
+    },
+  );
 
   test('refresh network failure keeps credentials', () async {
     var expiries = 0;
@@ -97,6 +105,29 @@ void main() {
     );
     expect(client.refreshToken, 'refresh-old');
     expect(expiries, 0);
+  });
+
+  test('resolveUploadUri rewrites local presigned hosts to API base host', () {
+    final rewritten = ApiClient.resolveUploadUri(
+      'http://localhost:8080/v1/documents/upload?key=partners%2Fp1%2Fdocuments%2Fvehicle_rc%2Fsingle.jpg',
+      apiBaseUrl: 'http://192.168.1.7:8080',
+    );
+    expect(
+      rewritten.toString(),
+      'http://192.168.1.7:8080/v1/documents/upload?key=partners%2Fp1%2Fdocuments%2Fvehicle_rc%2Fsingle.jpg',
+    );
+
+    final emulator = ApiClient.resolveUploadUri(
+      'http://10.0.2.2:8080/v1/documents/upload?key=k',
+      apiBaseUrl: 'http://192.168.1.7:8080',
+    );
+    expect(emulator.host, '192.168.1.7');
+
+    final remote = ApiClient.resolveUploadUri(
+      'https://storage.example.com/upload?sig=1',
+      apiBaseUrl: 'http://192.168.1.7:8080',
+    );
+    expect(remote.toString(), 'https://storage.example.com/upload?sig=1');
   });
 
   test('refresh 5xx keeps credentials for a later attempt', () async {
@@ -183,24 +214,30 @@ void main() {
     expect(vault.pair, isNull);
   });
 
-  test('login response without a refresh token cannot reuse a stale one', () async {
-    final vault = MemoryVault();
-    final client = await buildClient(vault, MockClient((request) async {
-      return jsonResponse(200, {'ok': true});
-    }));
+  test(
+    'login response without a refresh token cannot reuse a stale one',
+    () async {
+      final vault = MemoryVault();
+      final client = await buildClient(
+        vault,
+        MockClient((request) async {
+          return jsonResponse(200, {'ok': true});
+        }),
+      );
 
-    await expectLater(
-      client.setTokens({
-        'accessToken': 'access-new',
-        'tokenType': 'Bearer',
-        'expiresIn': 300,
-      }),
-      throwsA(isA<ApiException>().having((e) => e.status, 'status', 401)),
-    );
-    expect(client.accessToken, isNull);
-    expect(client.refreshToken, isNull);
-    expect(vault.pair, isNull);
-  });
+      await expectLater(
+        client.setTokens({
+          'accessToken': 'access-new',
+          'tokenType': 'Bearer',
+          'expiresIn': 300,
+        }),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 401)),
+      );
+      expect(client.accessToken, isNull);
+      expect(client.refreshToken, isNull);
+      expect(vault.pair, isNull);
+    },
+  );
 
   test('pending logout is flushed once connectivity returns', () async {
     final seen = <String>[];
@@ -212,7 +249,9 @@ void main() {
           seen.add(request.body);
           return jsonResponse(200, {'ok': true});
         }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(500, {
+          'error': {'code': 'ERROR', 'message': 'Unexpected'},
+        });
       }),
     );
 

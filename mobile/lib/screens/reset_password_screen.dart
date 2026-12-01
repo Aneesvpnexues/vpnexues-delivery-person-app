@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../widgets/international_phone_field.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
   const ResetPasswordScreen({super.key, required this.state});
@@ -21,6 +22,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   bool _sent = false;
   bool _loading = false;
   String? _devCode;
+  String? _phoneE164;
+  bool _phoneValid = false;
 
   @override
   void dispose() {
@@ -31,9 +34,12 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   Future<void> _send() async {
-    final phone = _phone.text.trim();
-    if (phone.replaceAll(RegExp(r'\D'), '').length != 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
+    final phone = _phoneE164;
+    if (!_phoneValid || phone == null) {
+      showToast(
+        context,
+        'Enter a valid mobile number for the selected country',
+      );
       return;
     }
     setState(() => _loading = true);
@@ -48,14 +54,24 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not send the code');
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not send the code',
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _reset() async {
-    final phone = _phone.text.trim();
+    final phone = _phoneE164;
+    if (phone == null) {
+      showToast(
+        context,
+        'Enter a valid mobile number for the selected country',
+      );
+      return;
+    }
     final code = _code.text.trim();
     if (code.length != 6) {
       showToast(context, 'Enter the 6-digit code');
@@ -66,7 +82,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         !RegExp(r'[A-Z]').hasMatch(pw) ||
         !RegExp(r'\d').hasMatch(pw) ||
         !RegExp(r'[^A-Za-z0-9]').hasMatch(pw)) {
-      showToast(context, 'Use 8+ characters with an uppercase letter, a number and a symbol');
+      showToast(
+        context,
+        'Use 8+ characters with an uppercase letter, a number and a symbol',
+      );
       return;
     }
     setState(() => _loading = true);
@@ -77,7 +96,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not reset the password');
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not reset the password',
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -90,12 +112,36 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         child: Stack(
           children: [
             const Backdrop(),
-            BackBar(title: 'Reset password', onBack: () => Navigator.of(context).maybePop()),
-            const DBox(x: 20, y: 130, w: 56, h: 56, r: 14, bg: Color(0xFFEEF5DB)),
-            const Positioned(left: 37, top: 147, child: Icon(LucideIcons.shieldCheck, size: 22, color: C.green)),
-            const DTxt('Forgot your password?', x: 90, y: 135, w: 302, s: 20, wt: FontWeight.w700, lh: 28),
+            BackBar(
+              title: 'Reset password',
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
+            const DBox(
+              x: 20,
+              y: 130,
+              w: 56,
+              h: 56,
+              r: 14,
+              bg: Color(0xFFEEF5DB),
+            ),
+            const Positioned(
+              left: 37,
+              top: 147,
+              child: Icon(LucideIcons.shieldCheck, size: 22, color: C.green),
+            ),
+            const DTxt(
+              'Forgot your password?',
+              x: 90,
+              y: 135,
+              w: 302,
+              s: 20,
+              wt: FontWeight.w700,
+              lh: 28,
+            ),
             DTxt(
-              _sent ? 'Enter the code we sent and choose a new password.' : 'We will text you a 6-digit code to reset it.',
+              _sent
+                  ? 'Enter the code we sent and choose a new password.'
+                  : 'We will text you a 6-digit code to reset it.',
               x: 90,
               y: 162,
               w: 307,
@@ -105,14 +151,27 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               c: C.muted,
             ),
 
-            Field(
+            const DTxt(
+              'Mobile number',
+              x: 20,
               y: 210,
-              label: 'Mobile number',
-              controller: _phone,
-              icon: LucideIcons.smartphone,
-              placeholder: '10-digit number',
-              keyboard: TextInputType.phone,
-              readOnly: _sent,
+              w: 372,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
+            Positioned(
+              left: 20,
+              top: 236,
+              width: 372,
+              height: 55,
+              child: InternationalPhoneField(
+                controller: _phone,
+                enabled: !_sent,
+                onChanged: (value) => setState(() {
+                  _phoneE164 = value.e164;
+                  _phoneValid = value.isValid;
+                }),
+              ),
             ),
 
             if (_sent) ...[
@@ -142,14 +201,31 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                   bg: const Color(0xFFE5F4E9),
                   border: Border.all(color: const Color(0xFFC4E7CE)),
                 ),
-                const DSvg('assets/ui/check-green.svg', x: 36, y: 508, w: 16, h: 16),
-                DTxt('Trial code: $_devCode', x: 64, y: 506, w: 314, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.green),
+                const DSvg(
+                  'assets/ui/check-green.svg',
+                  x: 36,
+                  y: 508,
+                  w: 16,
+                  h: 16,
+                ),
+                DTxt(
+                  'Trial code: $_devCode',
+                  x: 64,
+                  y: 506,
+                  w: 314,
+                  s: 13.5,
+                  wt: FontWeight.w500,
+                  lh: 18.9,
+                  c: C.green,
+                ),
               ],
             ],
 
             PrimaryButton(
               y: 839,
-              label: _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
+              label: _loading
+                  ? 'PLEASE WAIT…'
+                  : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
               onTap: _loading ? null : (_sent ? _reset : _send),
             ),
             if (_sent)
@@ -165,10 +241,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                 onTap: _loading
                     ? null
                     : () => setState(() {
-                          _sent = false;
-                          _devCode = null;
-                          _code.clear();
-                        }),
+                        _sent = false;
+                        _devCode = null;
+                        _code.clear();
+                      }),
               ),
           ],
         ),

@@ -25,6 +25,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import com.google.i18n.phonenumbers.NumberParseException;
+import com.google.i18n.phonenumbers.PhoneNumberUtil;
+import com.google.i18n.phonenumbers.Phonenumber;
 
 @Service
 public class AuthService {
@@ -39,11 +42,12 @@ public class AuthService {
     private final ObjectMapper mapper;
     private final FirebaseTokenVerifier firebaseVerifier;
     private final FirebaseExchangeLimiter firebaseExchangeLimiter;
+    private final SmsSender smsSender;
     private final String dummyHash;
 
     public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder,
                        ObjectMapper mapper, FirebaseTokenVerifier firebaseVerifier,
-                       FirebaseExchangeLimiter firebaseExchangeLimiter) {
+                       FirebaseExchangeLimiter firebaseExchangeLimiter, SmsSender smsSender) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
@@ -52,19 +56,30 @@ public class AuthService {
         this.mapper = mapper;
         this.firebaseVerifier = firebaseVerifier;
         this.firebaseExchangeLimiter = firebaseExchangeLimiter;
+        this.smsSender = smsSender;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
 
     // ---------------- helpers ----------------
 
     public static String normalizePhone(String raw) {
-        if (raw == null) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid 10-digit Indian mobile number");
-        String s = raw.replaceAll("[\\s-]", "");
-        s = s.replaceFirst("^(\\+91|91|0)(?=\\d{10}$)", "");
-        if (!s.matches("^[6-9]\\d{9}$")) {
-            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid 10-digit Indian mobile number");
+        if (raw == null) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid international phone number");
+        String input = raw.trim().replaceAll("[\\s().-]", "");
+        // Keep the historical national-number contract as India while accepting
+        // explicit international numbers in canonical E.164 form.
+        if (!input.startsWith("+")) {
+            input = input.replaceFirst("^(91|0)(?=\\d{10}$)", "");
+            if (input.matches("^[6-9]\\d{9}$")) input = "+91" + input;
         }
-        return "+91" + s;
+        try {
+            PhoneNumberUtil util = PhoneNumberUtil.getInstance();
+            Phonenumber.PhoneNumber parsed = util.parse(input, "IN");
+            if (!util.isValidNumber(parsed)) throw new NumberParseException(
+                    NumberParseException.ErrorType.NOT_A_NUMBER, "invalid number");
+            return util.format(parsed, PhoneNumberUtil.PhoneNumberFormat.E164);
+        } catch (NumberParseException e) {
+            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid international phone number");
+        }
     }
 
     public static void validatePassword(String pw) {
@@ -84,23 +99,49 @@ public class AuthService {
         }
     }
 
-    private Map<String, Object> issueOtp(String phone, String purpose, Object payload) {
-        Map<String, Object> recent = db.one(
-                "SELECT 1 FROM otp_codes WHERE phone = ? AND purpose = ?::otp_purpose AND created_at > now() - interval '30 seconds'",
-                phone, purpose);
-        if (recent != null) {
-            throw new ApiException(429, "OTP_TOO_SOON", "Please wait 30 seconds before requesting another code");
+    private Map<String, Object> issueOtp(String phone, String purpose, Object payload, String clientIp) {
+        checkOtpIpLimit(clientIp);
+        return db.inTx(() -> {
+            // Serialize requests for a phone/purpose across service instances.
+            db.one("SELECT pg_advisory_xact_lock(hashtextextended(?, 0)) AS lock_key", phone + ":" + purpose);
+            Map<String, Object> recent = db.one(
+                    "SELECT 1 FROM otp_codes WHERE phone = ? AND purpose = ?::otp_purpose AND created_at > now() - interval '30 seconds'",
+                    phone, purpose);
+            if (recent != null) {
+                throw new ApiException(429, "OTP_TOO_SOON", "Please wait 30 seconds before requesting another code");
+            }
+            String code = Crypto.numericCode(6);
+            db.update("INSERT INTO otp_codes (phone, purpose, code_hash, payload, expires_at) VALUES (?, ?::otp_purpose, ?, ?::jsonb, now() + make_interval(secs => ?))",
+                    phone, purpose, Crypto.sha256(phone + ":" + code), payload == null ? null : payload(payload), props.otpTtlSeconds());
+            try {
+                int minutes = Math.max(1, (int) Math.ceil(props.otpTtlSeconds() / 60.0));
+                smsSender.send(phone, "Your VP Nexues verification code is " + code + ". It expires in " + minutes + " minutes.");
+            } catch (SmsDeliveryException e) {
+                // Throwing rolls back the inserted challenge, so the API never says it was sent.
+                log.warn("OTP SMS delivery failed ({}).", e.getClass().getSimpleName());
+                throw new ApiException(503, "OTP_DELIVERY_FAILED", "We could not send a verification code. Please try again later");
+            }
+            return Json.map(
+                    "sent", true,
+                    "expiresIn", props.otpTtlSeconds(),
+                    "devCode", props.otpDevEcho() ? code : null);
+        });
+    }
+
+    private void checkOtpIpLimit(String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) return;
+        String ipHash = Crypto.sha256(clientIp.trim());
+        Map<String, Object> row = db.one(
+                "INSERT INTO otp_ip_rate_limits (ip_hash, window_started_at, request_count) VALUES (?, now(), 1) " +
+                        "ON CONFLICT (ip_hash) DO UPDATE SET " +
+                        "request_count = CASE WHEN otp_ip_rate_limits.window_started_at <= now() - make_interval(secs => ?) THEN 1 ELSE otp_ip_rate_limits.request_count + 1 END, " +
+                        "window_started_at = CASE WHEN otp_ip_rate_limits.window_started_at <= now() - make_interval(secs => ?) THEN now() ELSE otp_ip_rate_limits.window_started_at END, " +
+                        "updated_at = now() RETURNING request_count",
+                ipHash, props.otpIpWindowSeconds(), props.otpIpWindowSeconds());
+        int count = ((Number) row.get("requestCount")).intValue();
+        if (count > props.otpIpMaxRequests()) {
+            throw new ApiException(429, "OTP_IP_RATE_LIMITED", "Too many code requests. Please try again later");
         }
-        String code = Crypto.numericCode(6);
-        db.update("INSERT INTO otp_codes (phone, purpose, code_hash, payload, expires_at) VALUES (?, ?::otp_purpose, ?, ?::jsonb, now() + make_interval(secs => ?))",
-                phone, purpose, Crypto.sha256(phone + ":" + code), payload == null ? null : payload(payload), props.otpTtlSeconds());
-        log.info("[sms:log] {} is your VP Nexues verification code. It expires in {} minutes.",
-                phone.substring(0, phone.length() - 4).replaceAll("\\d", "•") + phone.substring(phone.length() - 4),
-                Math.round(props.otpTtlSeconds() / 60.0));
-        return Json.map(
-                "sent", true,
-                "expiresIn", props.otpTtlSeconds(),
-                "devCode", props.otpDevEcho() ? code : null);
     }
 
     private String consumeOtp(String phone, String purpose, String code) {
@@ -158,6 +199,10 @@ public class AuthService {
     // ---------------- sign-up ----------------
 
     public Map<String, Object> signupStart(Dtos.SignupStart b) {
+        return signupStart(b, null);
+    }
+
+    public Map<String, Object> signupStart(Dtos.SignupStart b, String clientIp) {
         String fullName = b.fullName().trim();
         if (fullName.length() < 2 || fullName.length() > 80) {
             throw ApiException.badRequest("INVALID_NAME", "Enter your full name");
@@ -181,7 +226,7 @@ public class AuthService {
         payload.put("cityId", b.cityId());
         payload.put("vehicleType", b.vehicleType());
         payload.put("referralCode", b.referralCode() == null ? null : b.referralCode().trim());
-        return issueOtp(phone, "signup", payload);
+        return issueOtp(phone, "signup", payload, clientIp);
     }
 
     public Map<String, Object> signupVerify(Dtos.SignupVerify b) {
@@ -198,32 +243,37 @@ public class AuthService {
             String vehicleType = p.path("vehicleType").asText();
             String referralCode = p.hasNonNull("referralCode") ? p.get("referralCode").asText() : null;
 
-            String referredById = null;
-            if (referralCode != null && !referralCode.isBlank()) {
-                Map<String, Object> referrer = db.one("SELECT id FROM partners WHERE upper(referral_code) = upper(?)", referralCode);
-                if (referrer != null) referredById = String.valueOf(referrer.get("id"));
-            }
-            Map<String, Object> hub = db.one("SELECT id FROM hubs WHERE city_id = ? AND is_active ORDER BY created_at LIMIT 1", cityId);
-            String hubId = hub == null ? null : String.valueOf(hub.get("id"));
-
-            String letters = fullName.replaceAll("[^A-Za-z]", "");
-            if (letters.length() < 2) letters = "VPNP";
-            String ref = letters.substring(0, Math.min(4, letters.length())).toUpperCase()
-                    + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
-
-            Map<String, Object> partner = db.one(
-                    "INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, city_id, hub_id, vehicle_type, referral_code, referred_by_id) " +
-                            "VALUES ('VPN-P-' || nextval('partner_code_seq'), ?, ?, now(), ?, ?, ?::vehicle_type, ?, ?) RETURNING id, partner_code",
-                    fullName, phone, cityId, hubId, vehicleType, ref, referredById);
-            db.update("INSERT INTO partner_settings (partner_id) VALUES (?)", partner.get("id"));
-
-            Map<String, Object> out = new LinkedHashMap<>();
-            out.put("partnerId", partner.get("id"));
-            out.put("partnerCode", partner.get("partnerCode"));
-            out.putAll(issueTokens(String.valueOf(partner.get("id"))));
-            out.put("next", "set_password");
-            return out;
+            return createPartnerAndSession(fullName, phone, cityId, vehicleType, referralCode);
         });
+    }
+
+    private Map<String, Object> createPartnerAndSession(String fullName, String phone, int cityId,
+                                                        String vehicleType, String referralCode) {
+        String referredById = null;
+        if (referralCode != null && !referralCode.isBlank()) {
+            Map<String, Object> referrer = db.one("SELECT id FROM partners WHERE upper(referral_code) = upper(?)", referralCode);
+            if (referrer != null) referredById = String.valueOf(referrer.get("id"));
+        }
+        Map<String, Object> hub = db.one("SELECT id FROM hubs WHERE city_id = ? AND is_active ORDER BY created_at LIMIT 1", cityId);
+        String hubId = hub == null ? null : String.valueOf(hub.get("id"));
+
+        String letters = fullName.replaceAll("[^A-Za-z]", "");
+        if (letters.length() < 2) letters = "VPNP";
+        String ref = letters.substring(0, Math.min(4, letters.length())).toUpperCase()
+                + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+
+        Map<String, Object> partner = db.one(
+                "INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, city_id, hub_id, vehicle_type, referral_code, referred_by_id) " +
+                        "VALUES ('VPN-P-' || nextval('partner_code_seq'), ?, ?, now(), ?, ?, ?::vehicle_type, ?, ?) RETURNING id, partner_code",
+                fullName, phone, cityId, hubId, vehicleType, ref, referredById);
+        db.update("INSERT INTO partner_settings (partner_id) VALUES (?)", partner.get("id"));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("partnerId", partner.get("id"));
+        out.put("partnerCode", partner.get("partnerCode"));
+        out.putAll(issueTokens(String.valueOf(partner.get("id"))));
+        out.put("next", "set_password");
+        return out;
     }
 
     public Map<String, Object> setPassword(Dtos.PasswordBody b) {
@@ -251,11 +301,17 @@ public class AuthService {
     }
 
     public Map<String, Object> loginOtpStart(Dtos.PhoneBody b) {
+        return loginOtpStart(b, null);
+    }
+
+    public Map<String, Object> loginOtpStart(Dtos.PhoneBody b, String clientIp) {
         String phone = normalizePhone(b.phone());
+        checkOtpIpLimit(clientIp);
         if (db.one("SELECT 1 FROM partners WHERE phone = ?", phone) == null) {
-            throw ApiException.notFound("Account");
+            // Keep account existence private. The unknown number receives the same public response.
+            return Json.map("sent", true, "expiresIn", props.otpTtlSeconds(), "devCode", null);
         }
-        return issueOtp(phone, "login", null);
+        return issueOtp(phone, "login", null, null);
     }
 
     public Map<String, Object> loginOtpVerify(Dtos.SignupVerify b) {
@@ -292,15 +348,75 @@ public class AuthService {
         }
     }
 
-    public Map<String, Object> issueTokensForFirebaseIdentity(FirebaseIdentity identity) {
+    /** Creates a partner only after the Firebase Admin verifier returns a signed phone identity. */
+    public Map<String, Object> signupWithFirebaseIdToken(Dtos.FirebaseSignup body) {
+        String fullName = body.fullName().trim();
+        if (fullName.length() < 2 || fullName.length() > 80) {
+            throw ApiException.badRequest("INVALID_NAME", "Enter your full name");
+        }
+        if (!VEHICLES.contains(body.vehicleType())) {
+            throw ApiException.badRequest("INVALID_VEHICLE", "Choose a valid vehicle type");
+        }
+        if (!Boolean.TRUE.equals(body.acceptedTerms())) {
+            throw ApiException.badRequest("TERMS_REQUIRED", "You must accept the partner terms");
+        }
+        if (db.one("SELECT 1 FROM cities WHERE id = ? AND is_active", body.cityId()) == null) {
+            throw ApiException.badRequest("CITY_UNAVAILABLE", "We are not in this city yet");
+        }
+
+        FirebaseIdentity identity;
+        try {
+            firebaseExchangeLimiter.check(body.idToken());
+            identity = firebaseVerifier.verify(body.idToken());
+        } catch (FirebaseVerificationException e) {
+            log.warn("[firebase:audit] signup outcome=rejected reason={}", e.reason());
+            if (e.reason() == FirebaseVerificationException.Reason.UNAVAILABLE) {
+                throw new ApiException(503, "FIREBASE_AUTH_UNAVAILABLE", "Firebase sign-in is not available");
+            }
+            throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
+        } catch (ApiException e) {
+            log.warn("[firebase:audit] signup outcome=rejected code={}", e.code());
+            throw e;
+        }
+
+        String phone = verifiedFirebasePhone(identity);
+        String referralCode = body.referralCode() == null ? null : body.referralCode().trim();
+        try {
+            Map<String, Object> created = db.inTx(() -> {
+                // Serialize Firebase signup attempts for this number. The unique DB constraint also
+                // arbitrates against legacy OTP signup, which uses the same partner phone column.
+                db.one("SELECT pg_advisory_xact_lock(hashtextextended(?, 0)) AS lock_key", "firebase-signup:" + phone);
+                if (db.one("SELECT 1 FROM partners WHERE phone = ?", phone) != null) {
+                    throw ApiException.conflict("PHONE_TAKEN", "This number already has an account. Log in instead");
+                }
+                return createPartnerAndSession(fullName, phone, body.cityId(), body.vehicleType(), referralCode);
+            });
+            log.info("[firebase:audit] signup outcome=success provider=phone");
+            return created;
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Covers a simultaneous legacy OTP signup racing the Firebase flow.
+            if (db.one("SELECT 1 FROM partners WHERE phone = ?", phone) != null) {
+                throw ApiException.conflict("PHONE_TAKEN", "This number already has an account. Log in instead");
+            }
+            throw e;
+        }
+    }
+
+    private String verifiedFirebasePhone(FirebaseIdentity identity) {
         if (identity == null || identity.uid() == null || identity.uid().isBlank()
-                || !"phone".equals(identity.signInProvider())
-                || identity.phone() == null
+                || !"phone".equals(identity.signInProvider()) || identity.phone() == null
                 || !identity.phone().matches("^\\+[1-9]\\d{7,14}$")) {
             throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
         }
+        try {
+            return normalizePhone(identity.phone());
+        } catch (ApiException invalidClaim) {
+            throw new ApiException(401, "FIREBASE_TOKEN_INVALID", "Firebase verification failed. Sign in again");
+        }
+    }
 
-        String phone = identity.phone();
+    public Map<String, Object> issueTokensForFirebaseIdentity(FirebaseIdentity identity) {
+        String phone = verifiedFirebasePhone(identity);
         Map<String, Object> matches = db.one("SELECT count(*)::int AS n FROM partners WHERE phone = ?", phone);
         int count = matches == null ? 0 : ((Number) matches.get("n")).intValue();
         if (count == 0) {
@@ -323,20 +439,23 @@ public class AuthService {
         if ("suspended".equals(status) || "deactivated".equals(status)) {
             throw ApiException.forbidden("PARTNER_BLOCKED", "Your account is not active. Contact support");
         }
-        if (!"active".equals(status)) {
-            throw ApiException.forbidden("PARTNER_NOT_APPROVED",
-                    "Your partner account is not approved for deliveries yet");
-        }
+        // Authenticated profile loading is needed to continue onboarding and show approval state.
+        // Delivery eligibility remains status/KYC gated by RootGate and protected operations.
         return issueTokens(String.valueOf(partner.get("id")));
     }
 
     // ---------------- password reset ----------------
 
     public Map<String, Object> passwordResetStart(Dtos.PhoneBody b) {
+        return passwordResetStart(b, null);
+    }
+
+    public Map<String, Object> passwordResetStart(Dtos.PhoneBody b, String clientIp) {
         String phone = normalizePhone(b.phone());
         if (db.one("SELECT 1 FROM partners WHERE phone = ?", phone) != null) {
-            return issueOtp(phone, "password_reset", null);
+            return issueOtp(phone, "password_reset", null, clientIp);
         }
+        checkOtpIpLimit(clientIp);
         return Json.map("sent", true, "expiresIn", props.otpTtlSeconds());
     }
 

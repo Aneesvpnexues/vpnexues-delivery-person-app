@@ -236,6 +236,16 @@ String firebaseSignInMessage(Object error) {
         return 'Too many sign-in attempts. Please wait a moment and try again.';
       case 'PARTNER_NOT_LINKED':
         return error.message;
+      case 'PHONE_TAKEN':
+        return 'This number already has a partner account. Log in instead.';
+      case 'CITY_UNAVAILABLE':
+        return 'Partner signup is not available in this city yet.';
+      case 'INVALID_NAME':
+        return 'Enter your full name as shown on your identity document.';
+      case 'INVALID_VEHICLE':
+        return 'Choose a valid vehicle type and try again.';
+      case 'TERMS_REQUIRED':
+        return 'Accept the partner terms to create your account.';
       case 'PARTNER_IDENTITY_AMBIGUOUS':
         return 'This verified number matches more than one partner account. Contact support.';
       case 'PARTNER_BLOCKED':

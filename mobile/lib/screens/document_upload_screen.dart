@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,6 +10,8 @@ import '../ui/design.dart';
 
 const int maxDocumentUploadBytes = 10 * 1024 * 1024;
 
+enum DocumentUploadStage { notSelected, selected, uploading, uploaded, failed }
+
 /// Keeps the UI limit in sync with Spring multipart and backend upload checks.
 String? documentImageError(int byteLength) {
   if (byteLength > maxDocumentUploadBytes) {
@@ -19,12 +20,28 @@ String? documentImageError(int byteLength) {
   return null;
 }
 
+String? documentContentTypeForName(String? name) {
+  final lower = (name ?? '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return null;
+}
+
+typedef DocumentImagePicker = Future<XFile?> Function(ImageSource source);
+
 class DocumentUploadScreen extends StatefulWidget {
-  const DocumentUploadScreen({super.key, required this.state, required this.type, this.existing});
+  const DocumentUploadScreen({
+    super.key,
+    required this.state,
+    required this.type,
+    this.existing,
+    this.picker,
+  });
 
   final AppState state;
   final String type;
   final Map<String, dynamic>? existing;
+  final DocumentImagePicker? picker;
 
   @override
   State<DocumentUploadScreen> createState() => _DocumentUploadScreenState();
@@ -32,20 +49,24 @@ class DocumentUploadScreen extends StatefulWidget {
 
 class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   final _number = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
   DateTime? _validUntil;
   bool _consent = true;
-  bool _busy = false;
+  DocumentUploadStage _stage = DocumentUploadStage.notSelected;
   String? _error;
   Uint8List? _bytes;
   String? _contentType;
   String? _fileName;
 
+  bool get _busy => _stage == DocumentUploadStage.uploading;
   bool get _needsConsent => widget.type == 'aadhaar' || widget.type == 'pan';
+  bool get _canUseCamera => !kIsWeb;
 
   @override
   void initState() {
     super.initState();
     _number.text = asString(widget.existing?['numberMasked']);
+    _recoverLostImage();
   }
 
   @override
@@ -54,33 +75,145 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     super.dispose();
   }
 
-  Future<void> _pick() async {
+  Future<void> _recoverLostImage() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
-      final file = await ImagePicker().pickImage(
-        source: widget.type == 'selfie' ? ImageSource.camera : ImageSource.gallery,
-        preferredCameraDevice: CameraDevice.front,
-        maxWidth: 2200,
-        imageQuality: 85,
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      final sizeError = documentImageError(bytes.length);
-      if (sizeError != null) {
-        if (!mounted) return;
-        setState(() => _error = sizeError);
-        return;
-      }
-      final name = file.name.toLowerCase();
+      final lost = await _imagePicker.retrieveLostData();
+      final file = lost.file;
+      if (file == null || lost.isEmpty) return;
+      await _setSelectedFile(file, source: ImageSource.gallery);
+    } catch (_) {
+      // Lost-data recovery is best-effort; normal picking remains available.
+    }
+  }
+
+  Future<XFile?> _pickFrom(ImageSource source) {
+    final picker = widget.picker;
+    if (picker != null) return picker(source);
+    return _imagePicker.pickImage(
+      source: source,
+      preferredCameraDevice: widget.type == 'selfie'
+          ? CameraDevice.front
+          : CameraDevice.rear,
+      maxWidth: 2200,
+      imageQuality: 85,
+    );
+  }
+
+  Future<void> _setSelectedFile(
+    XFile file, {
+    required ImageSource source,
+  }) async {
+    final bytes = await file.readAsBytes();
+    final sizeError = documentImageError(bytes.length);
+    if (sizeError != null) {
       if (!mounted) return;
       setState(() {
-        _bytes = bytes;
-        _fileName = file.name;
-        _contentType = name.endsWith('.png') ? 'image/png' : 'image/jpeg';
-        _error = null;
+        _stage = DocumentUploadStage.failed;
+        _error = sizeError;
       });
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not open the image picker');
+      return;
     }
+    final contentType =
+        documentContentTypeForName(file.name) ??
+        (file.mimeType?.toLowerCase().contains('png') == true
+            ? 'image/png'
+            : 'image/jpeg');
+    if (contentType != 'image/jpeg' && contentType != 'image/png') {
+      if (!mounted) return;
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = 'Choose a JPG or PNG image';
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _bytes = bytes;
+      _fileName = file.name.isEmpty ? 'document-image' : file.name;
+      _contentType = contentType;
+      _stage = DocumentUploadStage.selected;
+      _error = null;
+    });
+  }
+
+  Future<void> _pick(ImageSource source) async {
+    try {
+      final file = await _pickFrom(source);
+      if (!mounted || file == null) return; // cancellation preserves state
+      await _setSelectedFile(file, source: source);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _stage = _bytes == null
+            ? DocumentUploadStage.notSelected
+            : DocumentUploadStage.selected;
+        _error = source == ImageSource.camera
+            ? 'Could not open the camera. Check camera permission and try again.'
+            : 'Could not open the gallery. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _chooseSource() async {
+    if (_busy) return;
+    if (!_canUseCamera) {
+      await _pick(ImageSource.gallery);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: C.line,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Add document photo',
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: C.ink,
+                ),
+              ),
+              const SizedBox(height: 16),
+              _SourceTile(
+                icon: LucideIcons.image,
+                label: 'Choose from Gallery',
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await _pick(ImageSource.gallery);
+                },
+              ),
+              const SizedBox(height: 10),
+              _SourceTile(
+                icon: LucideIcons.camera,
+                label: 'Take Photo',
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await _pick(ImageSource.camera);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _pickDate() async {
@@ -91,47 +224,91 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       firstDate: DateTime(now.year - 5),
       lastDate: DateTime(now.year + 30),
     );
-    if (picked != null) setState(() => _validUntil = picked);
+    if (picked != null && mounted) setState(() => _validUntil = picked);
   }
 
   Future<void> _submit() async {
     if (_busy) return;
-    final sizeError = _bytes == null ? null : documentImageError(_bytes!.length);
-    if (sizeError != null) return setState(() => _error = sizeError);
-    if (_bytes == null) return setState(() => _error = 'Choose a photo of the document first');
-    if (_needsConsent && !_consent) return setState(() => _error = 'Consent is required for e-KYC');
+    final bytes = _bytes;
+    final contentType = _contentType;
+    if (bytes == null || contentType == null) {
+      setState(() {
+        _stage = DocumentUploadStage.notSelected;
+        _error = 'Choose a photo of the document first';
+      });
+      return;
+    }
+    final sizeError = documentImageError(bytes.length);
+    if (sizeError != null) {
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = sizeError;
+      });
+      return;
+    }
+    if (_needsConsent && !_consent) {
+      setState(() => _error = 'Consent is required for e-KYC');
+      return;
+    }
     setState(() {
-      _busy = true;
+      _stage = DocumentUploadStage.uploading;
       _error = null;
     });
     try {
       final presign = await widget.state.api.post(
         '/v1/documents/${widget.type}/upload-url',
-        body: {'contentType': _contentType, 'side': 'single'},
+        body: {'contentType': contentType, 'side': 'single'},
       );
       final map = presign is Map ? Map<String, dynamic>.from(presign) : null;
-      if (map == null) throw ApiException(500, 'UPLOAD', 'Upload failed');
-      await widget.state.api.upload(asString(map['url']), _bytes!, _contentType!);
+      final uploadUrl = asString(map?['url']);
+      final uploadKey = asString(map?['key']);
+      if (uploadUrl.isEmpty || uploadKey.isEmpty) {
+        throw ApiException(500, 'UPLOAD', 'Upload failed. Please try again.');
+      }
+      await widget.state.api.upload(uploadUrl, bytes, contentType);
       await widget.state.api.post(
         '/v1/documents/${widget.type}/submit',
         body: {
-          's3Keys': [asString(map['key'])],
+          's3Keys': [uploadKey],
           'number': _number.text.trim().isEmpty ? null : _number.text.trim(),
-          'validUntil': _validUntil == null ? null : _validUntil!.toIso8601String().substring(0, 10),
+          'validUntil': _validUntil?.toIso8601String().substring(0, 10),
           'consent': _consent,
         },
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (!mounted) return;
+      setState(() => _stage = DocumentUploadStage.uploaded);
+      Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = e is ApiException ? e.message : 'Could not submit this document');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (!mounted) return;
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = e is ApiException
+            ? e.message
+            : 'Could not submit this document. Please try again.';
+      });
     }
   }
+
+  String get _statusLabel => switch (_stage) {
+    DocumentUploadStage.notSelected => 'Not selected',
+    DocumentUploadStage.selected => 'Selected',
+    DocumentUploadStage.uploading => 'Uploading',
+    DocumentUploadStage.uploaded => 'Uploaded',
+    DocumentUploadStage.failed => 'Failed',
+  };
+
+  Color get _statusColor => switch (_stage) {
+    DocumentUploadStage.notSelected => C.muted,
+    DocumentUploadStage.selected => const Color(0xFF2450A8),
+    DocumentUploadStage.uploading => C.green,
+    DocumentUploadStage.uploaded => C.green,
+    DocumentUploadStage.failed => C.danger,
+  };
 
   @override
   Widget build(BuildContext context) {
     final existing = widget.existing;
+    final hasFile = _bytes != null;
     return DesignCanvas(
       child: Stack(
         children: [
@@ -155,24 +332,64 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             w: 372,
             h: 172,
             r: 22,
-            bg: _bytes == null ? const Color(0xFFF4F6EE) : const Color(0xFFEEF5DB),
-            border: Border.all(color: _bytes == null ? const Color(0xFFCFD8CB) : const Color(0xFFDDEBC3), width: 1.5),
-            onTap: _busy ? null : _pick,
+            bg: hasFile ? const Color(0xFFEEF5DB) : const Color(0xFFF4F6EE),
+            border: Border.all(
+              color: hasFile
+                  ? const Color(0xFFDDEBC3)
+                  : const Color(0xFFCFD8CB),
+              width: 1.5,
+            ),
+            onTap: _busy ? null : _chooseSource,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(_bytes == null ? LucideIcons.camera : LucideIcons.checkCircle2, size: 30, color: _bytes == null ? C.muted : C.green),
+                Icon(
+                  hasFile ? LucideIcons.fileCheck2 : LucideIcons.upload,
+                  size: 30,
+                  color: hasFile ? C.green : C.muted,
+                ),
                 const SizedBox(height: 8),
                 Text(
                   _fileName ?? 'Choose photo',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: C.ink),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _bytes == null ? 'JPG or PNG · up to 10 MB' : 'Tap to change the photo',
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                  hasFile
+                      ? 'Tap to change the photo'
+                      : 'JPG or PNG ? up to 10 MB',
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    color: C.muted,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _statusColor.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _statusLabel,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _statusColor,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -183,7 +400,14 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             controller: _number,
             placeholder: 'Only the last 4 digits will be shown',
           ),
-          const DTxt('Expiry date (optional)', x: 20, y: 443, s: 13, wt: FontWeight.w600, lh: 18.2),
+          const DTxt(
+            'Expiry date (optional)',
+            x: 20,
+            y: 443,
+            s: 13,
+            wt: FontWeight.w600,
+            lh: 18.2,
+          ),
           DBox(
             x: 20,
             y: 468,
@@ -192,14 +416,16 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             r: 16,
             bg: Colors.white,
             border: Border.all(color: C.line),
-            onTap: _pickDate,
+            onTap: _busy ? null : _pickDate,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      _validUntil == null ? 'Select date' : dateOnly(_validUntil),
+                      _validUntil == null
+                          ? 'Select date'
+                          : dateOnly(_validUntil),
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 16,
@@ -222,7 +448,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               r: 20,
               bg: Colors.white,
               border: Border.all(color: C.line),
-              onTap: () => setState(() => _consent = !_consent),
+              onTap: _busy ? null : () => setState(() => _consent = !_consent),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
@@ -233,15 +459,29 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                       decoration: BoxDecoration(
                         color: _consent ? C.green : Colors.white,
                         borderRadius: BorderRadius.circular(5),
-                        border: _consent ? null : Border.all(color: C.line, width: 1.5),
+                        border: _consent
+                            ? null
+                            : Border.all(color: C.line, width: 1.5),
                       ),
-                      child: _consent ? const Icon(LucideIcons.check, size: 15, color: Colors.white) : null,
+                      child: _consent
+                          ? const Icon(
+                              LucideIcons.check,
+                              size: 15,
+                              color: Colors.white,
+                            )
+                          : null,
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
                       child: Text(
                         'I consent to e-KYC verification of this document',
-                        style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w500, color: C.muted, height: 18 / 12.5),
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: C.muted,
+                          height: 18 / 12.5,
+                        ),
                       ),
                     ),
                   ],
@@ -249,9 +489,65 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               ),
             ),
           if (_error != null)
-            DTxt(_error!, x: 20, y: 636, w: 372, s: 12.5, wt: FontWeight.w600, lh: 18, c: C.danger),
-          Btn(y: 782, label: _busy ? 'SUBMITTING…' : 'SUBMIT FOR REVIEW', onTap: _busy ? null : _submit),
+            DTxt(
+              _error!,
+              x: 20,
+              y: 636,
+              w: 372,
+              s: 12.5,
+              wt: FontWeight.w600,
+              lh: 18,
+              c: C.danger,
+            ),
+          Btn(
+            y: 782,
+            label: _busy ? 'UPLOADING?' : 'SUBMIT FOR REVIEW',
+            onTap: _busy ? null : _submit,
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _SourceTile extends StatelessWidget {
+  const _SourceTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Ink(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7FBF3),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: C.line),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: C.green),
+            const SizedBox(width: 12),
+            Text(
+              label,
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: C.ink,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

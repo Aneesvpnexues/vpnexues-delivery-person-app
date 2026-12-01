@@ -4,6 +4,7 @@ import com.vpnexues.partner.service.AuthService;
 import com.vpnexues.partner.web.dto.Dtos;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -18,13 +19,18 @@ public class AuthController {
     }
 
     @PostMapping("/signup/start")
-    public Map<String, Object> signupStart(@Valid @RequestBody Dtos.SignupStart body) {
-        return service.signupStart(body);
+    public Map<String, Object> signupStart(@Valid @RequestBody Dtos.SignupStart body, HttpServletRequest request) {
+        return service.signupStart(body, request.getRemoteAddr());
     }
 
     @PostMapping("/signup/verify")
     public ResponseEntity<Map<String, Object>> signupVerify(@Valid @RequestBody Dtos.SignupVerify body) {
         return ResponseEntity.status(201).body(service.signupVerify(body));
+    }
+
+    @PostMapping("/signup/firebase")
+    public ResponseEntity<Map<String, Object>> signupFirebase(@Valid @RequestBody Dtos.FirebaseSignup body) {
+        return ResponseEntity.status(201).body(service.signupWithFirebaseIdToken(body));
     }
 
     @PostMapping("/password")
@@ -38,8 +44,8 @@ public class AuthController {
     }
 
     @PostMapping("/login/otp/start")
-    public Map<String, Object> loginOtpStart(@Valid @RequestBody Dtos.PhoneBody body) {
-        return service.loginOtpStart(body);
+    public Map<String, Object> loginOtpStart(@Valid @RequestBody Dtos.PhoneBody body, HttpServletRequest request) {
+        return service.loginOtpStart(body, request.getRemoteAddr());
     }
 
     @PostMapping("/login/otp/verify")
@@ -53,8 +59,8 @@ public class AuthController {
     }
 
     @PostMapping("/password/reset/start")
-    public Map<String, Object> passwordResetStart(@Valid @RequestBody Dtos.PhoneBody body) {
-        return service.passwordResetStart(body);
+    public Map<String, Object> passwordResetStart(@Valid @RequestBody Dtos.PhoneBody body, HttpServletRequest request) {
+        return service.passwordResetStart(body, request.getRemoteAddr());
     }
 
     @PostMapping("/password/reset/verify")

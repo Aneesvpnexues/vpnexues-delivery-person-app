@@ -6,12 +6,7 @@ import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.api) {
-    api.onSessionExpired = () {
-      partner = null;
-      settings = {};
-      unread = 0;
-      notifyListeners();
-    };
+    api.onSessionExpired = _handleSessionExpired;
   }
 
   final ApiClient api;
@@ -30,9 +25,24 @@ class AppState extends ChangeNotifier {
   int unread = 0;
 
   bool get loggedIn => partner != null;
+  String? get partnerId {
+    final id = partner?['id']?.toString();
+    return id == null || id.isEmpty ? null : id;
+  }
+
   bool get online => asBool(partner?['isOnline']);
   String get name => asString(partner?['fullName'], 'Partner');
   String get kycStatus => asString(partner?['kycStatus'], 'not_started');
+  String get accountStatus => asString(partner?['status'], 'onboarding');
+
+  void _handleSessionExpired() {
+    partner = null;
+    settings = {};
+    cities = [];
+    citiesFailed = false;
+    unread = 0;
+    notifyListeners();
+  }
 
   static bool _invalidSession(ApiException e) =>
       e.status == 401 ||
@@ -43,6 +53,8 @@ class AppState extends ChangeNotifier {
   void _clearSessionState() {
     partner = null;
     settings = {};
+    cities = [];
+    citiesFailed = false;
     unread = 0;
   }
 
@@ -157,7 +169,22 @@ class AppState extends ChangeNotifier {
 
   Future<void> loadMe() async {
     final res = await api.get('/v1/me');
-    partner = Map<String, dynamic>.from(res as Map);
+    final profile = Map<String, dynamic>.from(res as Map);
+    final id = profile['id']?.toString();
+    if (id == null || id.isEmpty) {
+      throw ApiException(
+        502,
+        'INVALID_PROFILE',
+        'The server returned an invalid partner profile',
+      );
+    }
+    // Drop all user-scoped state before applying another identity. This keeps
+    // settings and notification counts from a previous account out of view.
+    if (partnerId != id) {
+      settings = {};
+      unread = 0;
+    }
+    partner = profile;
     try {
       final s = await api.get('/v1/me/settings');
       settings = s is Map ? Map<String, dynamic>.from(s) : {};
@@ -175,10 +202,19 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> login(String phone, String password) async {
-    final res = await api.post('/v1/auth/login',
-        body: {'phone': phone, 'password': password});
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await loadMe();
+    try {
+      final res = await api.post(
+        '/v1/auth/login',
+        body: {'phone': phone, 'password': password},
+      );
+      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      _clearSessionState();
+      await loadMe();
+    } catch (_) {
+      await api.clear();
+      _clearSessionState();
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> signupStart({
@@ -188,38 +224,60 @@ class AppState extends ChangeNotifier {
     required String vehicleType,
     String? referralCode,
   }) async {
-    final res = await api.post('/v1/auth/signup/start', body: {
-      'fullName': fullName,
-      'phone': phone,
-      'cityId': cityId,
-      'vehicleType': vehicleType,
-      'referralCode':
-          (referralCode == null || referralCode.trim().isEmpty)
-              ? null
-              : referralCode.trim(),
-      'acceptedTerms': true,
-    });
+    final res = await api.post(
+      '/v1/auth/signup/start',
+      body: {
+        'fullName': fullName,
+        'phone': phone,
+        'cityId': cityId,
+        'vehicleType': vehicleType,
+        'referralCode': (referralCode == null || referralCode.trim().isEmpty)
+            ? null
+            : referralCode.trim(),
+        'acceptedTerms': true,
+      },
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 
   Future<void> signupVerify(String phone, String code) async {
-    final res = await api.post('/v1/auth/signup/verify',
-        body: {'phone': phone, 'code': code});
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await loadMe();
+    final res = await api.post(
+      '/v1/auth/signup/verify',
+      body: {'phone': phone, 'code': code},
+    );
+    try {
+      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      _clearSessionState();
+      await loadMe();
+    } catch (_) {
+      await api.clear();
+      _clearSessionState();
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> loginOtpStart(String phone) async {
-    final res =
-        await api.post('/v1/auth/login/otp/start', body: {'phone': phone});
+    final res = await api.post(
+      '/v1/auth/login/otp/start',
+      body: {'phone': phone},
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 
   Future<void> loginOtpVerify(String phone, String code) async {
-    final res = await api.post('/v1/auth/login/otp/verify',
-        body: {'phone': phone, 'code': code});
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await loadMe();
+    final res = await api.post(
+      '/v1/auth/login/otp/verify',
+      body: {'phone': phone, 'code': code},
+    );
+    try {
+      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      _clearSessionState();
+      await loadMe();
+    } catch (_) {
+      await api.clear();
+      _clearSessionState();
+      rethrow;
+    }
   }
 
   /// Exchanges a server-verified Firebase ID token for the existing backend
@@ -227,16 +285,67 @@ class AppState extends ChangeNotifier {
   /// no phone number and stores no Firebase credential.
   Future<void> loginWithFirebaseIdToken(String idToken) async {
     if (idToken.trim().isEmpty) {
-      throw ApiException(401, 'FIREBASE_TOKEN_INVALID',
-          'Firebase verification failed. Sign in again');
+      throw ApiException(
+        401,
+        'FIREBASE_TOKEN_INVALID',
+        'Firebase verification failed. Sign in again',
+      );
     }
-    final res = await api.post(
-      '/v1/auth/login/firebase',
-      body: {'idToken': idToken},
-      auth: false,
-    );
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await loadMe();
+    try {
+      final res = await api.post(
+        '/v1/auth/login/firebase',
+        body: {'idToken': idToken},
+        auth: false,
+      );
+      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      _clearSessionState();
+      await loadMe();
+    } catch (_) {
+      await api.clear();
+      _clearSessionState();
+      rethrow;
+    }
+  }
+
+  /// Creates a partner only after the backend verifies the Firebase ID token.
+  /// The phone is deliberately omitted; Spring derives it from the signed token.
+  Future<void> signupWithFirebaseIdToken(
+    String idToken, {
+    required String fullName,
+    required int cityId,
+    required String vehicleType,
+    String? referralCode,
+  }) async {
+    if (idToken.trim().isEmpty) {
+      throw ApiException(
+        401,
+        'FIREBASE_TOKEN_INVALID',
+        'Firebase verification failed. Sign in again',
+      );
+    }
+    try {
+      final res = await api.post(
+        '/v1/auth/signup/firebase',
+        body: {
+          'idToken': idToken,
+          'fullName': fullName,
+          'cityId': cityId,
+          'vehicleType': vehicleType,
+          'referralCode': (referralCode == null || referralCode.trim().isEmpty)
+              ? null
+              : referralCode.trim(),
+          'acceptedTerms': true,
+        },
+        auth: false,
+      );
+      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      _clearSessionState();
+      await loadMe();
+    } catch (_) {
+      await api.clear();
+      _clearSessionState();
+      rethrow;
+    }
   }
 
   Future<void> setPassword(String password) async {
@@ -244,15 +353,18 @@ class AppState extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> resetStart(String phone) async {
-    final res =
-        await api.post('/v1/auth/password/reset/start', body: {'phone': phone});
+    final res = await api.post(
+      '/v1/auth/password/reset/start',
+      body: {'phone': phone},
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 
-  Future<void> resetVerify(
-      String phone, String code, String password) async {
-    await api.post('/v1/auth/password/reset/verify',
-        body: {'phone': phone, 'code': code, 'password': password});
+  Future<void> resetVerify(String phone, String code, String password) async {
+    await api.post(
+      '/v1/auth/password/reset/verify',
+      body: {'phone': phone, 'code': code, 'password': password},
+    );
   }
 
   Future<void> toggleOnline(bool value) async {
