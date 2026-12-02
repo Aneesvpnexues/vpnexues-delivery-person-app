@@ -10,9 +10,6 @@ import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.security.CurrentUser;
 import com.vpnexues.partner.security.JwtService;
 import com.vpnexues.partner.web.dto.Dtos;
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseAuthException;
-import com.google.firebase.auth.FirebaseToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -36,18 +33,18 @@ public class AuthService {
     private final AppProperties props;
     private final PasswordEncoder encoder;
     private final ObjectMapper mapper;
-    private final FirebaseAuth firebaseAuth;
+    private final FirebasePhoneTokenVerifier firebasePhoneTokenVerifier;
     private final String dummyHash;
 
     public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props,
-                       PasswordEncoder encoder, ObjectMapper mapper, FirebaseAuth firebaseAuth) {
+                       PasswordEncoder encoder, ObjectMapper mapper, FirebasePhoneTokenVerifier firebasePhoneTokenVerifier) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
         this.props = props;
         this.encoder = encoder;
         this.mapper = mapper;
-        this.firebaseAuth = firebaseAuth;
+        this.firebasePhoneTokenVerifier = firebasePhoneTokenVerifier;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
 
@@ -167,23 +164,21 @@ public class AuthService {
      * verified the user's phone number in the Flutter application.
      */
     public Map<String, Object> firebaseSignup(Dtos.FirebaseSignup b) {
-        final FirebaseToken decoded;
+        final VerifiedFirebasePhone verified;
         try {
-            decoded = firebaseAuth.verifyIdToken(b.idToken());
-        } catch (FirebaseAuthException | IllegalArgumentException e) {
+            verified = firebasePhoneTokenVerifier.verify(b.idToken());
+        } catch (FirebaseTokenVerificationException e) {
             log.warn("Firebase ID token verification failed: {}", e.getMessage());
             throw ApiException.unauthorized("Invalid or expired Firebase verification token");
         }
 
         // Require a Firebase phone-auth sign-in, not merely an arbitrary ID token.
-        Object firebaseClaim = decoded.getClaims().get("firebase");
-        if (!(firebaseClaim instanceof Map<?, ?> firebaseDetails)
-                || !"phone".equals(firebaseDetails.get("sign_in_provider"))) {
+        if (!"phone".equals(verified.firebaseSignInProvider())) {
             throw ApiException.unauthorized("Please verify your phone number using Firebase Phone Authentication");
         }
 
-        Object phoneClaim = decoded.getClaims().get("phone_number");
-        if (!(phoneClaim instanceof String verifiedPhoneValue) || verifiedPhoneValue.isBlank()) {
+        final String verifiedPhoneValue = verified.phoneNumber();
+        if (verifiedPhoneValue == null || verifiedPhoneValue.isBlank()) {
             throw ApiException.unauthorized("Firebase token does not contain a verified phone number");
         }
 

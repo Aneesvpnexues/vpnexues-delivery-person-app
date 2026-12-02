@@ -60,6 +60,12 @@ public class EngagementService {
         return Json.map("ok", true, "updated", n);
     }
 
+    /** in-app order notification (no push). */
+    public void notifyOrder(String partnerId, String title, String body, String actionUrl) {
+        db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'order', ?, ?, ?)",
+                partnerId, title, body, actionUrl);
+    }
+
     // ---------------- support ----------------
 
     public List<Map<String, Object>> tickets() {

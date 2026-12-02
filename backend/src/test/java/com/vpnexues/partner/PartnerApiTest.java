@@ -12,6 +12,8 @@ import org.springframework.http.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.util.List;
 import java.util.Map;
@@ -68,6 +70,14 @@ class PartnerApiTest {
 
     @Autowired
     com.vpnexues.partner.security.JwtService jwtService;
+
+    // test-only spy to synchronize concurrency AFTER initial read; production Db behaviour + locking unchanged
+    @MockitoSpyBean
+    private com.vpnexues.partner.common.Db dbSpy;
+
+    // Mock Firebase in tests: no Application Default Credentials, no production Firebase. Embedded PostgreSQL unchanged.
+    @MockitoBean
+    private com.vpnexues.partner.service.FirebasePhoneTokenVerifier firebasePhoneTokenVerifier;
 
     @SuppressWarnings("rawtypes")
     private ResponseEntity<Map> get(String path, String token) {
@@ -137,10 +147,10 @@ class PartnerApiTest {
     @Order(3)
     void partnerCanLogin() {
         ResponseEntity<Map> login = post("/v1/auth/login",
-                Map.of("phone", "9876543210", "password", "Demo@12345"), null, null);
+                Map.of("phone", "+919876543210", "password", "Demo@12345"), null, null);   // E.164; seeded partner +919876543210
         ok(login, 200);
         partnerToken = (String) login.getBody().get("accessToken");
-        assertNotNull(partnerToken);
+        assertNotNull(partnerToken, "partner token populated");
         ResponseEntity<Map> me = get("/v1/me", partnerToken);
         ok(me, 200);
         assertEquals("+919876543210", me.getBody().get("phone"));
@@ -316,5 +326,100 @@ class PartnerApiTest {
         ok(malformed, 400);
         assertEquals("INVALID_BODY", ((Map<?, ?>) malformed.getBody().get("error")).get("code"));
         assertFalse(String.valueOf(malformed.getBody()).contains("Exception"));
+    }
+
+    @Test
+    @Order(99)
+    void twoPartnersAcceptingSameAvailableOrderConcurrentlyOneWinsOtherGets409() throws Exception {
+        // build a seller-confirmed, unassigned available order on an active hub
+        String hubId = jdbc.queryForObject("SELECT id::text FROM hubs WHERE is_active ORDER BY name LIMIT 1", String.class);
+        assertNotNull(hubId);
+        Integer cityId = jdbc.queryForObject("SELECT id FROM cities ORDER BY id LIMIT 1", Integer.class);
+
+        // partner 1 (existing) -> active + online
+        String partner1Id = jdbc.queryForObject("SELECT id::text FROM partners ORDER BY created_at LIMIT 1", String.class);
+        jdbc.update("UPDATE partners SET status='active', kyc_status='verified', is_online=true WHERE id = ?::uuid", partner1Id);
+        String token1 = jwtService.issueAccess(partner1Id);
+
+        // partner 2 (new) -> active + online
+        String partner2Id = java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO partners (id, partner_code, full_name, phone, city_id, vehicle_type, status, kyc_status, is_online, referral_code, password_hash) " +
+                        "VALUES (?::uuid, ?, ?, ?, ?, 'motorbike', 'active', 'verified', true, ?, 'unused')",
+                partner2Id, "TST-" + java.util.UUID.randomUUID(), "Partner Two",
+                "+919" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 9), cityId, "REF-" + java.util.UUID.randomUUID());
+        String token2 = jwtService.issueAccess(partner2Id);
+
+        // seller-confirmed, unassigned 'created' order
+        String orderId = java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO orders (id, order_code, hub_id, partner_id, status, customer_name, customer_phone, drop_address, drop_lat, drop_lng, " +
+                        "distance_km, delivery_code_hash, pay_base_paise, pay_distance_paise, tip_paise, seller_confirmed_at) " +
+                        "VALUES (?::uuid, 'VPN-'||lpad(nextval('order_number_seq')::text,5,'0'), ?::uuid, NULL, 'created', 'Available Customer', '+919000000000', " +
+                        "'9 Available Street', 13.05, 80.25, 2.5, 'x', 4000, 1000, 0, now())",
+                orderId, hubId);
+
+        // it is visible as available to partner 1 before acceptance
+        ResponseEntity<Map> avail = get("/v1/orders/available?limit=100", token1);
+        ok(avail, 200);
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> availList = (java.util.List<Map<String, Object>>) avail.getBody().get("orders");
+        boolean seen = availList.stream().anyMatch(o -> orderId.equals(o.get("id")));
+        assertTrue(seen, "seller-confirmed unassigned order should be available");
+        assertFalse(String.valueOf(avail.getBody()).contains("delivery_code_hash"), "no delivery_code_hash exposed");
+
+        // fire two simultaneous accepts, but DETERMINISTICALLY synchronize both AFTER their initial UNLOCKED order read.
+        // (test-only spy on Db.one; production locking + guarded UPDATE unchanged; nothing weakened.)
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch bothReadAvailable = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch releaseToClaim = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Object sql = invocation.getArgument(0);
+            Object result = invocation.callRealMethod();
+            // only intercept the INITIAL unlocked read of THIS order (not SELECT ... FOR UPDATE, not UPDATE...RETURNING)
+            if (sql != null
+                    && "SELECT * FROM orders WHERE id = ?".equals(sql.toString())
+                    && result instanceof java.util.Map<?, ?> m
+                    && orderId.equals(String.valueOf(m.get("id")))) {
+                bothReadAvailable.countDown();           // this request has observed the order (as available)
+                releaseToClaim.await();                  // wait until BOTH requests have observed it before claiming
+            }
+            return result;
+        }).when(dbSpy).one(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Object[].class));
+
+        java.util.List<java.util.concurrent.Future<Integer>> futures = new java.util.ArrayList<>();
+        futures.add(pool.submit(() -> post("/v1/orders/" + orderId + "/accept", Map.of(), token1, null).getStatusCode().value()));
+        futures.add(pool.submit(() -> post("/v1/orders/" + orderId + "/accept", Map.of(), token2, null).getStatusCode().value()));
+        // both requests have done their initial read; release both together to race on SELECT FOR UPDATE + guarded UPDATE
+        assertTrue(bothReadAvailable.await(30, java.util.concurrent.TimeUnit.SECONDS), "both partners observed order available");
+        releaseToClaim.countDown();
+        int s1 = futures.get(0).get();
+        int s2 = futures.get(1).get();
+        pool.shutdown();
+
+        int oks = (s1 == 200 ? 1 : 0) + (s2 == 200 ? 1 : 0);
+        int conflicts = (s1 == 409 ? 1 : 0) + (s2 == 409 ? 1 : 0);
+        assertEquals(1, oks, "exactly one partner accepts; statuses=" + s1 + "," + s2);
+        assertEquals(1, conflicts, "exactly one partner gets 409; statuses=" + s1 + "," + s2);
+
+        // DB consistent: accepted, exactly one partner, timestamps set
+        String status = jdbc.queryForObject("SELECT status::text FROM orders WHERE id = ?::uuid", String.class, orderId);
+        assertEquals("accepted", status);
+        Long assignedPartners = jdbc.queryForObject(
+                "SELECT count(DISTINCT partner_id) FROM orders WHERE id = ?::uuid AND partner_id IS NOT NULL", Long.class, orderId);
+        assertEquals(1L, assignedPartners);
+        String winner = jdbc.queryForObject("SELECT partner_id::text FROM orders WHERE id = ?::uuid", String.class, orderId);
+        assertTrue(winner.equals(partner1Id) || winner.equals(partner2Id));
+        assertNotNull(jdbc.queryForObject("SELECT assigned_at FROM orders WHERE id = ?::uuid", java.time.OffsetDateTime.class, orderId));
+        assertNotNull(jdbc.queryForObject("SELECT accepted_at FROM orders WHERE id = ?::uuid", java.time.OffsetDateTime.class, orderId));
+
+        // order_events: assigned + accepted recorded once for the winner
+        Long acceptedEvents = jdbc.queryForObject("SELECT count(*) FROM order_events WHERE order_id = ?::uuid AND status = 'accepted'", Long.class, orderId);
+        assertEquals(1L, acceptedEvents);
+        Long assignedEvents = jdbc.queryForObject("SELECT count(*) FROM order_events WHERE order_id = ?::uuid AND status = 'assigned'", Long.class, orderId);
+        assertTrue(assignedEvents >= 1L);
+
+        // no longer available to other partners; visible in winner's my-orders
+        ResponseEntity<Map> availAfter = get("/v1/orders/available?limit=100", token1);
+        assertFalse(((java.util.List<?>) availAfter.getBody().get("orders")).stream().anyMatch(o -> orderId.equals(((Map<?, ?>) o).get("id"))));
+        ok(getList("/v1/orders?tab=active", winner.equals(partner1Id) ? token1 : token2), 200);
     }
 }

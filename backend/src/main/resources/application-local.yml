@@ -9,11 +9,11 @@ spring:
     activate:
       on-profile: local
   flyway:
-    enabled: true
+    enabled: false
     locations: classpath:db/migration
     baseline-on-migrate: false
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/vpnexues}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/vpnexues}
 
 app:
   migration-target: local

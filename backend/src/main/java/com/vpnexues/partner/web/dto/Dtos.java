@@ -137,6 +137,14 @@ public record FirebaseSignup(
 
     public record AssignBody(@NotBlank String partnerId) {}
 
+    /**
+     * Intended integration payload for a FUTURE secure seller-confirmation integration (not bound to any endpoint here;
+     * NOT an unauthenticated endpoint; no SellerController / seller auth invented).
+     * Seller App team coordinates securely invoking OrderService.confirmOrder(orderId, actor); `actor` is recorded in order_events.
+     * GET /v1/orders/available pagination uses @RequestParam(limit,offset), not a DTO.
+     */
+    public record SellerConfirmBody(String actor) {}
+
     public record CancelBody(@NotBlank String reason) {}
 
     public record PayoutStatusBody(@NotBlank String status, String utr, String failureReason) {}

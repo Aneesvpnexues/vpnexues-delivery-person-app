@@ -24,6 +24,16 @@ public class OrderController {
         return service.list(tab, range, limit);
     }
 
+    /**
+     * Seller-confirmed, ready, UNASSIGNED orders for the authenticated + eligible partner.
+     * Partner id from CurrentUser.partnerId(); no client-supplied partner id. No delivery_code_hash; phone masked.
+     */
+    @GetMapping("/available")
+    public Map<String, Object> available(@RequestParam(defaultValue = "20") int limit,
+                                         @RequestParam(defaultValue = "0") int offset) {
+        return service.available(limit, offset);
+    }
+
     @GetMapping("/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
         return service.detail(id);

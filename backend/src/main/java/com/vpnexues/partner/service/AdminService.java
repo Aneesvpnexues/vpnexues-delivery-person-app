@@ -341,17 +341,24 @@ public class AdminService {
             if (!Set.of("created", "assigned").contains(String.valueOf(o.get("status")))) {
                 throw ApiException.conflict("BAD_ORDER_STATE", "Only unaccepted orders can be (re)assigned");
             }
-            Map<String, Object> p = db.one("SELECT id, status, hub_id FROM partners WHERE id = ?", partnerId);
-            if (p == null) throw ApiException.notFound("Partner");
-            if (!"active".equals(String.valueOf(p.get("status")))) {
-                throw ApiException.badRequest("PARTNER_INACTIVE", "That partner is not active");
-            }
+            assignablePartner(partnerId);   // active-only check (see assignablePartner); online/KYC not required for admin assignment
             db.update("UPDATE orders SET partner_id = ?, status = 'assigned', assigned_at = now() WHERE id = ?", partnerId, oid);
-            db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'assigned', ?, 'Assigned in ops console')",
+            db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'assigned'::order_status, ?, 'Assigned in ops console')",
                     oid, "admin:" + current.admin().id());
+            // in-app order notification (no push)
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'order', ?, ?, ?)",
+                    partnerId, "New order assigned", "A new order was assigned to you.", "/orders/" + oid);
             audit("order.assign", "order", oid, Json.map("partnerId", partnerId));
             return Json.map("id", oid, "status", "assigned", "partnerId", partnerId);
         });
+    }
+
+    /** Only active partners can take orders (preserves existing admin assignment). is_online + KYC enforced for available-order claims separately. */
+    private void assignablePartner(String partnerId) {
+        Map<String, Object> p = db.one("SELECT id, status, kyc_status, is_online, hub_id FROM partners WHERE id = ?", partnerId);
+        if (p == null) throw ApiException.notFound("Partner");
+        if (!"active".equals(String.valueOf(p.get("status")))) throw ApiException.badRequest("PARTNER_INACTIVE", "That partner is not active");
+        // NOTE: available-order claims additionally require is_online (+ optional KYC) in OrderService; admin assignment unchanged.
     }
 
     public Map<String, Object> cancelOrder(String id, Dtos.CancelBody b) {

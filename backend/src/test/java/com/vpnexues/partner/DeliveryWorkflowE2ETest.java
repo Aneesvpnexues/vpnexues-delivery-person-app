@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -65,6 +66,9 @@ class DeliveryWorkflowE2ETest {
 
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
+
+    // Mock Firebase in tests: no Application Default Credentials, no production Firebase. Embedded PostgreSQL unchanged.
+    @MockitoBean private com.vpnexues.partner.service.FirebasePhoneTokenVerifier firebasePhoneTokenVerifier;
     @Autowired com.vpnexues.partner.security.JwtService jwtService;
 
     private void record(String label, String method, String path, int expected,
@@ -144,10 +148,10 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V11|ASSERT|expected=11|actual=").append(applied)
-                    .append('|').append(applied == 11 ? "PASS" : "FAIL")
+            REPORT.append("LOCAL_FLYWAY_V1_V12|ASSERT|expected=12|actual=").append(applied)
+                    .append('|').append(applied == 12 ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 11, "V1-V11 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == 12, "V1-V12 applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
@@ -168,7 +172,7 @@ class DeliveryWorkflowE2ETest {
             record("ADMIN_ME", "GET", "/v1/admin/me", 200, adminMe, "email=owner@vpnexues.local");
 
             ResponseEntity<Map> partnerLogin = post("/v1/auth/login",
-                    Map.of("phone", "9876543210", "password", "Demo@12345"), null);
+                    Map.of("phone", "+919876543210", "password", "Demo@12345"), null);
             record("PARTNER_LOGIN", "POST", "/v1/auth/login", 200, partnerLogin, "accessTokenPresent=" + (token(partnerLogin.getBody()) != null));
             String partnerToken = token(partnerLogin.getBody());
             assertNotNull(partnerToken, "partner token");
