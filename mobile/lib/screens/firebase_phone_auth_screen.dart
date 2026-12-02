@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -230,6 +231,13 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       });
       return;
     }
+    if (kIsWeb && !result.idTokenAvailable) {
+      setState(() {
+        _error = 'Firebase verification did not return a usable token.';
+        _busy = false;
+      });
+      return;
+    }
     if (!result.idTokenAvailable) {
       setState(() {
         _error = 'Firebase verification did not return a usable token.';
@@ -310,7 +318,16 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   Future<void> _retryWithNewCode() async {
     if (_busy || _exchangeLocked) return;
-    _backToPhone();
+    _timer?.cancel();
+    setState(() {
+      _step = _Step.phone;
+      _error = null;
+      _status = null;
+      _wait = 30;
+      _verificationId = null;
+      _resendToken = null;
+      _clearCode();
+    });
     await _sendCode();
   }
 
@@ -470,12 +487,14 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       top: 450,
       child: Icon(Icons.verified_user_outlined, size: 20, color: C.green),
     ),
-    const DTxt(
-      'Real Firebase SMS verification. No OTP is compared or stored in the app.',
+    DTxt(
+      kIsWeb
+          ? 'Firebase Web verifies this browser with reCAPTCHA before sending SMS.'
+          : 'Real Firebase SMS verification. No OTP is compared or stored in the app.',
       x: 68,
       y: 445,
       w: 306,
-      s: 13,
+      s: 12.5,
       wt: FontWeight.w500,
       lh: 18.2,
       c: C.green,
@@ -494,7 +513,11 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       ),
     PrimaryButton(
       y: 548,
-      label: _busy ? 'SENDING…' : 'SEND FIREBASE CODE',
+      label: _busy
+          ? 'SENDING…'
+          : kIsWeb
+          ? 'VERIFY BROWSER & SEND CODE'
+          : 'SEND FIREBASE CODE',
       onTap: _busy ? null : () => _sendCode(),
     ),
     OutlineButton(

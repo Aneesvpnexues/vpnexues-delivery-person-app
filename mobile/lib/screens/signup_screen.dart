@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_startup.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -133,6 +134,13 @@ class _SignupScreenState extends State<SignupScreen> {
         _showError('Please accept the partner terms to continue');
         return;
       }
+        if (!widget.state.firebaseReady) {
+          _showError(
+            widget.state.firebaseNotice ??
+                'Firebase phone verification is not configured on this device.',
+          );
+          return;
+        }
       if (mounted) {
         setState(() {
           _busy = true;
@@ -564,7 +572,10 @@ class _SignupScreenState extends State<SignupScreen> {
               c: const Color(0xFF222222),
               onTap: () => Navigator.of(context).pushReplacement(
                 MaterialPageRoute(
-                  builder: (_) => LoginScreen(state: widget.state),
+                  builder: (_) => LoginScreen(
+                    state: widget.state,
+                    initialPhoneNumber: _phoneE164,
+                  ),
                 ),
               ),
             ),
@@ -681,7 +692,9 @@ class _SignupScreenState extends State<SignupScreen> {
       mq.size.width / kDesignW,
       mq.size.height / (kDesignH - kBottomSlack),
     );
-    final keyboard = mq.viewInsets.bottom / s;
+    // Flutter web can briefly report a negative inset while the browser
+    // keyboard is being dismissed. Treat that transition as no keyboard.
+    final keyboard = math.max(0.0, mq.viewInsets.bottom) / s;
     final spaceBelow = (kDesignH - keyboard) - 555;
     final openBelow = spaceBelow >= 160;
 

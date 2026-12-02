@@ -51,6 +51,7 @@ class FirebasePhoneOtpService implements PhoneOtpService {
 
   final FirebaseAuth _auth;
   bool _autoSignInStarted = false;
+  ConfirmationResult? _webConfirmation;
 
   @override
   bool get isSignedIn => _auth.currentUser != null;
@@ -65,6 +66,18 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     void Function(String verificationId)? onTimeout,
   }) async {
     _autoSignInStarted = false;
+    if (kIsWeb) {
+      try {
+        final confirmation = await _auth.signInWithPhoneNumber(
+          normalizeFirebasePhoneNumber(phoneNumber),
+        );
+        _webConfirmation = confirmation;
+        onCodeSent(confirmation.verificationId, null);
+      } catch (error) {
+        onError(firebasePhoneOtpMessage(error));
+      }
+      return;
+    }
     await _auth.verifyPhoneNumber(
       phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
       timeout: const Duration(seconds: 60),
@@ -93,6 +106,36 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     String verificationId,
     String smsCode,
   ) async {
+    if (kIsWeb) {
+      final confirmation = _webConfirmation;
+      if (confirmation == null ||
+          confirmation.verificationId != verificationId) {
+        throw FirebaseAuthException(
+          code: 'missing-verification-id',
+          message: 'Request a new verification code.',
+        );
+      }
+      final userCredential = await confirmation.confirm(smsCode.trim());
+      final user = _auth.currentUser ?? userCredential.user;
+      if (user == null) {
+        throw FirebaseAuthException(
+          code: 'user-not-found',
+          message: 'Firebase sign-in did not return a current user.',
+        );
+      }
+      final idToken = await user.getIdToken(false);
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'id-token-unavailable',
+          message: 'Firebase did not return a usable ID token.',
+        );
+      }
+      _webConfirmation = null;
+      return FirebasePhoneOtpResult(
+        currentUserAvailable: true,
+        idToken: idToken,
+      );
+    }
     final credential = PhoneAuthProvider.credential(
       verificationId: verificationId.trim(),
       smsCode: smsCode.trim(),
@@ -125,7 +168,14 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   }
 
   @override
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    _webConfirmation = null;
+    await _auth.signOut();
+  }
+
+  void clearPendingWebConfirmation() {
+    _webConfirmation = null;
+  }
 }
 
 /// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
@@ -149,6 +199,15 @@ String firebasePhoneOtpMessage(Object error) {
         return 'Enter a valid mobile number with country code.';
       case 'operation-not-allowed':
         return 'Phone sign-in is not enabled in Firebase Console.';
+      case 'unauthorized-domain':
+        return 'Add this website host to Firebase Authentication authorized domains.';
+      case 'web-storage-unsupported':
+        return 'Enable browser storage and cookies to use Firebase sign-in.';
+      case 'missing-app-credential':
+        return 'Firebase could not complete browser verification. Check the authorized domain and try again.';
+      case 'invalid-app-credential':
+      case 'app-not-authorized':
+        return 'This Web app is not authorized for Firebase Phone Authentication. Check its Firebase project settings.';
       case 'network-request-failed':
         return 'Check your connection and try again.';
       case 'too-many-requests':
@@ -176,9 +235,6 @@ String firebasePhoneOtpMessage(Object error) {
         return 'This Firebase account is disabled. Contact support.';
       case 'id-token-unavailable':
         return 'Firebase verification did not return a usable token. Try again.';
-      case 'app-not-authorized':
-      case 'invalid-app-credential':
-        return 'This app is not authorized for Firebase Phone Authentication.';
     }
   }
   return 'Firebase phone verification failed. Please try again.';
