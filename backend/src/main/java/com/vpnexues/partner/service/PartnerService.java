@@ -88,10 +88,12 @@ public class PartnerService {
 
     public Map<String, Object> setOnline(Dtos.OnlineBody b) {
         boolean online = Boolean.TRUE.equals(b.online());
-        Map<String, Object> p = db.one("SELECT status FROM partners WHERE id = ?", current.partnerId());
+        Map<String, Object> p = db.one("SELECT status::text AS status, kyc_status::text AS kyc_status " +
+                "FROM partners WHERE id = ?", current.partnerId());
         if (p == null) throw ApiException.notFound("Partner");
-        if (online && !"active".equals(String.valueOf(p.get("status")))) {
-            throw ApiException.forbidden("NOT_ACTIVE", "Finish verification before going online");
+        if (online && (!"active".equals(String.valueOf(p.get("status")))
+                || !"verified".equals(String.valueOf(p.get("kycStatus"))))) {
+            throw ApiException.forbidden("NOT_ELIGIBLE", "Complete account and identity verification before going online");
         }
         db.update("UPDATE partners SET is_online = ?, last_online_at = CASE WHEN ? THEN now() ELSE last_online_at END WHERE id = ?",
                 online, online, current.partnerId());

@@ -15,6 +15,7 @@ import java.util.Date;
 public class JwtService {
     private final SecretKey key;
     private final long accessTtlSeconds;
+    private static final long ADMIN_TTL_SECONDS = 3600;
 
     public JwtService(AppProperties props) {
         byte[] raw = props.jwtSecret().getBytes(StandardCharsets.UTF_8);
@@ -47,9 +48,13 @@ public class JwtService {
                 .claim("typ", "admin")
                 .claim("role", role)
                 .issuedAt(now)
-                .expiration(new Date(now.getTime() + 8 * 3600 * 1000))
+                .expiration(new Date(now.getTime() + ADMIN_TTL_SECONDS * 1000))
                 .signWith(key)
                 .compact();
+    }
+
+    public long adminTtlSeconds() {
+        return ADMIN_TTL_SECONDS;
     }
 
     public Claims parse(String token) {

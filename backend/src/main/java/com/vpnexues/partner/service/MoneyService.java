@@ -188,7 +188,13 @@ public class MoneyService {
         if (existing != null) return existing;
 
         return db.inTx(() -> {
-            db.query("SELECT 1 FROM partners WHERE id = ? FOR UPDATE", pid);
+            Map<String, Object> partner = db.one("SELECT status::text AS status, kyc_status::text AS kyc_status " +
+                    "FROM partners WHERE id = ? FOR UPDATE", pid);
+            if (partner == null) throw ApiException.unauthorized("Partner account is unavailable");
+            if (!"active".equals(String.valueOf(partner.get("status")))
+                    || !"verified".equals(String.valueOf(partner.get("kycStatus")))) {
+                throw ApiException.forbidden("PARTNER_NOT_ELIGIBLE", "Complete account and identity verification before requesting a payout");
+            }
             Map<String, Object> method = b.payoutMethodId() != null
                     ? db.one("SELECT id FROM payout_methods WHERE id = ? AND partner_id = ? AND deleted_at IS NULL AND verification = 'verified'",
                     b.payoutMethodId(), pid)

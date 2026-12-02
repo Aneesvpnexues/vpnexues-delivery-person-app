@@ -96,6 +96,13 @@ public class OrderService {
     }
 
     private Map<String, Object> myOrder(String id, String pid) {
+        Map<String, Object> partner = db.one("SELECT status::text AS status, kyc_status::text AS kyc_status " +
+                "FROM partners WHERE id = ?", pid);
+        if (partner == null) throw ApiException.unauthorized("Partner account is unavailable");
+        if (!"active".equals(String.valueOf(partner.get("status")))
+                || !"verified".equals(String.valueOf(partner.get("kycStatus")))) {
+            throw ApiException.forbidden("PARTNER_NOT_ELIGIBLE", "Complete account and identity verification before handling deliveries");
+        }
         Map<String, Object> o = db.one("SELECT * FROM orders WHERE id = ? AND partner_id = ? FOR UPDATE", id, pid);
         if (o == null) throw ApiException.notFound("Order");
         return o;

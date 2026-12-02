@@ -64,7 +64,17 @@ public class DataSeeder implements ApplicationRunner {
     }
 
     private void seedDemoPartner() {
-        if (db.one("SELECT id FROM partners WHERE phone = '+919876543210'") != null) return;
+        Map<String, Object> existing = db.one(
+                "SELECT id FROM partners WHERE phone = '+919876543210'");
+        if (existing != null) {
+            // Local demo data survives database restarts. Keep its documented
+            // password in sync so an earlier manual password change cannot
+            // make the local demo login appear broken.
+            db.update("UPDATE partners SET password_hash = ?, status = 'active', kyc_status = 'verified', is_online = false WHERE id = ?",
+                    encoder.encode("Demo@12345"), existing.get("id"));
+            log.info("Refreshed local demo partner credentials for {}", "+919876543210");
+            return;
+        }
         Map<String, Object> city = db.one("SELECT id FROM cities WHERE name = 'Chennai'");
         if (city == null) return;
         Map<String, Object> hub = db.one("SELECT id FROM hubs WHERE city_id = ? ORDER BY name LIMIT 1", city.get("id"));
