@@ -20,4 +20,10 @@ class AuthServicePhoneNumberTest {
     void rejectsInvalidInternationalNumber() {
         assertThrows(ApiException.class, () -> AuthService.normalizePhone("+1 123"));
     }
+
+    @Test
+    void temporarilyAcceptsConfiguredFirebaseTestNumber() {
+        assertEquals("+913005557897", AuthService.normalizePhone("3005557897"));
+        assertEquals("+913005557897", AuthService.normalizePhone("+91 300 555 7897"));
+    }
 }

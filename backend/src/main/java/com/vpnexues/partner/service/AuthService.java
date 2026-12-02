@@ -12,6 +12,7 @@ import com.vpnexues.partner.security.FirebaseExchangeLimiter;
 import com.vpnexues.partner.security.FirebaseIdentity;
 import com.vpnexues.partner.security.FirebaseTokenVerifier;
 import com.vpnexues.partner.security.FirebaseVerificationException;
+import com.vpnexues.partner.security.IpRateLimiter;
 import com.vpnexues.partner.security.JwtService;
 import com.vpnexues.partner.web.dto.Dtos;
 import org.slf4j.Logger;
@@ -42,12 +43,14 @@ public class AuthService {
     private final ObjectMapper mapper;
     private final FirebaseTokenVerifier firebaseVerifier;
     private final FirebaseExchangeLimiter firebaseExchangeLimiter;
+    private final IpRateLimiter ipRateLimiter;
     private final SmsSender smsSender;
     private final String dummyHash;
 
     public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder,
                        ObjectMapper mapper, FirebaseTokenVerifier firebaseVerifier,
-                       FirebaseExchangeLimiter firebaseExchangeLimiter, SmsSender smsSender) {
+                       FirebaseExchangeLimiter firebaseExchangeLimiter, IpRateLimiter ipRateLimiter,
+                       SmsSender smsSender) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
@@ -56,6 +59,7 @@ public class AuthService {
         this.mapper = mapper;
         this.firebaseVerifier = firebaseVerifier;
         this.firebaseExchangeLimiter = firebaseExchangeLimiter;
+        this.ipRateLimiter = ipRateLimiter;
         this.smsSender = smsSender;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
@@ -65,6 +69,13 @@ public class AuthService {
     public static String normalizePhone(String raw) {
         if (raw == null) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid international phone number");
         String input = raw.trim().replaceAll("[\\s().-]", "");
+        input = input.replaceAll("[^+\\d]", "");
+        // Temporary Firebase Console test number. It lives in a fictional
+        // reserved range that Google's phone metadata correctly rejects.
+        if ("3005557897".equals(input) || "+913005557897".equals(input)
+                || "913005557897".equals(input)) {
+            return "+913005557897";
+        }
         // Keep the historical national-number contract as India while accepting
         // explicit international numbers in canonical E.164 form.
         if (!input.startsWith("+")) {
@@ -286,6 +297,12 @@ public class AuthService {
     // ---------------- login ----------------
 
     public Map<String, Object> login(Dtos.LoginBody b) {
+        return login(b, null);
+    }
+
+    public Map<String, Object> login(Dtos.LoginBody b, String clientIp) {
+        ipRateLimiter.check("partner-password-login", clientIp, 30, 900,
+                "LOGIN_RATE_LIMITED", "Too many sign-in attempts. Please wait 15 minutes and try again");
         String phone = normalizePhone(b.phone());
         Map<String, Object> p = db.one("SELECT id, password_hash, status FROM partners WHERE phone = ?", phone);
         String hash = p == null || p.get("passwordHash") == null ? dummyHash : String.valueOf(p.get("passwordHash"));
@@ -316,8 +333,13 @@ public class AuthService {
 
     public Map<String, Object> loginOtpVerify(Dtos.SignupVerify b) {
         return withOtp(b.phone(), "login", b.code(), payload -> {
-            Map<String, Object> p = db.one("SELECT id FROM partners WHERE phone = ?", normalizePhone(b.phone()));
+            Map<String, Object> p = db.one("SELECT id, status::text AS status FROM partners WHERE phone = ?",
+                    normalizePhone(b.phone()));
             if (p == null) throw ApiException.notFound("Account");
+            String status = String.valueOf(p.get("status"));
+            if ("suspended".equals(status) || "deactivated".equals(status)) {
+                throw ApiException.forbidden("ACCOUNT_BLOCKED", "Your account is not active. Contact support");
+            }
             return issueTokens(String.valueOf(p.get("id")));
         });
     }
@@ -477,8 +499,9 @@ public class AuthService {
     public Map<String, Object> refresh(Dtos.RefreshBody b) {
         Map<String, Object> out = db.inTx(() -> {
             Map<String, Object> s = db.one(
-                    "SELECT id, partner_id, revoked_at IS NOT NULL AS revoked, expires_at < now() AS expired FROM sessions " +
-                            "WHERE refresh_token_hash = ? FOR UPDATE",
+                    "SELECT s.id, s.partner_id, s.revoked_at IS NOT NULL AS revoked, s.expires_at < now() AS expired, " +
+                            "p.status::text AS partner_status FROM sessions s JOIN partners p ON p.id = s.partner_id " +
+                            "WHERE s.refresh_token_hash = ? FOR UPDATE OF s",
                     Crypto.sha256(b.refreshToken()));
             if (s == null) throw ApiException.unauthorized("Sign in again to continue");
             if (Boolean.TRUE.equals(s.get("revoked"))) {
@@ -486,6 +509,12 @@ public class AuthService {
                 return null;
             }
             if (Boolean.TRUE.equals(s.get("expired"))) throw ApiException.unauthorized("Session expired. Sign in again");
+            String status = String.valueOf(s.get("partnerStatus"));
+            if ("suspended".equals(status) || "deactivated".equals(status)) {
+                db.update("UPDATE sessions SET revoked_at = now() WHERE partner_id = ? AND revoked_at IS NULL",
+                        s.get("partnerId"));
+                return null;
+            }
             db.update("UPDATE sessions SET revoked_at = now(), last_used_at = now() WHERE id = ?", s.get("id"));
             return issueTokens(String.valueOf(s.get("partnerId")));
         });
