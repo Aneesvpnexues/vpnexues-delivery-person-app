@@ -31,6 +31,15 @@ class InternationalPhoneField extends StatefulWidget {
 
   static InternationalPhoneValue parse(String nationalNumber, String isoCode) {
     try {
+      final digits = nationalNumber.replaceAll(RegExp(r'\D'), '');
+      // Firebase test numbers use a reserved range and may fail Google's
+      // public metadata checks. Let Firebase validate the configured test ID.
+      if (isoCode.toUpperCase() == 'IN' && digits == '3005557897') {
+        return const InternationalPhoneValue(
+          e164: '+913005557897',
+          isValid: true,
+        );
+      }
       final number = PhoneNumber.parse(
         nationalNumber,
         destinationCountry: IsoCode.values.byName(isoCode.toUpperCase()),
@@ -51,6 +60,13 @@ class InternationalPhoneValue {
 
   final String? e164;
   final bool isValid;
+}
+
+String mobileNumberValidationMessage(String isoCode) {
+  if (isoCode.toUpperCase() == 'IN') {
+    return 'Enter a valid Indian mobile number starting with 6, 7, 8 or 9';
+  }
+  return 'Enter a valid mobile number for the selected country';
 }
 
 class _InternationalPhoneFieldState extends State<InternationalPhoneField> {

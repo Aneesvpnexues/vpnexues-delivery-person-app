@@ -17,9 +17,10 @@ Duration _motion(BuildContext context, int milliseconds) =>
     : Duration(milliseconds: milliseconds);
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.state});
+  const LoginScreen({super.key, required this.state, this.initialPhoneNumber});
 
   final AppState state;
+  final String? initialPhoneNumber;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -49,6 +50,16 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+    final initialPhone = widget.initialPhoneNumber;
+    if (initialPhone != null && initialPhone.isNotEmpty) {
+      final digits = initialPhone.replaceAll(RegExp(r'\D'), '');
+      _mobile.text = digits.startsWith('91') && digits.length == 12
+          ? digits.substring(2)
+          : digits;
+      final value = InternationalPhoneField.parse(_mobile.text, 'IN');
+      _phoneE164 = value.e164;
+      _phoneValid = value.isValid;
+    }
     _intro = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 780),
@@ -168,7 +179,7 @@ class _LoginScreenState extends State<LoginScreen>
     });
     final phone = _phoneE164;
     if (!_phoneValid || phone == null) {
-      final message = 'Enter a valid mobile number for the selected country';
+      final message = mobileNumberValidationMessage('IN');
       setState(() => _mobileError = message);
       showToast(context, message);
       return;
@@ -202,9 +213,19 @@ class _LoginScreenState extends State<LoginScreen>
       }
     } catch (e) {
       if (!mounted) return;
-      final message = e is ApiException ? e.message : 'Could not log you in';
+      final message = e is ApiException
+          ? switch (e.code) {
+              'BAD_CREDENTIALS' => 'Phone number or password is incorrect.',
+              'LOGIN_RATE_LIMITED' =>
+                'Too many sign-in attempts. Please wait 15 minutes and try again.',
+              'ACCOUNT_BLOCKED' =>
+                'This partner account is not active. Contact support.',
+              'NETWORK' =>
+                'Cannot reach the server. Check that the app API is running.',
+              _ => e.message,
+            }
+          : 'Could not log you in. Please try again.';
       setState(() => _formError = message);
-      showToast(context, message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

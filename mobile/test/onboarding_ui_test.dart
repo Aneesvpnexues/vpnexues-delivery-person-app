@@ -343,7 +343,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('mobile-error')), findsOneWidget);
     expect(
-      find.text('Enter a valid mobile number for the selected country'),
+      find.text('Enter a valid Indian mobile number starting with 6, 7, 8 or 9'),
       findsWidgets,
     );
 

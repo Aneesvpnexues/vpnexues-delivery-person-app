@@ -202,11 +202,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> login(String phone, String password) async {
+    final res = await api.post(
+      '/v1/auth/login',
+      body: {'phone': phone, 'password': password},
+    );
     try {
-      final res = await api.post(
-        '/v1/auth/login',
-        body: {'phone': phone, 'password': password},
-      );
       await api.setTokens(Map<String, dynamic>.from(res as Map));
       _clearSessionState();
       await loadMe();

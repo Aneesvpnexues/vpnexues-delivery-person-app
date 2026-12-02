@@ -25,6 +25,23 @@ void main() {
     expect(InternationalPhoneField.parse('2025550123', 'ZZ').isValid, isFalse);
   });
 
+  test('temporarily allows the configured Firebase India test number', () {
+    final result = InternationalPhoneField.parse('3005557897', 'IN');
+    expect(result.isValid, isTrue);
+    expect(result.e164, '+913005557897');
+  });
+
+  test('explains Indian mobile number prefix requirements', () {
+    expect(
+      mobileNumberValidationMessage('IN'),
+      'Enter a valid Indian mobile number starting with 6, 7, 8 or 9',
+    );
+    expect(
+      mobileNumberValidationMessage('LK'),
+      'Enter a valid mobile number for the selected country',
+    );
+  });
+
   testWidgets('emits normalized value as the user types', (tester) async {
     final controller = TextEditingController();
     InternationalPhoneValue? value;
