@@ -355,7 +355,10 @@ class BackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    // Tolerate contexts without an AppLocalizations ancestor (e.g. standalone
+    // widgets/tests); fall back to a plain "Step X of 5" label.
+    final AppLocalizations? l =
+        Localizations.of<AppLocalizations>(context, AppLocalizations);
     return Stack(
       children: [
         Positioned(
@@ -377,7 +380,7 @@ class BackBar extends StatelessWidget {
         if (title != null)
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
-          DTxt(l.stepOf5(step!), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
         if (right != null) right!,
       ],
     );

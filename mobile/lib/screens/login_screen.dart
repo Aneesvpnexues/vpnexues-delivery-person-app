@@ -101,11 +101,12 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       if (_tab == 'password') {
-        // Dev mode: log in locally without calling the server.
-        await widget.state.loginLocally(phone);
-        await widget.state.saveLoginPhone(phone);
-        if (!mounted) return;
-        Navigator.of(context).popUntil((r) => r.isFirst);
+        await widget.state.login(phone, _password.text.trim());
+await widget.state.saveLoginPhone(phone);
+
+if (!mounted) return;
+
+Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
         // Dev mode: go straight to the OTP screen without calling the server.
         await widget.state.saveLoginPhone(phone);
@@ -276,7 +277,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT…'
+                                  ? 'PLEASE WAITΓÇª'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),
@@ -709,7 +710,7 @@ class _LoginScreenState extends State<LoginScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: '10-digit number',
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,

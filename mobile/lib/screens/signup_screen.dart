@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
@@ -48,8 +51,9 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _pickCity = false;
 
   String _vehicle = 'Motorbike';
-  String _selectedCountryCode = '+91';
-  String _selectedCountryIso = 'IN';
+  // Sri Lanka is the default country.
+  String _selectedCountryCode = '+94';
+  String _selectedCountryIso = 'LK';
   bool _agree = true;
   bool _busy = false;
   bool _submittedOnce = false;
@@ -140,8 +144,8 @@ class _SignupScreenState extends State<SignupScreen> {
     if (draft.isEmpty) return;
 
     _name.text = draft['fullName']?.toString() ?? '';
-    _selectedCountryCode = draft['countryCode']?.toString() ?? '+91';
-    _selectedCountryIso = draft['countryIso']?.toString() ?? 'IN';
+    _selectedCountryCode = draft['countryCode']?.toString() ?? '+94';
+    _selectedCountryIso = draft['countryIso']?.toString() ?? 'LK';
     final savedPhone = draft['phone']?.toString() ?? '';
     _mobile.text = savedPhone.startsWith(_selectedCountryCode)
         ? savedPhone.substring(_selectedCountryCode.length).replaceAll(RegExp(r'\D'), '')
@@ -238,18 +242,21 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> _sendOtp() async {
     FocusScope.of(context).unfocus();
-    if (!_submittedOnce) {
-      setState(() => _submittedOnce = true);
-    }
+    if (!_submittedOnce) setState(() => _submittedOnce = true);
 
     final name = _name.text.trim();
-    final phoneNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    var phoneNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    // Most country calling codes expect the national trunk prefix to be omitted
+    // when constructing an E.164 number (for example, +94 77..., not +94 077...).
+    if (phoneNumber.startsWith('0')) {
+      phoneNumber = phoneNumber.substring(1);
+    }
     final phone = '$_selectedCountryCode$phoneNumber';
     final city = _cityCtl.text.trim();
 
     if (name.length < 2) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your full name as on Aadhaar');
+      showToast(context, 'Enter your full name');
       return;
     }
 
@@ -266,6 +273,12 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
+    if (_cityId == null) {
+      HapticFeedback.lightImpact();
+      showToast(context, 'Please select a city from the available city list');
+      return;
+    }
+
     if (!_agree) {
       HapticFeedback.lightImpact();
       showToast(context, 'Please accept the partner terms to continue');
@@ -275,42 +288,21 @@ class _SignupScreenState extends State<SignupScreen> {
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
 
-    // Prefer the real sign-up endpoint so the backend owns the OTP. When the
-    // server cannot be reached (local / offline builds) fall back to the
-    // locally stored draft and the development code.
-    var serverCode = AppState.devOtpCode;
-    var usedBackend = false;
-    if (_cityId != null) {
-      try {
-        final res = await widget.state.signupStart(
-          fullName: name,
-          phone: phone,
-          cityId: _cityId!,
-          vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-          referralCode: _ref.text.trim(),
-        );
-        usedBackend = true;
-        final code = res['devCode']?.toString();
-        serverCode = (code == null || code.isEmpty)
-            ? AppState.devOtpCode
-            : code;
-      } catch (e) {
-        debugPrint('signupStart failed, falling back to local draft: $e');
-      }
-    }
-
     try {
       await widget.state.saveSignupDraft({
         'fullName': name,
         'phone': phoneNumber,
+        'phoneE164': phone,
         'countryCode': _selectedCountryCode,
         'countryIso': _selectedCountryIso,
         'cityId': _cityId,
         'cityName': city,
         'vehicleType': vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
         'referralCode': _ref.text.trim(),
+        'acceptedTerms': _agree,
       });
 
+      final verification = await _requestFirebaseOtp(phone);
       if (!mounted) return;
 
       Navigator.of(context).push(
@@ -319,31 +311,66 @@ class _SignupScreenState extends State<SignupScreen> {
             state: widget.state,
             phone: phone,
             purpose: 'signup',
-            devCode: usedBackend ? serverCode : AppState.devOtpCode,
-            onResend: () async {
-              if (_cityId == null) {
-                return {'devCode': AppState.devOtpCode};
-              }
-              try {
-                return await widget.state.signupStart(
-                  fullName: name,
-                  phone: phone,
-                  cityId: _cityId!,
-                  vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-                  referralCode: _ref.text.trim(),
-                );
-              } catch (_) {
-                return {'devCode': AppState.devOtpCode};
-              }
-            },
+            verificationId: verification.$1,
+            resendToken: verification.$2,
           ),
         ),
       );
-    } catch (_) {
+    } on FirebaseAuthException catch (e) {
       if (!mounted) return;
-      showToast(context, 'Could not save signup information');
+      debugPrint('Firebase phone verification failed: ${e.code} ${e.message}');
+      showToast(context, _firebaseErrorMessage(e));
+    } catch (e) {
+      if (!mounted) return;
+      debugPrint('Signup OTP request failed: $e');
+      showToast(context, 'Could not send the verification code. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<(String, int?)> _requestFirebaseOtp(
+    String phone, {
+    int? forceResendingToken,
+  }) async {
+    final completer = Completer<(String, int?)>();
+
+    await FirebaseAuth.instance.verifyPhoneNumber(
+      phoneNumber: phone,
+      timeout: const Duration(seconds: 60),
+      forceResendingToken: forceResendingToken,
+      verificationCompleted: (PhoneAuthCredential credential) {
+        // Keep manual code entry available. Firebase may also auto-verify on
+        // supported Android devices; the user can still continue via the code.
+      },
+      verificationFailed: (FirebaseAuthException error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      },
+      codeSent: (String verificationId, int? resendToken) {
+        if (!completer.isCompleted) {
+          completer.complete((verificationId, resendToken));
+        }
+      },
+      codeAutoRetrievalTimeout: (String verificationId) {
+        // The current verification ID remains valid for manual SMS entry.
+      },
+    );
+
+    return completer.future;
+  }
+
+  String _firebaseErrorMessage(FirebaseAuthException error) {
+    switch (error.code) {
+      case 'invalid-phone-number':
+        return 'Please enter a valid mobile number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please try again later.';
+      case 'quota-exceeded':
+        return 'SMS verification limit reached. Please try again later.';
+      case 'app-not-authorized':
+        return 'This app is not authorised for Firebase phone verification.';
+      default:
+        return error.message ?? 'Unable to send the verification code.';
     }
   }
 
@@ -467,7 +494,7 @@ class _SignupScreenState extends State<SignupScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _SignupPrimaryButton(
-                              label: _busy ? 'SENDING…' : 'SEND OTP',
+                              label: _busy ? 'SENDINGΓÇª' : 'SEND OTP',
                               busy: _busy,
                               onTap: _busy ? null : _sendOtp,
                             ),
@@ -585,7 +612,7 @@ class _SignupScreenState extends State<SignupScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Full name (as on Aadhaar)',
+          'Full name',
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
@@ -629,7 +656,7 @@ class _SignupScreenState extends State<SignupScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'As printed on your Aadhaar',
+              hintText: 'Enter your full legal name',
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -686,7 +713,8 @@ class _SignupScreenState extends State<SignupScreen> {
                 width: 82,
                 child: CountryCodePicker(
                   initialSelection: _selectedCountryIso,
-                  favorite: const ['+91', '+94', '+1', '+44'],
+                  countryFilter: const ['LK', 'IN', 'SG', 'MY', 'AE'],
+                  favorite: const ['+94', '+91', '+65', '+60', '+971'],
                   showCountryOnly: false,
                   showOnlyCountryWhenClosed: false,
                   showFlag: true,
@@ -734,29 +762,17 @@ class _SignupScreenState extends State<SignupScreen> {
                     );
                   },
                   onChanged: (country) {
-                    final newCode = country.dialCode ?? '+91';
-                    final newIso = country.code ?? 'IN';
+                    final newCode = country.dialCode ?? '+94';
+                    final newIso = country.code ?? 'LK';
+
                     setState(() {
                       _selectedCountryCode = newCode;
                       _selectedCountryIso = newIso;
-
-                      // Keep the entered number when changing countries, but
-                      // trim excess digits if the new calling code leaves
-                      // fewer digits available under the international limit.
-                      final currentDigits =
-                          _mobile.text.replaceAll(RegExp(r'\\D'), '');
-                      final maxDigits = (15 -
-                              newCode.replaceAll(RegExp(r'\\D'), '').length)
-                          .clamp(1, 15)
-                          .toInt();
-                      if (currentDigits.length > maxDigits) {
-                        _mobile.text = currentDigits.substring(0, maxDigits);
-                        _mobile.selection = TextSelection.collapsed(
-                          offset: _mobile.text.length,
-                        );
-                      }
+                      // Clear the number when the selected country changes.
+                      _mobile.clear();
                       if (_submittedOnce) _submittedOnce = false;
                     });
+
                     HapticFeedback.selectionClick();
                   },
                   dialogSize: Size(
@@ -871,7 +887,7 @@ class _SignupScreenState extends State<SignupScreen> {
         if (hasError) ...[
           const SizedBox(height: 4),
           const Text(
-            'Enter a valid mobile number with 8–15 digits including the country code.',
+            'Enter a valid mobile number with 8ΓÇô15 digits including the country code.',
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 11,
@@ -1018,7 +1034,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 children: [
                   const Expanded(
                     child: Text(
-                      "Couldn't refresh cities — using the saved list.",
+                      "Couldn't refresh cities ΓÇö using the saved list.",
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
@@ -1047,7 +1063,7 @@ class _SignupScreenState extends State<SignupScreen> {
             const Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'Loading cities…',
+                'Loading citiesΓÇª',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,

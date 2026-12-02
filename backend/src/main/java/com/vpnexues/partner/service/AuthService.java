@@ -10,6 +10,9 @@ import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.security.CurrentUser;
 import com.vpnexues.partner.security.JwtService;
 import com.vpnexues.partner.web.dto.Dtos;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseAuthException;
+import com.google.firebase.auth.FirebaseToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,28 +36,40 @@ public class AuthService {
     private final AppProperties props;
     private final PasswordEncoder encoder;
     private final ObjectMapper mapper;
+    private final FirebaseAuth firebaseAuth;
     private final String dummyHash;
 
-    public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props, PasswordEncoder encoder, ObjectMapper mapper) {
+    public AuthService(Db db, JwtService jwt, CurrentUser current, AppProperties props,
+                       PasswordEncoder encoder, ObjectMapper mapper, FirebaseAuth firebaseAuth) {
         this.db = db;
         this.jwt = jwt;
         this.current = current;
         this.props = props;
         this.encoder = encoder;
         this.mapper = mapper;
+        this.firebaseAuth = firebaseAuth;
         this.dummyHash = encoder.encode("timing-equaliser");
     }
 
     // ---------------- helpers ----------------
 
     public static String normalizePhone(String raw) {
-        if (raw == null) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid 10-digit Indian mobile number");
-        String s = raw.replaceAll("[\\s-]", "");
-        s = s.replaceFirst("^(\\+91|91|0)(?=\\d{10}$)", "");
-        if (!s.matches("^[6-9]\\d{9}$")) {
-            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid 10-digit Indian mobile number");
+        if (raw == null) {
+            throw ApiException.badRequest(
+                    "INVALID_PHONE",
+                    "Enter a valid international phone number with country code"
+            );
         }
-        return "+91" + s;
+
+        String phone = raw.replaceAll("[\\s-]", "");
+        if (!phone.matches("^\\+[1-9]\\d{7,14}$")) {
+            throw ApiException.badRequest(
+                    "INVALID_PHONE",
+                    "Enter a valid international phone number with country code"
+            );
+        }
+
+        return phone;
     }
 
     public static void validatePassword(String pw) {
@@ -146,6 +161,95 @@ public class AuthService {
     }
 
     // ---------------- sign-up ----------------
+
+    /**
+     * Completes partner registration after Firebase Phone Authentication has
+     * verified the user's phone number in the Flutter application.
+     */
+    public Map<String, Object> firebaseSignup(Dtos.FirebaseSignup b) {
+        final FirebaseToken decoded;
+        try {
+            decoded = firebaseAuth.verifyIdToken(b.idToken());
+        } catch (FirebaseAuthException | IllegalArgumentException e) {
+            log.warn("Firebase ID token verification failed: {}", e.getMessage());
+            throw ApiException.unauthorized("Invalid or expired Firebase verification token");
+        }
+
+        // Require a Firebase phone-auth sign-in, not merely an arbitrary ID token.
+        Object firebaseClaim = decoded.getClaims().get("firebase");
+        if (!(firebaseClaim instanceof Map<?, ?> firebaseDetails)
+                || !"phone".equals(firebaseDetails.get("sign_in_provider"))) {
+            throw ApiException.unauthorized("Please verify your phone number using Firebase Phone Authentication");
+        }
+
+        Object phoneClaim = decoded.getClaims().get("phone_number");
+        if (!(phoneClaim instanceof String verifiedPhoneValue) || verifiedPhoneValue.isBlank()) {
+            throw ApiException.unauthorized("Firebase token does not contain a verified phone number");
+        }
+
+        String verifiedPhone = normalizePhone(verifiedPhoneValue);
+        String submittedPhone = normalizePhone(b.phone());
+        if (!verifiedPhone.equals(submittedPhone)) {
+            throw ApiException.unauthorized("Verified phone number does not match registration phone number");
+        }
+
+        String fullName = b.fullName().trim();
+        if (fullName.length() < 2 || fullName.length() > 80) {
+            throw ApiException.badRequest("INVALID_NAME", "Enter your full name");
+        }
+        if (!VEHICLES.contains(b.vehicleType())) {
+            throw ApiException.badRequest("INVALID_VEHICLE", "Choose a valid vehicle type");
+        }
+        if (!Boolean.TRUE.equals(b.acceptedTerms())) {
+            throw ApiException.badRequest("TERMS_REQUIRED", "You must accept the partner terms");
+        }
+
+        // Perform the duplicate check and account creation in one transaction.
+        return db.inTx(() -> {
+            if (db.one("SELECT 1 FROM partners WHERE phone = ?", verifiedPhone) != null) {
+                throw ApiException.conflict("PHONE_TAKEN", "This number already has an account. Log in instead");
+            }
+
+            if (db.one("SELECT 1 FROM cities WHERE id = ? AND is_active", b.cityId()) == null) {
+                throw ApiException.badRequest("CITY_UNAVAILABLE", "We are not in this city yet");
+            }
+
+            String referralCode = b.referralCode() == null ? null : b.referralCode().trim();
+            String referredById = null;
+            if (referralCode != null && !referralCode.isBlank()) {
+                Map<String, Object> referrer = db.one(
+                        "SELECT id FROM partners WHERE upper(referral_code) = upper(?)", referralCode);
+                if (referrer != null) {
+                    referredById = String.valueOf(referrer.get("id"));
+                }
+            }
+
+            Map<String, Object> hub = db.one(
+                    "SELECT id FROM hubs WHERE city_id = ? AND is_active ORDER BY created_at LIMIT 1",
+                    b.cityId());
+            String hubId = hub == null ? null : String.valueOf(hub.get("id"));
+
+            String letters = fullName.replaceAll("[^A-Za-z]", "");
+            if (letters.length() < 2) letters = "VPNP";
+            String referral = letters.substring(0, Math.min(4, letters.length())).toUpperCase()
+                    + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+
+            Map<String, Object> partner = db.one(
+                    "INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, city_id, hub_id, vehicle_type, referral_code, referred_by_id) "
+                            + "VALUES ('VPN-P-' || nextval('partner_code_seq'), ?, ?, now(), ?, ?, ?::vehicle_type, ?, ?) "
+                            + "RETURNING id, partner_code",
+                    fullName, verifiedPhone, b.cityId(), hubId, b.vehicleType(), referral, referredById);
+
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?)", partner.get("id"));
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("partnerId", partner.get("id"));
+            out.put("partnerCode", partner.get("partnerCode"));
+            out.putAll(issueTokens(String.valueOf(partner.get("id"))));
+            out.put("next", "set_password");
+            return out;
+        });
+    }
 
     public Map<String, Object> signupStart(Dtos.SignupStart b) {
         String fullName = b.fullName().trim();

@@ -48,3 +48,6 @@ app.*.map.json
 .widget_preview/
 
 dist/
+
+# Firebase Android config (keep local, never commit)
+android/app/google-services.json

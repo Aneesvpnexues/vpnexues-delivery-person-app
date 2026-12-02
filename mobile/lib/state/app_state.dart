@@ -62,7 +62,7 @@ class AppState extends ChangeNotifier {
       'fileName': fileName,
       'numberMasked': number == null || number.trim().isEmpty
           ? ''
-          : '•••• ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
+          : 'ΓÇóΓÇóΓÇóΓÇó ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
       'validUntil': validUntil?.toIso8601String(),
       'consent': consent,
       'submittedAt': DateTime.now().toIso8601String(),
@@ -582,9 +582,9 @@ class AppState extends ChangeNotifier {
       await loadMe();
       return;
     } on ApiException catch (e) {
-      // The server answered (wrong/expired code, rate limit, …): surface it.
+      // The server answered (wrong/expired code, rate limit, ΓÇª): surface it.
       if (e.status != 0) rethrow;
-      // status 0 = unreachable network → fall through to the dev bypass.
+      // status 0 = unreachable network ΓåÆ fall through to the dev bypass.
     }
 
     // Temporary dev bypass: accept the code and set a local session without
@@ -605,6 +605,45 @@ class AppState extends ChangeNotifier {
     };
     await api.saveLocalPartner(partner!);
     offline = true;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Creates a partner account after Firebase has verified the phone number.
+  /// The backend verifies the Firebase ID token and returns the app session.
+  Future<void> firebaseSignup({
+    required String idToken,
+  }) async {
+    final draft = signupDraft;
+    final cityId = int.tryParse(draft['cityId']?.toString() ?? '');
+    if (cityId == null) {
+      throw Exception('Please select a valid city from the city list.');
+    }
+
+    final phone = draft['phoneE164']?.toString() ??
+        '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
+    if (!phone.startsWith('+')) {
+      throw Exception('The signup phone number is not in international format.');
+    }
+
+    final response = await api.post(
+      '/v1/auth/signup/firebase',
+      auth: false,
+      body: {
+        'idToken': idToken,
+        'fullName': draft['fullName'],
+        'phone': phone,
+        'cityId': cityId,
+        'vehicleType': draft['vehicleType'],
+        'referralCode': (draft['referralCode']?.toString().trim().isEmpty ?? true)
+            ? null
+            : draft['referralCode'].toString().trim(),
+        'acceptedTerms': draft['acceptedTerms'] == true,
+      },
+    );
+
+    await api.setTokens(Map<String, dynamic>.from(response as Map));
+    offline = false;
+    await loadMe();
     if (!_disposed) notifyListeners();
   }
 
