@@ -1,9 +1,7 @@
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -43,9 +41,6 @@ class DocsScreen extends StatefulWidget {
 
   static String subFor(Map<String, dynamic>? d) {
     if (d == null) return 'Tap to upload';
-
-    // Frontend-only selections carry the picked file name instead of a
-    // backend submission timestamp.
     if (asString(d['fileName']).isNotEmpty) return asString(d['fileName']);
 
     if (asString(d['rejectionReason']).isNotEmpty) {
@@ -67,7 +62,7 @@ class DocsScreen extends StatefulWidget {
   static String _mon(DateTime d) =>
       const [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
       ][d.month - 1] +
       ' ${d.year}';
 
@@ -91,14 +86,10 @@ class _DocsScreenState extends State<DocsScreen> {
     [Color(0xFFFFF2BB), Color(0xFFFDE492)],
   ];
 
-  Map<String, dynamic>? _data;
-  bool _loading = true;
-
   @override
   void initState() {
     super.initState();
     widget.state.addListener(_onDocumentsChanged);
-    _load();
   }
 
   @override
@@ -111,423 +102,195 @@ class _DocsScreenState extends State<DocsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _load() async {
-    // Offline dev sessions keep their selections in AppState.localDocuments;
-    // there is no backend to fetch documents from.
-    if (widget.state.api.isLocalSession) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      return;
-    }
-
-    try {
-      final res = await widget.state.api.get('/v1/documents');
-      if (!mounted) return;
-
-      setState(() {
-        _data = res is Map ? Map<String, dynamic>.from(res) : null;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() => _loading = false);
-      if (widget.state.localDocuments.isEmpty) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not load documents',
-        );
-      }
-    }
-  }
-
-  Future<void> _upload(
-    String type,
-    Map<String, dynamic>? existing,
-  ) async {
-    final saved = widget.state.getLocalDocument(type) ?? existing;
-    final ok = await Navigator.of(context).push<bool>(
+  Future<void> _upload(String type) async {
+    final existing = widget.state.getLocalDocument(type);
+    final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => DocumentUploadScreen(
           state: widget.state,
           type: type,
-          existing: saved,
+          existing: existing,
         ),
       ),
     );
 
-    if (ok == true && mounted) {
-      showToast(
-        context,
-        '${docLabel(type)} saved on this device session and submitted for review',
-      );
-      await _load();
-      await widget.state.loadMe();
+    if (saved == true && mounted) {
+      showToast(context, '${docLabel(type)} saved on this device session');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final docs = mapList(_data?['documents']);
-    final byType = <String, Map<String, dynamic>>{
-      for (final d in docs) asString(d['type']): d,
-    };
-
-    // Frontend-only selections overlay the backend response so the cards
-    // immediately reflect what was picked in this session (also offline).
+    final byType = <String, Map<String, dynamic>>{};
     for (final entry in widget.state.localDocuments.entries) {
       byType[entry.key] = entry.value;
     }
-
-    final attention = byType.values
-        .where(
-          (d) =>
-              asBool(d['expiringSoon']) ||
-              ['rejected', 'expired'].contains(asString(d['status'])),
-        )
-        .toList();
-
-    final apiMissing = stringList(_data?['missing'])
-        .where(
-          (t) =>
-              t != 'selfie' &&
-              !widget.state.localDocuments.containsKey(
-                AppState.documentTypeKey(t),
-              ),
-        )
-        .toList();
-    final sessionMissing = _grid
+    final attention = <Map<String, dynamic>>[];
+    final missing = _grid
         .map((item) => item.$1)
         .where((type) => !byType.containsKey(type))
         .toList();
-    final missing = <String>[
-      ...apiMissing,
-      for (final type in sessionMissing)
-        if (!apiMissing.contains(type)) type,
-    ];
 
-    final nextType = missing.isNotEmpty ? missing.first : 'aadhaar';
+    return DesignCanvas(
+      child: Stack(
+        children: [
+          const Backdrop(),
 
-    return Scaffold(
-      backgroundColor: C.bg,
-      body: SingleChildScrollView(
-        physics: const ClampingScrollPhysics(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(
-              context,
-              onAdd: () => _upload(nextType, byType[nextType]),
+          const BackBar(title: 'My documents'),
+
+          RoundBtn(
+            icon: LucideIcons.plus,
+            x: 344,
+            y: 41,
+            onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
+          ),
+
+          if (attention.isNotEmpty || missing.isNotEmpty) ...[
+            DBox(
+              x: 20,
+              y: 102,
+              w: 372,
+              h: 88,
+              r: 22,
+              bg: const Color(0xFFFFF5D9),
+              border: Border.all(
+                color: const Color(0xFFF0DC8C),
+              ),
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                28 + MediaQuery.of(context).padding.bottom,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Status / Attention banner
-                  _buildStatusBanner(
-                    attention: attention,
-                    missing: missing,
-                    byType: byType,
-                  ),
-                  const SizedBox(height: 18),
 
-                  // 2-column responsive document grid
-                  GridView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _grid.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: 0.82,
-                    ),
-                    itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Verification Dashboard card
-                  Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    child: InkWell(
-                      onTap: () => showToast(
-                        context,
-                        'Verification dashboard is coming soon',
-                      ),
-                      borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 15,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: C.line),
-                          boxShadow: sh(8, 20, .04),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEEF5DB),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              alignment: Alignment.center,
-                              child: const Icon(
-                                LucideIcons.layoutGrid,
-                                size: 20,
-                                color: C.green,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Verification dashboard',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.ink,
-                                    ),
-                                  ),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    'Status, expiry and renewals in one place',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12,
-                                      color: C.muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(
-                              LucideIcons.chevronRight,
-                              size: 16,
-                              color: Color(0xFF8A988F),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+            const Positioned(
+              left: 36,
+              top: 139,
+              child: Icon(
+                LucideIcons.alertTriangle,
+                size: 16,
+                color: Color(0xFF795109),
               ),
+            ),
+
+            DTxt(
+              attention.isNotEmpty
+                  ? '${docLabel(asString(attention.first['type']))} ${asString(attention.first['status']) == 'rejected' ? 'was not approved' : asString(attention.first['status']) == 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.'
+                  : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.',
+              x: 64,
+              y: 117,
+              w: 215,
+              s: 13.5,
+              lh: 19.5,
+              c: const Color(0xFF795109),
+              maxLines: 3,
+            ),
+
+            Positioned(
+              left: 287,
+              top: 126,
+              child: Btn(
+                w: 90,
+                h: 40,
+                fs: 13,
+                kind: BtnKind.yellow,
+                label: attention.isNotEmpty ? 'UPDATE' : 'UPLOAD',
+                onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
+              ),
+            ),
+          ] else ...[
+            DBox(
+              x: 20,
+              y: 102,
+              w: 372,
+              h: 88,
+              r: 22,
+              bg: const Color(0xFFEEF5DB),
+              border: Border.all(
+                color: const Color(0xFFDDEBC3),
+              ),
+            ),
+
+            const Positioned(
+              left: 36,
+              top: 139,
+              child: Icon(
+                LucideIcons.shieldCheck,
+                size: 16,
+                color: C.green,
+              ),
+            ),
+
+            DTxt(
+              missing.isNotEmpty
+                  ? '${missing.length} document${missing.length == 1 ? '' : 's'} still to add.'
+                  : 'All your documents have been selected.',
+              x: 64,
+              y: 125,
+              w: 300,
+              s: 13.5,
+              lh: 19.5,
+              c: C.green,
             ),
           ],
-        ),
-      ),
-    );
-  }
 
-  Widget _buildHeader(BuildContext context, {required VoidCallback onAdd}) {
-    final topPad = MediaQuery.of(context).padding.top;
+          for (var i = 0; i < _grid.length; i++)
+            _card(i, byType[_grid[i].$1]),
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
-      child: Container(
-        width: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF083F2A), Color(0xFF1F7945)],
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: 15,
-              top: 18,
-              width: 90,
-              height: 120,
-              child: Transform.rotate(
-                angle: 25 * math.pi / 180,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0x3878B43C),
-                    borderRadius: BorderRadius.circular(65),
-                  ),
-                ),
-              ),
+          // Verification Dashboard
+          // Adjusted position to prevent clipping at the bottom.
+          DBox(
+            x: 20,
+            y: 800,
+            w: 372,
+            h: 76,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+            onTap: () => showToast(
+              context,
+              'Verification dashboard is coming soon',
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 22),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 17),
               child: Row(
                 children: [
-                  Material(
-                    color: const Color(0x24FFFFFF),
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => Navigator.of(context).maybePop(),
-                      child: const SizedBox(
-                        width: 42,
-                        height: 42,
-                        child: Icon(
-                          LucideIcons.arrowLeft,
-                          size: 19,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
+                  const Tile(
+                    s: 44,
+                    icon: LucideIcons.layoutGrid,
+                    isize: 20,
                   ),
-                  const SizedBox(width: 14),
+
+                  const SizedBox(width: 15),
+
                   const Expanded(
-                    child: Text(
-                      'My documents',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Verification dashboard',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: C.ink,
+                          ),
+                        ),
+                        Text(
+                          'Status, expiry and renewals in one place',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            color: C.muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  // Material(
-                  //   color: const Color(0x24FFFFFF),
-                  //   shape: const CircleBorder(),
-                  //   child: InkWell(
-                  //     customBorder: const CircleBorder(),
-                  //     onTap: onAdd,
-                  //     child: const SizedBox(
-                  //       width: 42,
-                  //       height: 42,
-                  //       child: Icon(
-                  //         LucideIcons.plus,
-                  //         size: 19,
-                  //         color: Colors.white,
-                  //       ),
-                  //     ),
-                  //   ),
-                  // ),
+
+                  const Icon(
+                    LucideIcons.chevronRight,
+                    size: 16,
+                    color: Color(0xFF8A988F),
+                  ),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatusBanner({
-    required List attention,
-    required List<String> missing,
-    required Map<String, Map<String, dynamic>> byType,
-  }) {
-    if (attention.isNotEmpty || missing.isNotEmpty) {
-      final hasAttention = attention.isNotEmpty;
-      final targetType =
-          hasAttention ? asString(attention.first['type']) : missing.first;
-      final message = hasAttention
-          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected' ? 'was not approved' : asString(attention.first['status']) == 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.'
-          : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.';
-
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFF5D9),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0xFFF0DC8C)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const Icon(
-              LucideIcons.alertTriangle,
-              size: 18,
-              color: Color(0xFF795109),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  height: 19 / 13,
-                  color: Color(0xFF795109),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            ElevatedButton(
-              onPressed: () => _upload(targetType, byType[targetType]),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: C.yellow,
-                foregroundColor: const Color(0xFF3A3E34),
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                minimumSize: const Size(0, 38),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              child: Text(
-                hasAttention ? 'UPDATE' : 'UPLOAD',
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEEF5DB),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFDDEBC3)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            LucideIcons.shieldCheck,
-            size: 18,
-            color: C.green,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              _loading
-                  ? 'Loading your documents…'
-                  : 'All your documents are up to date.',
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: C.green,
               ),
             ),
           ),
@@ -541,18 +304,25 @@ class _DocsScreenState extends State<DocsScreen> {
     final tone = _thumbs[_grid[i].$2];
     final p = DocsScreen.pillFor(d);
 
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(24),
-      child: InkWell(
-        onTap: () => _upload(type, d),
-        borderRadius: BorderRadius.circular(24),
+    final x = 20 + (i % 2) * 192.0;
+    final y = 204 + (i ~/ 2) * 201.0;
+
+    return Positioned(
+      left: x,
+      top: y,
+      width: 180,
+      height: 188,
+      child: GestureDetector(
+        onTap: () => _upload(type),
         child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
+            color: Colors.white,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: p.$2 == pillWarn.bg ? const Color(0xFFF0DC8C) : C.line,
+              color: p.$2 == pillWarn.bg
+                  ? const Color(0xFFF0DC8C)
+                  : C.line,
             ),
             boxShadow: sh(8, 20, .04),
           ),
@@ -560,8 +330,7 @@ class _DocsScreenState extends State<DocsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 82,
-                width: double.infinity,
+                height: 84,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
                   gradient: LinearGradient(
@@ -584,11 +353,12 @@ class _DocsScreenState extends State<DocsScreen> {
                         ),
                       ),
                     ),
+
                     for (final t in [17.0, 27.0, 36.0])
                       Positioned(
                         left: 46,
-                        right: 14,
                         top: t,
+                        width: 101,
                         height: 3.5,
                         child: const DecoratedBox(
                           decoration: BoxDecoration(
@@ -596,6 +366,7 @@ class _DocsScreenState extends State<DocsScreen> {
                           ),
                         ),
                       ),
+
                     if (d == null)
                       const Positioned(
                         right: 10,
@@ -609,19 +380,23 @@ class _DocsScreenState extends State<DocsScreen> {
                   ],
                 ),
               ),
+
               const SizedBox(height: 9),
+
               Text(
                 docLabel(type),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontFamily: 'Inter',
-                  fontSize: 14.5,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: C.ink,
                 ),
               ),
-              const SizedBox(height: 4),
+
+              const SizedBox(height: 5),
+
               Text(
                 DocsScreen.subFor(d),
                 maxLines: 1,
@@ -632,7 +407,9 @@ class _DocsScreenState extends State<DocsScreen> {
                   color: C.muted,
                 ),
               ),
+
               const Spacer(),
+
               Pill(
                 label: p.$1,
                 bg: p.$2,

@@ -114,10 +114,6 @@ class _OrdersTabState extends State<OrdersTab> {
         : _items;
 
     return DesignCanvas(
-      bottomNav: BottomNav(
-        active: 'orders',
-        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 1),
-      ),
       child: Stack(
         children: [
           const Backdrop(),
@@ -205,9 +201,13 @@ class _OrdersTabState extends State<OrdersTab> {
                 w: 163,
                 kind: BtnKind.outline,
                 label: 'MY ZONE',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)),
-                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ZoneScreen(state: widget.state),
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -409,6 +409,11 @@ class _OrdersTabState extends State<OrdersTab> {
                 ),
               ),
           ],
+
+          BottomNav(
+            active: 'orders',
+            onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 1),
+          ),
         ],
       ),
     );

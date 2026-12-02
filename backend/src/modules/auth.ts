@@ -100,7 +100,7 @@ export default async function authRoutes(app: FastifyInstance) {
       phone: phoneSchema,
       cityId: z.number().int().positive(),
       vehicleType: z.enum(vehicleTypes),
-      referralCode: z.string().trim().max(20).optional(),
+      referralCode: z.string().trim().max(20).nullish(),
       acceptedTerms: z.literal(true, { message: 'You must accept the partner terms' }),
     }), req.body)
     if (await one(`SELECT 1 FROM partners WHERE phone = $1`, [body.phone])) throw new AppError(409, 'PHONE_TAKEN', 'This number already has an account. Log in instead')

@@ -62,7 +62,7 @@ class AppState extends ChangeNotifier {
       'fileName': fileName,
       'numberMasked': number == null || number.trim().isEmpty
           ? ''
-          : '•••• ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
+          : 'ΓÇóΓÇóΓÇóΓÇó ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
       'validUntil': validUntil?.toIso8601String(),
       'consent': consent,
       'submittedAt': DateTime.now().toIso8601String(),
@@ -546,20 +546,21 @@ class AppState extends ChangeNotifier {
     required String vehicleType,
     String? referralCode,
   }) async {
-    final res = await api.post(
-      '/v1/auth/signup/start',
-      body: {
-        'fullName': fullName,
-        'phone': phone,
-        'cityId': cityId,
-        'vehicleType': vehicleType,
-        'referralCode':
-            (referralCode == null || referralCode.trim().isEmpty)
-                ? null
-                : referralCode.trim(),
-        'acceptedTerms': true,
-      },
-    );
+    final body = <String, dynamic>{
+      'fullName': fullName,
+      'phone': phone,
+      'cityId': cityId,
+      'vehicleType': vehicleType,
+      'acceptedTerms': true,
+    };
+    // Referral codes are optional: omit the key entirely when blank so the
+    // backend does not reject an explicit null.
+    final referral = referralCode?.trim();
+    if (referral != null && referral.isNotEmpty) {
+      body['referralCode'] = referral;
+    }
+
+    final res = await api.post('/v1/auth/signup/start', body: body);
 
     return Map<String, dynamic>.from(res as Map);
   }
@@ -582,9 +583,9 @@ class AppState extends ChangeNotifier {
       await loadMe();
       return;
     } on ApiException catch (e) {
-      // The server answered (wrong/expired code, rate limit, …): surface it.
+      // The server answered (wrong/expired code, rate limit, ΓÇª): surface it.
       if (e.status != 0) rethrow;
-      // status 0 = unreachable network → fall through to the dev bypass.
+      // status 0 = unreachable network ΓåÆ fall through to the dev bypass.
     }
 
     // Temporary dev bypass: accept the code and set a local session without
@@ -605,6 +606,48 @@ class AppState extends ChangeNotifier {
     };
     await api.saveLocalPartner(partner!);
     offline = true;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Creates a partner account after Firebase has verified the phone number.
+  /// The backend verifies the Firebase ID token and returns the app session.
+  Future<void> firebaseSignup({
+    required String idToken,
+  }) async {
+    final draft = signupDraft;
+    final cityId = int.tryParse(draft['cityId']?.toString() ?? '');
+    if (cityId == null) {
+      throw Exception('Please select a valid city from the city list.');
+    }
+
+    final phone = draft['phoneE164']?.toString() ??
+        '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
+    if (!phone.startsWith('+')) {
+      throw Exception('The signup phone number is not in international format.');
+    }
+
+    final body = <String, dynamic>{
+      'idToken': idToken,
+      'fullName': draft['fullName'],
+      'phone': phone,
+      'cityId': cityId,
+      'vehicleType': draft['vehicleType'],
+      'acceptedTerms': draft['acceptedTerms'] == true,
+    };
+    final referral = draft['referralCode']?.toString().trim();
+    if (referral != null && referral.isNotEmpty) {
+      body['referralCode'] = referral;
+    }
+
+    final response = await api.post(
+      '/v1/auth/signup/firebase',
+      auth: false,
+      body: body,
+    );
+
+    await api.setTokens(Map<String, dynamic>.from(response as Map));
+    offline = false;
+    await loadMe();
     if (!_disposed) notifyListeners();
   }
 

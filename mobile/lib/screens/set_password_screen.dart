@@ -132,7 +132,9 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     setState(() => _busy = true);
     try {
-      // Dev mode: skip the server call and go straight to the next page.
+      await widget.state.setPassword(_passwordController.text);
+      if (!mounted) return;
+
       HapticFeedback.mediumImpact();
       showToast(context, 'Password saved');
       if (widget.fromSettings) {
@@ -144,6 +146,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         );
       }
+    } catch (e) {
+      if (!mounted) return;
+      debugPrint('Saving password failed: $e');
+      showToast(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -268,7 +274,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVING…'
+                              ? 'SAVINGΓÇª'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -322,7 +328,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'You’ll use it with your mobile number to log in.',
+                'YouΓÇÖll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
@@ -1174,16 +1180,7 @@ class _StickyPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              // HEAD's dark-green styling kept; Shizan's kGrad direction hook
-              // is reused so theme-level gradient direction stays shared.
-              gradient: LinearGradient(
-                colors: const [
-                  Color(0xFF064E32), // Dark green
-                  Color(0xFF0B6B43), // Slightly lighter green
-                ],
-                begin: kGrad.begin,
-                end: kGrad.end,
-              ),
+              gradient: kGrad,
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(

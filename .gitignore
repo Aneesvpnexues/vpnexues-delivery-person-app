@@ -1,10 +1,26 @@
 # Never commit local secrets or build/dependency output
 .env
+.env.*
+!.env.example
+!backend/.env.example
 backend/.env
 backend/node_modules/
 backend/dist/
+backend/coverage/
 app/node_modules/
+app/dist/
+app/.vite/
 mobile/android/build/
+
+# Firebase / Google service-account private keys and signing material
+backend/firebase/
+**/google-services.json
+**/GoogleService-Info.plist
+**/key.properties
+*.jks
+*.keystore
+*.p12
+*.pem
 
 # Flutter / Dart build + tool output
 mobile/build/

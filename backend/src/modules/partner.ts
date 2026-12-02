@@ -75,7 +75,12 @@ export default async function partnerRoutes(app: FastifyInstance) {
   /** My zone screen: hub, radius options, areas covered. */
   app.get('/zone', async (req) => {
     const z1 = await one(
-      `SELECT p.delivery_radius_km, h.id AS hub_id, h.name AS hub_name, h.lat, h.lng, h.allowed_radii_km, h.recommended_radius_km, h.areas_by_radius, c.name AS city
+      `SELECT p.delivery_radius_km,
+              h.id AS hub_id, h.name AS hub_name, h.lat, h.lng,
+              COALESCE(h.allowed_radii_km, '{3,5,7}'::smallint[]) AS allowed_radii_km,
+              COALESCE(h.recommended_radius_km, 5) AS recommended_radius_km,
+              COALESCE(h.areas_by_radius, '{}'::jsonb) AS areas_by_radius,
+              c.name AS city
        FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = $1`,
       [partnerId(req)],
     )
@@ -85,14 +90,29 @@ export default async function partnerRoutes(app: FastifyInstance) {
 
   /** My zone → Save radius. */
   app.put('/zone/radius', async (req) => {
-    const { radiusKm } = parse(z.object({ radiusKm: z.number().int() }), req.body)
-    const ok = await one(
-      `UPDATE partners p SET delivery_radius_km = $2 FROM hubs h
-       WHERE p.id = $1 AND h.id = p.hub_id AND $2 = ANY(h.allowed_radii_km) RETURNING p.delivery_radius_km`,
+    const { radiusKm } = parse(z.object({ radiusKm: z.number().int().positive() }), req.body)
+    const p = await one<{ hub_id: string | null; allowed_radii_km: number[] | null }>(
+      `SELECT p.hub_id, h.allowed_radii_km FROM partners p LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = $1`,
+      [partnerId(req)],
+    )
+    if (!p) throw notFound('Partner')
+
+    // Partners in cities without a pilot hub yet have no hub-specific limits,
+    // so let them use the standard radius options.
+    const allowed = (p.allowed_radii_km ?? [3, 5, 7]).map(Number)
+    if (!allowed.includes(radiusKm)) {
+      throw new AppError(
+        400,
+        'RADIUS_NOT_ALLOWED',
+        p.hub_id ? 'This radius is not available for your hub' : 'Choose one of the available delivery radii',
+      )
+    }
+
+    const updated = await one<{ delivery_radius_km: number }>(
+      `UPDATE partners SET delivery_radius_km = $2 WHERE id = $1 RETURNING delivery_radius_km`,
       [partnerId(req), radiusKm],
     )
-    if (!ok) throw new AppError(400, 'RADIUS_NOT_ALLOWED', 'This radius is not available for your hub')
-    return { radiusKm }
+    return { radiusKm: updated?.delivery_radius_km ?? radiusKm }
   })
 
   /** Change city or hub → Continue to support. Creates a request that ops/support approves. */

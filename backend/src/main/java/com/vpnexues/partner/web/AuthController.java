@@ -22,6 +22,13 @@ public class AuthController {
         return service.signupStart(body);
     }
 
+
+    @PostMapping("/signup/firebase")
+public ResponseEntity<Map<String, Object>> firebaseSignup(
+        @Valid @RequestBody Dtos.FirebaseSignup body) {
+    return ResponseEntity.status(201).body(service.firebaseSignup(body));
+}
+
     @PostMapping("/signup/verify")
     public ResponseEntity<Map<String, Object>> signupVerify(@Valid @RequestBody Dtos.SignupVerify body) {
         return ResponseEntity.status(201).body(service.signupVerify(body));

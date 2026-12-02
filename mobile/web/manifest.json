@@ -1,6 +1,6 @@
 {
-    "name": "VPNEXUES Partner",
-    "short_name": "VPNEXUES",
+    "name": "vpnexues_partner",
+    "short_name": "vpnexues_partner",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

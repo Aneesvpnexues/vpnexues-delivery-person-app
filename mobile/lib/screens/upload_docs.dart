@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:flutter/material.dart';
@@ -21,21 +22,9 @@ class UploadDocsScreen extends StatefulWidget {
 class _UploadDocsScreenState extends State<UploadDocsScreen> {
   final _scrollController = ScrollController();
 
-  final Map<String, bool> _uploaded = {
-    'aadhaar': false,
-    'pan': false,
-    'dl': false,
-    'rc': false,
-    'selfie': false,
-  };
-
   final ImagePicker _picker = ImagePicker();
 
-  // A document is complete once it is saved in the session store, or once it
-  // has been selected locally while the picker result was being processed.
-  bool _isUploaded(String type) =>
-      widget.state.getLocalDocument(type) != null ||
-      (_uploaded[AppState.documentTypeKey(type)] ?? false);
+  bool _isUploaded(String type) => widget.state.getLocalDocument(type) != null;
 
   int get _uploadedCount => _docs.where((d) => _isUploaded(d.id)).length;
   double get _progress => _uploadedCount / _docs.length;
@@ -169,14 +158,6 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     );
   }
 
-  void _markUploaded(_DocItem doc) {
-    HapticFeedback.mediumImpact();
-    if (!mounted) return;
-    setState(() {
-      _uploaded[doc.id] = true;
-    });
-  }
-
   Future<void> _pickDocument(_DocItem doc, ImageSource source) async {
     try {
       final file = await _picker.pickImage(
@@ -200,12 +181,11 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         fileName: file.name,
       );
 
-      _markUploaded(doc);
+      HapticFeedback.mediumImpact();
+      setState(() {});
       showToast(
         context,
-        doc.isSelfie
-            ? 'Live selfie selected and captured on this device session'
-            : '${doc.title} selected and uploaded on this device session',
+        doc.isSelfie ? 'Live selfie selected' : '${doc.title} selected',
       );
     } catch (e) {
       if (!mounted) return;
@@ -379,7 +359,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
       decoration: BoxDecoration(
-        color: C.green,
+        gradient: kGrad,
         borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
@@ -689,7 +669,7 @@ class _DocUploadCard extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: C.green,
+        gradient: kGrad,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -938,7 +918,7 @@ class _DocsPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              color: C.green,
+              gradient: kGrad,
               borderRadius: BorderRadius.circular(28),
               boxShadow: [
                 BoxShadow(

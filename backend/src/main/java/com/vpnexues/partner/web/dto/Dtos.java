@@ -29,6 +29,17 @@ public final class Dtos {
 
     public record SignupVerify(@NotBlank String phone, @NotBlank String code) {}
 
+public record FirebaseSignup(
+        @NotBlank String idToken,
+        @NotBlank String fullName,
+        @NotBlank
+        @Pattern(regexp = "^\\+[1-9]\\d{7,14}$")
+        String phone,
+        @NotNull Integer cityId,
+        @NotBlank String vehicleType,
+        String referralCode,
+        Boolean acceptedTerms
+) {}
     public record PasswordBody(@NotBlank String password) {}
 
     public record LoginBody(@NotBlank String phone, @NotBlank String password) {}
@@ -139,4 +150,10 @@ public final class Dtos {
     public record StaffCreate(@NotBlank String email, @NotBlank String fullName, @NotBlank String role, @NotBlank String password) {}
 
     public record StaffPatch(String role, Boolean isActive) {}
+
+
+
+    
+
+
 }

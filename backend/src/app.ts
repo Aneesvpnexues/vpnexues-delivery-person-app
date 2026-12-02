@@ -34,8 +34,18 @@ export async function buildApp() {
 
   registerErrorHandler(app)
   await app.register(helmet, { contentSecurityPolicy: false })
+  const configuredOrigins = config.CORS_ORIGINS.split(',').map((s) => s.trim())
+  const localhostOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
   await app.register(cors, {
-    origin: config.CORS_ORIGINS.split(',').map((s) => s.trim()),
+    // In development Flutter web uses a random localhost port, so allow any
+    // localhost origin there. Production stays restricted to CORS_ORIGINS.
+    origin: (origin, cb) => {
+      if (!origin || configuredOrigins.includes(origin) || (!isProd && localhostOrigin.test(origin))) {
+        cb(null, true)
+        return
+      }
+      cb(new Error('Not allowed by CORS'), false)
+    },
     credentials: false,
     // @fastify/cors only allows GET/HEAD/POST by default; the app also sends PUT/PATCH/DELETE.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],

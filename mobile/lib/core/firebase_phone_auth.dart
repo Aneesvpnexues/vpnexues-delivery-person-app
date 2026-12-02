@@ -1,29 +1,26 @@
+
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 
-/// Result of a real Firebase Phone Authentication sign-in.
-///
-/// The Firebase ID token is intentionally not exposed. It is obtained only to
-/// confirm that a usable token exists for future Spring Boot integration.
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
-    required this.currentUserAvailable,
-    required this.idTokenAvailable,
+    required this.idToken,
+    required this.phoneNumber,
   });
 
-  final bool currentUserAvailable;
-  final bool idTokenAvailable;
+  final String idToken;
+  final String phoneNumber;
 
-  bool get isComplete => currentUserAvailable && idTokenAvailable;
+  bool get isComplete => idToken.isNotEmpty && phoneNumber.isNotEmpty;
 }
 
-/// Testable boundary around Firebase Phone Authentication.
 abstract class PhoneOtpService {
   Future<void> sendCode({
     required String phoneNumber,
     int? resendToken,
-    required void Function(String verificationId, int? resendToken) onCodeSent,
+    required void Function(String verificationId, int? resendToken)
+        onCodeSent,
     required void Function(String message) onError,
     required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
     void Function(String verificationId)? onTimeout,
@@ -39,10 +36,9 @@ abstract class PhoneOtpService {
   bool get isSignedIn;
 }
 
-/// Real Firebase Auth implementation for Android phone OTP verification.
 class FirebasePhoneOtpService implements PhoneOtpService {
   FirebasePhoneOtpService({FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance;
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
   bool _autoSignInStarted = false;
@@ -54,12 +50,14 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   Future<void> sendCode({
     required String phoneNumber,
     int? resendToken,
-    required void Function(String verificationId, int? resendToken) onCodeSent,
+    required void Function(String verificationId, int? resendToken)
+        onCodeSent,
     required void Function(String message) onError,
     required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
     void Function(String verificationId)? onTimeout,
   }) async {
     _autoSignInStarted = false;
+
     await _auth.verifyPhoneNumber(
       phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
       timeout: const Duration(seconds: 60),
@@ -67,19 +65,25 @@ class FirebasePhoneOtpService implements PhoneOtpService {
       verificationCompleted: (credential) {
         if (_autoSignInStarted) return;
         _autoSignInStarted = true;
+
         unawaited(() async {
           try {
             final result = await _completeSignIn(credential);
             onAutoSignedIn(result);
-          } catch (e) {
-            onError(firebasePhoneOtpMessage(e));
+          } catch (error) {
+            onError(firebasePhoneOtpMessage(error));
           }
         }());
       },
-      verificationFailed: (error) => onError(firebasePhoneOtpMessage(error)),
-      codeSent: (verificationId, token) => onCodeSent(verificationId, token),
-      codeAutoRetrievalTimeout: (verificationId) =>
-          onTimeout?.call(verificationId),
+      verificationFailed: (error) {
+        onError(firebasePhoneOtpMessage(error));
+      },
+      codeSent: (verificationId, token) {
+        onCodeSent(verificationId, token);
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        onTimeout?.call(verificationId);
+      },
     );
   }
 
@@ -88,10 +92,19 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     String verificationId,
     String smsCode,
   ) async {
+    if (verificationId.trim().isEmpty) {
+      throw ArgumentError('Firebase verification ID is missing.');
+    }
+
+    if (!RegExp(r'^\d{6}$').hasMatch(smsCode.trim())) {
+      throw ArgumentError('Enter the 6-digit verification code.');
+    }
+
     final credential = PhoneAuthProvider.credential(
       verificationId: verificationId.trim(),
       smsCode: smsCode.trim(),
     );
+
     return _completeSignIn(credential);
   }
 
@@ -100,18 +113,35 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   ) async {
     final userCredential = await _auth.signInWithCredential(credential);
     final user = _auth.currentUser ?? userCredential.user;
+
     if (user == null) {
       throw FirebaseAuthException(
         code: 'user-not-found',
-        message: 'Firebase sign-in did not return a current user.',
+        message: 'Firebase sign-in did not return a user.',
       );
     }
 
-    // Obtain the token without returning, persisting or logging it.
-    final idToken = await user.getIdToken(false);
+    final idToken = await user.getIdToken(true);
+
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'id-token-unavailable',
+        message: 'Firebase did not return an ID token.',
+      );
+    }
+
+    final phoneNumber = user.phoneNumber;
+
+    if (phoneNumber == null || phoneNumber.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'phone-number-unavailable',
+        message: 'Firebase did not return the verified phone number.',
+      );
+    }
+
     return FirebasePhoneOtpResult(
-      currentUserAvailable: true,
-      idTokenAvailable: (idToken ?? '').isNotEmpty,
+      idToken: idToken,
+      phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
     );
   }
 
@@ -119,21 +149,31 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   Future<void> signOut() => _auth.signOut();
 }
 
-/// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
-/// leaving already-prefixed numbers unchanged.
 String normalizeFirebasePhoneNumber(String input) {
   final raw = input.trim();
-  final digits = raw.replaceAll(RegExp(r'\D'), '');
-  if (raw.startsWith('+')) return '+$digits';
-  if (digits.startsWith('00')) return '+${digits.substring(2)}';
-  if (digits.length == 10) return '+91$digits';
-  if (digits.length == 12 && digits.startsWith('91')) return '+$digits';
-  return '+$digits';
+
+  if (!raw.startsWith('+')) {
+    throw const FormatException(
+      'Phone number must include the selected country calling code.',
+    );
+  }
+
+  final phone = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
+
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
+    throw const FormatException(
+      'Enter a valid international mobile number.',
+    );
+  }
+
+  return phone;
 }
 
-/// Maps Firebase Auth error codes to safe, user-facing messages.
-/// Raw Firebase messages and credentials are never logged or displayed.
 String firebasePhoneOtpMessage(Object error) {
+  if (error is FormatException || error is ArgumentError) {
+    return error.toString().replaceFirst('FormatException: ', '');
+  }
+
   if (error is FirebaseAuthException) {
     switch (error.code) {
       case 'invalid-phone-number':
@@ -141,7 +181,7 @@ String firebasePhoneOtpMessage(Object error) {
       case 'operation-not-allowed':
         return 'Phone sign-in is not enabled in Firebase Console.';
       case 'network-request-failed':
-        return 'Check your connection and try again.';
+        return 'Check your internet connection and try again.';
       case 'too-many-requests':
         return 'Too many attempts. Please wait before trying again.';
       case 'quota-exceeded':
@@ -158,7 +198,12 @@ String firebasePhoneOtpMessage(Object error) {
       case 'app-not-authorized':
       case 'invalid-app-credential':
         return 'This app is not authorized for Firebase Phone Authentication.';
+      case 'id-token-unavailable':
+        return 'Could not obtain a Firebase ID token. Please try again.';
+      default:
+        return 'Firebase phone verification failed. Please try again.';
     }
   }
+
   return 'Firebase phone verification failed. Please try again.';
 }

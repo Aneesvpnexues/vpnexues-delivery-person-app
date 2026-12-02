@@ -27,17 +27,18 @@ class ApiClient {
         _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
         _http = httpClient ?? http.Client();
 
-  /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:8080`.
+  /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
   /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
+  /// The partner API (Fastify) listens on port 4000.
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
   static const Duration _defaultTimeout = Duration(seconds: 25);
   static const Duration _authTimeout = Duration(seconds: 15);
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
-    if (kIsWeb) return 'http://localhost:8080';
-    if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:8080';
-    return 'http://localhost:8080';
+    if (kIsWeb) return 'http://localhost:4000';
+    if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:4000';
+    return 'http://localhost:4000';
   }
 
   final SharedPreferences _prefs;
@@ -113,7 +114,9 @@ class ApiClient {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
-        return Map<String, dynamic>.from(decoded);
+        // Older builds cached the backend's snake_case shape; normalise it so
+        // an offline session still renders hub/radius/profile fields.
+        return Map<String, dynamic>.from(_camelize(decoded) as Map);
       }
     } catch (e) {
       debugPrint('Local partner profile could not be decoded: $e');
@@ -358,6 +361,37 @@ class ApiClient {
     return 'HTTP_${res.statusCode}';
   }
 
+  /// The Fastify backend returns database column names in snake_case
+  /// (`delivery_radius_km`, `allowed_radii_km`, …), while this app reads
+  /// camelCase (`deliveryRadiusKm`). Normalise every successful response so
+  /// both API shapes work. Keys that are already camelCase are untouched.
+  static dynamic _camelize(dynamic value) {
+    if (value is List) {
+      return value.map(_camelize).toList(growable: false);
+    }
+    if (value is Map) {
+      final out = <String, dynamic>{};
+      value.forEach((key, item) {
+        final name = '$key';
+        out[name.contains('_') ? _snakeToCamel(name) : name] = _camelize(item);
+      });
+      return out;
+    }
+    return value;
+  }
+
+  static String _snakeToCamel(String key) {
+    final parts = key.split('_');
+    final buffer = StringBuffer(parts.first);
+    for (final part in parts.skip(1)) {
+      if (part.isEmpty) continue;
+      buffer
+        ..write(part[0].toUpperCase())
+        ..write(part.substring(1));
+    }
+    return buffer.toString();
+  }
+
   dynamic _decode(http.Response res) {
     dynamic data;
     if (res.bodyBytes.isNotEmpty) {
@@ -367,7 +401,7 @@ class ApiClient {
         data = utf8.decode(res.bodyBytes, allowMalformed: true);
       }
     }
-    if (res.statusCode >= 200 && res.statusCode < 300) return data;
+    if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
     if (data is Map && data['error'] is Map) {
       final e = data['error'] as Map;
       throw ApiException(

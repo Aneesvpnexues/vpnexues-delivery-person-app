@@ -67,6 +67,7 @@ class _MoneyTabState extends State<MoneyTab> {
     final distance = widget.state.demoDistancePayFor(range);
     final extras = widget.state.demoExtrasFor(range);
     final total = base + distance + extras;
+    final now = DateTime.now();
     // This chart is intentionally a Today-by-hour chart. Keep it tied to
     // today's delivered orders even when the earnings period selector changes.
     final hourly = <int, int>{};
@@ -146,12 +147,6 @@ class _MoneyTabState extends State<MoneyTab> {
     final withdrawable = asInt(d?['availableBalancePaise']);
 
     return DesignCanvas(
-      bottomNav: _withdraw
-          ? null
-          : BottomNav(
-              active: 'earnings',
-              onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
-            ),
       child: Stack(
         children: [
           const Backdrop(),
@@ -307,6 +302,11 @@ class _MoneyTabState extends State<MoneyTab> {
                 ),
               ),
             ),
+          ),
+
+          BottomNav(
+            active: 'earnings',
+            onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
           ),
 
           if (_withdraw)
