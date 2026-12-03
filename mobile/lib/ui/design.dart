@@ -10,6 +10,12 @@ const double kDesignW = 412;
 const double kDesignH = 915;
 const double kBottomSlack = 30;
 
+/// Widget tests often pump screens without the l10n delegates. Fall back to
+/// English instead of crashing the whole screen when that happens.
+AppLocalizations l10nOf(BuildContext context) =>
+    Localizations.of<AppLocalizations>(context, AppLocalizations) ??
+    lookupAppLocalizations(const Locale('en'));
+
 class C {
   static const bg = Color(0xFFF7F8F1);
   static const ink = Color(0xFF173E30);
@@ -98,7 +104,7 @@ class DesignCanvas extends StatelessWidget {
                 ),
               ),
             ),
-            if (bottomNav != null) bottomNav!,
+            ?bottomNav,
           ],
         ),
       );
@@ -362,7 +368,7 @@ class BackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     return Stack(
       children: [
         Positioned(
@@ -385,7 +391,7 @@ class BackBar extends StatelessWidget {
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
           DTxt(l.stepOf5(step!), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
-        if (right != null) right!,
+        ?right,
       ],
     );
   }
@@ -760,7 +766,7 @@ class Field extends StatelessWidget {
                   ),
                 ),
               ),
-              if (suffix != null) suffix!,
+              ?suffix,
             ],
           ),
         ),
@@ -799,7 +805,7 @@ class BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
 
     return Positioned(
       left: 20,
@@ -876,7 +882,7 @@ class Steps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     return Stack(
       children: [
         DTxt(l.stepOf5(step), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),

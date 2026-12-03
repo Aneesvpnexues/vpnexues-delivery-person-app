@@ -197,7 +197,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     : ListView.separated(
                         padding: const EdgeInsets.only(bottom: 24),
                         itemCount: list.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 11),
+                        separatorBuilder: (_, _) => const SizedBox(height: 11),
                         itemBuilder: (_, i) => _tile(list[i]),
                       ),
           ),

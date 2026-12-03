@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
-import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/about_screen.dart';
 import 'package:vpnexues_partner/screens/add_payout_screen.dart';
 import 'package:vpnexues_partner/screens/bank_screen.dart';
@@ -25,10 +24,8 @@ import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/pickup_qr_screen.dart';
 import 'package:vpnexues_partner/screens/profile_tab.dart';
-import 'package:vpnexues_partner/screens/reset_password_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/screens/settings_screen.dart';
-import 'package:vpnexues_partner/screens/set_password_screen.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/sos_screen.dart';
 import 'package:vpnexues_partner/screens/support_screen.dart';
@@ -89,10 +86,7 @@ void main() {
       'LoginScreen': (s) => LoginScreen(state: s),
       'SignupScreen': (s) => SignupScreen(state: s),
       'OtpScreen': (s) => OtpScreen(state: s, phone: '9876543210', purpose: 'login'),
-      'SetPasswordScreen': (s) => SetPasswordScreen(state: s),
-      'SetPasswordScreen.fromSettings': (s) => SetPasswordScreen(state: s, fromSettings: true),
       'UploadDocsScreen': (s) => UploadDocsScreen(state: s),
-      'ResetPasswordScreen': (s) => ResetPasswordScreen(state: s),
       'HomeShell': (s) => HomeShell(state: s),
       'HomeTab': (s) => HomeTab(state: s, onOpenTab: onOpenTab),
       'OrdersTab': (s) => OrdersTab(state: s, onOpenTab: onOpenTab),
@@ -159,11 +153,7 @@ void main() {
       tester.view.physicalSize = const Size(_w, _h);
       tester.view.devicePixelRatio = 1.0;
 
-      await tester.pumpWidget(MaterialApp(
-        localizationsDelegates: const [AppLocalizations.delegate],
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: entry.value(state),
-      ));
+      await tester.pumpWidget(MaterialApp(home: entry.value(state)));
       await tester.pump(const Duration(milliseconds: 30));
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pump(const Duration(milliseconds: 400));

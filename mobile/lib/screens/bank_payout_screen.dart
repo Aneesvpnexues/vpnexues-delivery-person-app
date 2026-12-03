@@ -144,7 +144,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                         child: Transform.rotate(
                           angle: -.55,
                           child: Icon(Icons.eco_rounded, size: 120,
-                              color: const Color(0xFFB9D69B).withOpacity(.18)),
+                              color: const Color(0xFFB9D69B).withValues(alpha: .18)),
                         ),
                       ),
                       Padding(
@@ -224,7 +224,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                   disabledBackgroundColor: const Color(0xFF9EB8AA),
                                   foregroundColor: Colors.white,
                                   elevation: 7,
-                                  shadowColor: _green.withOpacity(.20),
+                                  shadowColor: _green.withValues(alpha: .20),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
                                 ),
                                 child: _busy
@@ -266,7 +266,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       ),
       boxShadow: [
         BoxShadow(
-          color: _green.withOpacity(.14),
+          color: _green.withValues(alpha: .14),
           blurRadius: 16,
           offset: const Offset(0, 7),
         ),

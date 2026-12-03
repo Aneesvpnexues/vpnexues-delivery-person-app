@@ -85,21 +85,14 @@ class _ZoneScreenState extends State<ZoneScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-zone.png', x: 0, y: 0, w: 412, h: 322),
-          RoundBtn(
-            icon: LucideIcons.arrowLeft,
-            x: 20,
-            y: 48,
-            onTap: () {
-              if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-            },
-          ),
+          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 48, onTap: () => Navigator.of(context).maybePop()),
           RoundBtn(
             icon: LucideIcons.locateFixed,
             x: 344,
             y: 48,
             onTap: () async {
               await _load();
-              if (mounted) showToast(context, 'Zone refreshed');
+              if (context.mounted) showToast(context, 'Zone refreshed');
             },
           ),
           Pill(x: 20, y: 279, w: 155, label: '$_km km service radius', bg: Colors.white, fg: C.ink, dot: const Color(0xFFB6DC45)),
@@ -235,11 +228,11 @@ class _ZoneScreenState extends State<ZoneScreen> {
               ),
             ),
           ),
-          Btn(y: 798, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
+          Btn(y: 806, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
           DTxt(
             'Change city or request a different hub',
             x: 20,
-            y: 858,
+            y: 876,
             w: 372,
             s: 13,
             wt: FontWeight.w600,
@@ -412,7 +405,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
           DTxt(
             'Keep my current location',
             x: 20,
-            y: 840,
+            y: 860,
             w: 372,
             s: 14,
             wt: FontWeight.w700,

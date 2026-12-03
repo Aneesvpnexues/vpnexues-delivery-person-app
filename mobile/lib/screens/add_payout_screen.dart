@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -52,10 +53,17 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
-    if (_name.text.trim().length < 2) return _fail('Enter the account holder’s name');
-    if (_acc.text.length < 9) return _fail('Account number must be 9–18 digits');
+    final nameErr = Validators.name(_name.text, what: 'the account holder’s name');
+    if (nameErr != null) return _fail(nameErr);
+    final accErr = Validators.accountNumber(_acc.text);
+    if (accErr != null) return _fail(accErr);
+    if (_acc2.text.isEmpty) return _fail('Re-enter your account number');
     if (_acc.text != _acc2.text) return _fail('The account numbers don’t match');
-    if (!_ifscOk) return _fail('Enter a valid 11-character IFSC');
+    final ifscErr = Validators.ifsc(_ifsc.text);
+    if (ifscErr != null) return _fail(ifscErr);
+    if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
+      return _fail('Enter a valid bank name');
+    }
     setState(() {
       _busy = true;
     });
@@ -81,7 +89,8 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   Future<void> _saveUpi() async {
-    if (!_upiOk) return _fail('Enter a valid UPI ID, like name@okhdfcbank');
+    final upiErr = Validators.upi(_upi.text);
+    if (upiErr != null) return _fail(upiErr);
     setState(() {
       _busy = true;
     });

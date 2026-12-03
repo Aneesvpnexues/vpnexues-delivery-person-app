@@ -88,7 +88,7 @@ class _HomeTabState extends State<HomeTab> {
     } catch (e) {
       if (mounted) {
         showToast(context,
-            e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
+            e is ApiException ? e.message : l10nOf(context).errStatus);
       }
     }
   }
@@ -186,7 +186,7 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     final state = widget.state;
     final partner = state.partner ?? {};
     final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};

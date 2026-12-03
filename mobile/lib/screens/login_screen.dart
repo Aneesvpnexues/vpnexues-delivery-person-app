@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'firebase_phone_auth_screen.dart';
 import 'otp_screen.dart';
 import 'reset_password_screen.dart';
 import 'signup_screen.dart';
@@ -32,24 +30,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordKey = GlobalKey();
 
   final _scrollController = ScrollController();
-
-  // Shizan's international-phone state, wired into HEAD's prefix widget.
-  String _selectedCountryCode = '+91';
-  String _selectedCountryIso = 'IN';
-
-  /// HEAD keeps the 10-digit default; other calling codes use Shizan's E.164
-  /// headroom calculation so the active field still respects 15 digits total.
-  int get _maxNationalDigits => _selectedCountryCode == '+91'
-      ? 10
-      : (15 - _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length)
-          .clamp(1, 15)
-          .toInt();
-
-  int get _minNationalDigits => _selectedCountryCode == '+91'
-      ? 10
-      : (8 - _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length)
-          .clamp(1, 15)
-          .toInt();
 
   String _tab = 'password';
   bool _show = false;
@@ -100,25 +80,10 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _submittedOnce = true);
     }
 
-    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    // Shizan's full international number is passed to the dev login/OTP flows.
-    final phone = '$_selectedCountryCode$nationalNumber';
-    final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
-
-    // Keep HEAD's 10-digit rule (and its string) for the default India prefix;
-    // use Shizan's E.164 bounds for every other calling code.
-    final invalidIndia = _selectedCountryCode == '+91' &&
-        nationalNumber.length < _minNationalDigits;
-    final invalidInternational = _selectedCountryCode != '+91' &&
-        (internationalDigits.length < 8 || internationalDigits.length > 15);
-    if (invalidIndia || invalidInternational) {
+    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    if (phone.length < 10) {
       HapticFeedback.lightImpact();
-      showToast(
-        context,
-        _selectedCountryCode == '+91'
-            ? 'Enter your 10-digit mobile number'
-            : 'Enter a valid international mobile number',
-      );
+      showToast(context, 'Enter your 10-digit mobile number');
       return;
     }
     if (_tab == 'password' && _password.text.isEmpty) {
@@ -267,8 +232,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 18),
                                 _buildKeepLoggedInRow(),
-                                const SizedBox(height: 12),
-                                _buildFirebaseOtpLink(),
                               ],
                             ),
                           ),
@@ -317,45 +280,45 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             if (keyboardInset == 0) ...[
                               const SizedBox(height: 12),
-                              Center(
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    showToast(
-                                      context,
-                                      'Fingerprint login arrives in a later version. Use your password for now.',
-                                    );
-                                  },
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _LoginDesignAsset(
-                                          'assets/ui/fingerprint.svg',
-                                          width: 17,
-                                          height: 17,
-                                        ),
-                                        SizedBox(width: 8),
-                                        Text(
-                                          'Log in with fingerprint',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.4,
-                                            color: C.green,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              // Center(
+                              //   child: InkWell(
+                              //     borderRadius: BorderRadius.circular(12),
+                              //     onTap: () {
+                              //       HapticFeedback.selectionClick();
+                              //       showToast(
+                              //         context,
+                              //         'Fingerprint login arrives in a later version. Use your password for now.',
+                              //       );
+                              //     },
+                              //     child: const Padding(
+                              //       padding: EdgeInsets.symmetric(
+                              //         horizontal: 14,
+                              //         vertical: 8,
+                              //       ),
+                              //       child: Row(
+                              //         mainAxisSize: MainAxisSize.min,
+                              //         children: [
+                              //           _LoginDesignAsset(
+                              //             'assets/ui/fingerprint.svg',
+                              //             width: 17,
+                              //             height: 17,
+                              //           ),
+                              //           SizedBox(width: 8),
+                              //           Text(
+                              //             'Log in with fingerprint',
+                              //             style: TextStyle(
+                              //               fontFamily: 'Inter',
+                              //               fontSize: 15,
+                              //               fontWeight: FontWeight.w700,
+                              //               height: 1.4,
+                              //               color: C.green,
+                              //             ),
+                              //           ),
+                              //         ],
+                              //       ),
+                              //     ),
+                              //   ),
+                              // ),
                               const SizedBox(height: 12),
                               const Row(
                                 children: [
@@ -544,7 +507,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _buildMobileField() {
     final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final hasError = _submittedOnce && digits.length < _minNationalDigits;
+    final hasError = _submittedOnce && digits.length < 10;
 
     return Column(
       key: _mobileKey,
@@ -567,7 +530,15 @@ class _LoginScreenState extends State<LoginScreen> {
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _buildCountryCodeTrigger(),
+              const Text(
+                '+91',
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: C.ink,
+                ),
+              ),
               const SizedBox(width: 10),
               Container(
                 width: 1,
@@ -586,7 +557,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 _tab == 'password' ? TextInputAction.next : TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(_maxNationalDigits),
+              LengthLimitingTextInputFormatter(10),
             ],
             onSubmitted: (_) {
               if (_tab == 'password') {
@@ -607,125 +578,26 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              // HEAD's string stays on the default prefix; Shizan's generic
-              // hint is used once a different calling code is selected.
-              hintText: _selectedCountryCode == '+91'
-                  ? '10-digit number'
-                  : 'Mobile number',
-              hintStyle: const TextStyle(
+              hintText: '10-digit number',
+              hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 16),
+              contentPadding: EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
       ],
     );
-  }
-
-  /// HEAD's visible '+91' prefix is preserved; Shizan's CountryCodePicker is
-  /// layered invisibly on top so its callback/state updates still work.
-  Widget _buildCountryCodeTrigger() {
-    return Stack(
-      alignment: Alignment.centerLeft,
-      children: [
-        Text(
-          _selectedCountryCode,
-          style: const TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: C.ink,
-          ),
-        ),
-        Positioned.fill(
-          child: CountryCodePicker(
-            initialSelection: _selectedCountryIso,
-            favorite: const ['+91', '+94', '+1', '+44'],
-            showCountryOnly: false,
-            showOnlyCountryWhenClosed: false,
-            showFlag: false,
-            showDropDownButton: false,
-            alignLeft: true,
-            padding: EdgeInsets.zero,
-            dialogSize: Size(
-              MediaQuery.sizeOf(context).width * 0.9,
-              MediaQuery.sizeOf(context).height * 0.72,
-            ),
-            searchDecoration: InputDecoration(
-              hintText: 'Search country or calling code',
-              hintStyle: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF8A978F),
-              ),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                size: 20,
-                color: Color(0xFF718078),
-              ),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 46,
-                minHeight: 48,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 14,
-              ),
-              filled: true,
-              fillColor: const Color(0xFFF7F9F5),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFFDCE4D9)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(
-                  color: Color(0xFF247947),
-                  width: 1.4,
-                ),
-              ),
-            ),
-            onChanged: _handleCountryChanged,
-            builder: (_) => const SizedBox.expand(),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Shizan's country-selection behaviour: update code/ISO, trim the typed
-  /// national number to the E.164-safe limit, and clear HEAD's submitted state.
-  void _handleCountryChanged(CountryCode country) {
-    final newCode = country.dialCode ?? '+91';
-    final newIso = country.code ?? 'IN';
-
-    setState(() {
-      _selectedCountryCode = newCode;
-      _selectedCountryIso = newIso;
-
-      final currentDigits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-      final maxDigits = _maxNationalDigits;
-      if (currentDigits.length > maxDigits) {
-        _mobile.text = currentDigits.substring(0, maxDigits);
-        _mobile.selection = TextSelection.collapsed(
-          offset: _mobile.text.length,
-        );
-      }
-      if (_submittedOnce) _submittedOnce = false;
-    });
-    HapticFeedback.selectionClick();
   }
 
   Widget _buildPasswordField() {
@@ -752,7 +624,7 @@ class _LoginScreenState extends State<LoginScreen> {
               borderRadius: BorderRadius.circular(8),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
+                   builder: (_) => ResetPasswordScreen(state: widget.state),
                 ),
               ),
               child: const Padding(
@@ -898,418 +770,6 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  /// Firebase phone OTP entry point added on origin/rashi. It is kept alongside
-  /// the password and backend OTP flows so none of the sign-in options is lost.
-  Widget _buildFirebaseOtpLink() {
-    return Center(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const FirebasePhoneAuthScreen(),
-            ),
-          );
-        },
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Text(
-            'VERIFY WITH FIREBASE OTP',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              height: 1.4,
-              color: C.green,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Absolute-position design preserved from origin/anees.
-  ///
-  /// This is kept as an alternative layout (e.g. for a design preview or a
-  /// future switch back to the fixed 412x915 canvas) and is not wired into
-  /// [build] by default. It deliberately keeps Anees's original strings,
-  /// fixed coordinates and design widgets intact.
-  // ignore: unused_element
-  Widget _buildLegacyDesign(BuildContext context) {
-    return DesignCanvas(
-      child: Stack(
-        children: [
-          const Backdrop(outlines: [
-            Rect.fromLTWH(89.6, 80, 261.7, 444.2),
-            Rect.fromLTWH(128.8, 470.9, 222.5, 53.3),
-            Rect.fromLTWH(239.1, 470.9, 112.2, 53.3),
-            Rect.fromLTWH(299.9, 51.1, 51.4, 473.1),
-          ]),
-          BackBar(
-            onBack: () => Navigator.of(context).maybePop(),
-            right: DTxt(
-              'Need help?',
-              x: 286,
-              y: 57,
-              w: 106,
-              s: 12,
-              wt: FontWeight.w700,
-              lh: 16.8,
-              c: C.green,
-              align: TextAlign.right,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SupportScreen(state: widget.state),
-                ),
-              ),
-            ),
-          ),
-          const Logo(x: 20, y: 102, s: 56),
-          const DTxt('VPNEXUES PARTNER',
-              x: 90,
-              y: 114,
-              w: 280,
-              s: 11,
-              wt: FontWeight.w700,
-              lh: 15.4,
-              c: C.accent,
-              ls: .9),
-          const DTxt('Delivery partner app',
-              x: 90,
-              y: 129,
-              w: 280,
-              s: 12,
-              wt: FontWeight.w500,
-              lh: 16.8,
-              c: C.muted),
-          const DTxt('Welcome back.',
-              x: 20,
-              y: 164,
-              w: 372,
-              s: 29,
-              wt: FontWeight.w700,
-              lh: 40.6),
-          const DTxt("Log in to see today's deliveries and payouts.",
-              x: 20,
-              y: 202,
-              w: 380,
-              s: 15,
-              wt: FontWeight.w500,
-              lh: 21,
-              c: C.muted),
-
-          // segmented control
-          DBox(
-            x: 20,
-            y: 236,
-            w: 372,
-            h: 56,
-            r: 28,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-          ),
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            left: _tab == 'password' ? 24 : 206,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: Container(
-              decoration: BoxDecoration(
-                color: C.green,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: sh(6, 10, .12),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 24,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = 'password'),
-              child: Center(
-                child: Text('Password',
-                    style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'password' ? Colors.white : C.muted)),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 206,
-            top: 240,
-            width: 182,
-            height: 48,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = 'otp'),
-              child: Center(
-                child: Text('One-time code',
-                    style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _tab == 'otp' ? Colors.white : C.muted)),
-              ),
-            ),
-          ),
-
-          const DTxt('Mobile number',
-              x: 20, y: 308, w: 372, wt: FontWeight.w600, lh: 18.2),
-          DBox(
-            x: 20,
-            y: 332,
-            w: 372,
-            h: 55,
-            r: 16,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-          ),
-          const DTxt('+91',
-              x: 37, y: 349, w: 38, s: 16, wt: FontWeight.w600, lh: 22.4),
-          const DBox(x: 74.5, y: 349, w: 1, h: 21, bg: C.line),
-          Positioned(
-            left: 87,
-            top: 332,
-            width: 280,
-            height: 55,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextField(
-                controller: _mobile,
-                keyboardType: TextInputType.phone,
-                maxLength: 11,
-                cursorColor: C.green,
-                style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: C.ink),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  isCollapsed: true,
-                  counterText: '',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  hintText: '10-digit number',
-                  hintStyle: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF9AA69E)),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-          ),
-
-          if (_tab == 'password') ...[
-            const DTxt('Password',
-                x: 20, y: 399, w: 372, wt: FontWeight.w600, lh: 18.2),
-            DTxt(
-              'Forgot password?',
-              x: 252,
-              y: 399,
-              w: 140,
-              wt: FontWeight.w700,
-              lh: 18.2,
-              c: C.green,
-              align: TextAlign.right,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
-                ),
-              ),
-            ),
-            DBox(
-              x: 20,
-              y: 423,
-              w: 372,
-              h: 55,
-              r: 16,
-              bg: Colors.white,
-              border: Border.all(color: C.green, width: 1.5),
-              shadow: [
-                BoxShadow(
-                  color: C.green.withValues(alpha: .08),
-                  blurRadius: 0,
-                  spreadRadius: 4,
-                ),
-              ],
-            ),
-            const DSvg('assets/ui/lock.svg', x: 38, y: 441, w: 18, h: 18),
-            Positioned(
-              left: 67,
-              top: 423,
-              width: 250,
-              height: 55,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextField(
-                  controller: _password,
-                  obscureText: !_show,
-                  cursorColor: C.green,
-                  onSubmitted: (_) => _busy ? null : _submit(),
-                  style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: C.ink),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    isCollapsed: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    hintText: 'Your password',
-                    hintStyle: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF9AA69E)),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-            ),
-            DBox(
-              x: 334,
-              y: 430,
-              w: 40,
-              h: 40,
-              onTap: () => setState(() => _show = !_show),
-              child: Stack(
-                children: [
-                  const DSvg('assets/ui/eye-button.svg',
-                      x: 0, y: 0, w: 40, h: 40),
-                  if (_show)
-                    const DSvg('assets/ui/eye.svg',
-                        x: 12, y: 12, w: 16, h: 16)
-                  else
-                    const DSvg('assets/ui/eye-slash.svg',
-                        x: 11, y: 11, w: 18, h: 18),
-                ],
-              ),
-            ),
-          ] else
-            const DTxt("We'll text a 6-digit one-time code to this number.",
-                x: 20,
-                y: 399,
-                w: 372,
-                s: 13,
-                wt: FontWeight.w500,
-                lh: 19.5,
-                c: C.muted),
-
-          DBox(
-            x: 20,
-            y: 496,
-            w: 22,
-            h: 22,
-            r: 4,
-            bg: _keep ? C.green : Colors.white,
-            border: _keep ? null : Border.all(color: C.line, width: 1.5),
-            onTap: () => setState(() => _keep = !_keep),
-            child: _keep
-                ? Padding(
-                    padding: const EdgeInsets.only(left: 2, top: 1),
-                    child: SvgPicture.asset(
-                      'assets/ui/check2.svg',
-                      width: 20,
-                      height: 20,
-                    ),
-                  )
-                : null,
-          ),
-          const DTxt('Keep me logged in on this phone',
-              x: 54, y: 497, w: 338, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-
-          PrimaryButton(
-            y: 560,
-            label: _busy
-                ? 'PLEASE WAIT...'
-                : (_tab == 'password' ? 'LOG IN' : 'SEND CODE'),
-            onTap: _busy ? null : _submit,
-          ),
-
-          const DSvg('assets/ui/fingerprint.svg',
-              x: 113, y: 636, w: 17, h: 17),
-          DTxt(
-            'Log in with fingerprint',
-            x: 137,
-            y: 634,
-            w: 240,
-            s: 15,
-            wt: FontWeight.w700,
-            lh: 21,
-            c: C.green,
-            onTap: () => showToast(
-              context,
-              'Fingerprint login arrives in a later version. Use your password for now.',
-            ),
-          ),
-
-          // Firebase OTP link from origin/rashi, positioned to fit this
-          // alternative fixed-canvas layout between the fingerprint row and
-          // the sign-up divider.
-          DTxt(
-            'VERIFY WITH FIREBASE OTP',
-            x: 20,
-            y: 668,
-            w: 372,
-            s: 13,
-            wt: FontWeight.w700,
-            lh: 18.2,
-            c: C.green,
-            align: TextAlign.center,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const FirebasePhoneAuthScreen(),
-              ),
-            ),
-          ),
-
-          const DBox(x: 20, y: 705, w: 122, h: 1, bg: C.tint5),
-          const DBox(x: 270, y: 705, w: 122, h: 1, bg: C.tint5),
-          const DTxt('New to VPNEXUES?',
-              x: 144,
-              y: 697,
-              w: 125,
-              s: 12,
-              wt: FontWeight.w500,
-              lh: 16.8,
-              c: C.muted,
-              align: TextAlign.center),
-          OutlineButton(
-            y: 728,
-            label: 'CREATE A PARTNER ACCOUNT',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SignupScreen(state: widget.state),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1649,16 +1109,14 @@ class _LoginPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              // HEAD's dark-green styling kept; Shizan's kGrad direction hook
-              // is reused so theme-level gradient direction stays shared.
-              gradient: LinearGradient(
-                colors: const [
-                  Color(0xFF064E32), // Dark green
-                  Color(0xFF0B6B43), // Slightly lighter green
-                ],
-                begin: kGrad.begin,
-                end: kGrad.end,
-              ),
+              gradient: const LinearGradient(
+  colors: [
+    Color(0xFF064E32), // Dark green
+    Color(0xFF0B6B43), // Slightly lighter green
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(
