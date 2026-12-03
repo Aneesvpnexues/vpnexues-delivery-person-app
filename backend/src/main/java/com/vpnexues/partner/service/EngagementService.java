@@ -16,6 +16,9 @@ public class EngagementService {
     private static final Set<String> SOS_KINDS = Set.of("sos", "road_accident", "harassment", "medical",
             "vehicle_breakdown", "other");
     private static final Set<String> RELATIONSHIPS = Set.of("parent", "spouse", "sibling", "friend", "relative", "other");
+    /** Letters (any script), spaces and the usual name punctuation; no digits or symbols. */
+    private static final java.util.regex.Pattern CONTACT_NAME =
+            java.util.regex.Pattern.compile("^[\\p{L}\\p{M} .'-]+$");
 
     private final Db db;
     private final CurrentUser current;
@@ -136,8 +139,17 @@ public class EngagementService {
         if (!RELATIONSHIPS.contains(b.relationship())) {
             throw ApiException.badRequest("INVALID_RELATIONSHIP", "Choose a valid relationship");
         }
+        String name = b.name().trim();
+        if (name.length() < 2 || name.length() > 60
+                || !CONTACT_NAME.matcher(name).matches()
+                || !name.matches(".*\\p{L}.*")) {
+            throw ApiException.badRequest("INVALID_NAME",
+                    "Enter a valid full name using letters only (no numbers or special characters)");
+        }
         String phone = b.phone().replaceAll("[^0-9+]", "");
-        if (phone.length() < 10) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid phone number");
+        if (phone.length() < 10 || phone.length() > 15) {
+            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid phone number");
+        }
         String pid = current.partnerId();
         return db.inTx(() -> {
             Map<String, Object> count = db.one("SELECT count(*) AS n FROM emergency_contacts WHERE partner_id = ?", pid);
@@ -145,7 +157,7 @@ public class EngagementService {
             if (primary) db.update("UPDATE emergency_contacts SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
             return db.one("INSERT INTO emergency_contacts (partner_id, name, relationship, phone, is_primary) " +
                             "VALUES (?, ?, ?, ?, ?) RETURNING id, name, relationship, phone, is_primary, created_at",
-                    pid, b.name().trim(), b.relationship(), phone, primary);
+                    pid, name, b.relationship(), phone, primary);
         });
     }
 

@@ -125,7 +125,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
     try {
       await widget.state.api.post(
-        '/v1/app-ratings',
+        '/v1/app-rating',
         body: {'stars': _stars, 'appVersion': '0.1.0'},
       );
 

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { one, query, tx } from '../db.js'
 import { AppError, notFound, parse } from '../lib/errors.js'
@@ -110,7 +110,14 @@ export default async function engagementRoutes(app: FastifyInstance) {
     query(`SELECT id, name, relationship, phone, is_primary FROM emergency_contacts WHERE partner_id = $1 ORDER BY is_primary DESC, created_at`, [partnerId(req)]))
 
   app.post('/emergency-contacts', async (req, reply) => {
-    const b = parse(z.object({ name: z.string().trim().min(2).max(60), relationship: z.string().trim().min(2).max(30), phone: phoneSchema, isPrimary: z.boolean().default(false) }), req.body)
+    const b = parse(z.object({
+      name: z.string().trim().min(2).max(60)
+        .regex(/^[\p{L}\p{M} .'-]+$/u, 'Enter a valid full name using letters only (no numbers or special characters)')
+        .refine((name) => /\p{L}/u.test(name), 'Enter a valid full name'),
+      relationship: z.enum(['parent', 'spouse', 'sibling', 'friend', 'relative', 'other']),
+      phone: phoneSchema,
+      isPrimary: z.boolean().default(false),
+    }), req.body)
     const c = await tx(async (db) => {
       const n = await one(`SELECT count(*) AS n FROM emergency_contacts WHERE partner_id = $1`, [partnerId(req)], db)
       if (n.n >= 3) throw new AppError(400, 'LIMIT_REACHED', 'You can save up to 3 emergency contacts')
@@ -131,10 +138,14 @@ export default async function engagementRoutes(app: FastifyInstance) {
 
   // ---------- About → Rate the partner app ----------
 
-  app.post('/app-rating', async (req, reply) => {
+  const rateApp = async (req: FastifyRequest, reply: FastifyReply) => {
     const b = parse(z.object({ stars: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), appVersion: z.string().max(20).optional() }), req.body)
     await query(`INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES ($1, $2, $3, $4)`, [partnerId(req), b.stars, b.comment ?? null, b.appVersion ?? null])
     reply.status(201)
     return { ok: true }
-  })
+  }
+
+  app.post('/app-rating', rateApp)
+  // Alias for clients built against the Java API's plural path.
+  app.post('/app-ratings', rateApp)
 }

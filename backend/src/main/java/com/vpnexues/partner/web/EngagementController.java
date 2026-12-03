@@ -73,7 +73,8 @@ public class EngagementController {
         return service.deleteContact(id);
     }
 
-    @PostMapping("/app-ratings")
+    // Accept the singular path used by the Fastify API and the React client too.
+    @PostMapping({"/app-ratings", "/app-rating"})
     public ResponseEntity<Map<String, Object>> rate(@Valid @RequestBody Dtos.RatingBody body) {
         return ResponseEntity.status(201).body(service.rate(body));
     }

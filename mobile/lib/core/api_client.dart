@@ -23,9 +23,9 @@ class ApiClient {
     SharedPreferences prefs, {
     TokenVault? vault,
     http.Client? httpClient,
-  })  : _prefs = prefs,
-        _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
-        _http = httpClient ?? http.Client();
+  }) : _prefs = prefs,
+       _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
+       _http = httpClient ?? http.Client();
 
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
   /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
@@ -37,7 +37,8 @@ class ApiClient {
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
     if (kIsWeb) return 'http://localhost:4000';
-    if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:4000';
+    if (defaultTargetPlatform == TargetPlatform.android)
+      return 'http://10.0.2.2:4000';
     return 'http://localhost:4000';
   }
 
@@ -80,6 +81,8 @@ class ApiClient {
   static const _kSignupDraft = 'vpnexues.signupDraft';
   static const _kLoginPhone = 'vpnexues.loginPhone';
   static const _kLocalPartner = 'vpnexues.localPartner';
+  static const _kLocalSettings = 'vpnexues.localSettings';
+  static const _kLocalContacts = 'vpnexues.localContacts';
 
   /// Development sessions use a local token and do not require the API.
   bool get isLocalSession => accessToken?.startsWith('dev-') ?? false;
@@ -134,19 +137,65 @@ class ApiClient {
     await _prefs.remove(_kLocalPartner);
   }
 
+  /// Last known Settings-screen preferences, kept on the device so toggles
+  /// survive navigation and an app restart even when the API is unreachable.
+  Map<String, dynamic> getLocalSettings() {
+    final raw = _prefs.getString(_kLocalSettings);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveLocalSettings(Map<String, dynamic> settings) =>
+      _prefs.setString(_kLocalSettings, jsonEncode(settings));
+
+  Future<void> clearLocalSettings() => _prefs.remove(_kLocalSettings);
+
+  /// Emergency contacts saved by an offline/test session.
+  List<Map<String, dynamic>> getLocalContacts() {
+    final raw = _prefs.getString(_kLocalContacts);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveLocalContacts(List<Map<String, dynamic>> contacts) =>
+      _prefs.setString(_kLocalContacts, jsonEncode(contacts));
+
   Future<void> setTokens(Map<String, dynamic> tokens) async {
     // Login/OTP verification always issues a new refresh token. Requiring it
     // prevents a new login from silently reusing a stale refresh token.
-    final applied = await _applyTokenResponse(tokens, requireRefreshToken: true);
+    final applied = await _applyTokenResponse(
+      tokens,
+      requireRefreshToken: true,
+    );
     if (!applied) {
-      throw ApiException(401, 'UNAUTHENTICATED', 'Invalid authentication response');
+      throw ApiException(
+        401,
+        'UNAUTHENTICATED',
+        'Invalid authentication response',
+      );
     }
   }
 
   /// Clear active credentials. Offline logout keeps only a one-shot revocation
   /// token in secure storage so the server session can be revoked on reconnect.
   Future<void> clear({bool retainForRevocation = false}) async {
-    if (retainForRevocation && refreshToken != null && refreshToken!.isNotEmpty) {
+    if (retainForRevocation &&
+        refreshToken != null &&
+        refreshToken!.isNotEmpty) {
       await _vault.writePendingRevocation(refreshToken!);
     }
     accessToken = null;
@@ -190,19 +239,29 @@ class ApiClient {
     await _vault.clearPendingRevocation();
   }
 
-  Future<dynamic> get(String path,
-          {Map<String, String>? query, bool auth = true}) =>
-      _send('GET', path, query: query, auth: auth);
+  Future<dynamic> get(
+    String path, {
+    Map<String, String>? query,
+    bool auth = true,
+  }) => _send('GET', path, query: query, auth: auth);
 
-  Future<dynamic> post(String path,
-          {Object? body,
-          Map<String, String>? headers,
-          bool auth = true,
-          Duration timeout = _defaultTimeout}) =>
-      _send('POST', path,
-          body: body, headers: headers, auth: auth, timeout: timeout);
+  Future<dynamic> post(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+    bool auth = true,
+    Duration timeout = _defaultTimeout,
+  }) => _send(
+    'POST',
+    path,
+    body: body,
+    headers: headers,
+    auth: auth,
+    timeout: timeout,
+  );
 
-  Future<dynamic> put(String path, {Object? body}) => _send('PUT', path, body: body);
+  Future<dynamic> put(String path, {Object? body}) =>
+      _send('PUT', path, body: body);
 
   Future<dynamic> patch(String path, {Object? body}) =>
       _send('PATCH', path, body: body);
@@ -236,8 +295,11 @@ class ApiClient {
         return http.Response.fromStream(streamed);
       })().timeout(timeout);
     } catch (_) {
-      throw ApiException(0, 'NETWORK',
-          'Cannot reach the server. Check your connection and API address.');
+      throw ApiException(
+        0,
+        'NETWORK',
+        'Cannot reach the server. Check your connection and API address.',
+      );
     }
 
     if (res.statusCode == 401 &&
@@ -249,13 +311,16 @@ class ApiClient {
       final usedGeneration = _generation;
       final refreshed = await _ensureRefreshed(usedToken, usedGeneration);
       if (refreshed) {
-        return _send(method, path,
-            body: body,
-            query: query,
-            headers: headers,
-            retry: false,
-            auth: auth,
-            timeout: timeout);
+        return _send(
+          method,
+          path,
+          body: body,
+          query: query,
+          headers: headers,
+          retry: false,
+          auth: auth,
+          timeout: timeout,
+        );
       }
     }
     return _decode(res);
@@ -267,13 +332,16 @@ class ApiClient {
   Future<bool> _ensureRefreshed(String usedToken, int usedGeneration) async {
     if (usedGeneration != _generation || usedToken != refreshToken) return true;
 
-    final pending = _refreshing ??=
-        _performRefresh(usedToken).whenComplete(() => _refreshing = null);
+    final pending = _refreshing ??= _performRefresh(usedToken)
+        .whenComplete(() => _refreshing = null);
     final ok = await pending;
     if (!ok) {
       await expireSession();
       throw ApiException(
-          401, 'UNAUTHENTICATED', 'Your session has expired. Sign in again.');
+        401,
+        'UNAUTHENTICATED',
+        'Your session has expired. Sign in again.',
+      );
     }
     return true;
   }
@@ -289,44 +357,59 @@ class ApiClient {
           .timeout(_authTimeout);
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final applied = await _applyTokenResponse(_decode(res),
-            requireRefreshToken: true);
+        final applied = await _applyTokenResponse(
+          _decode(res),
+          requireRefreshToken: true,
+        );
         if (!applied) return false;
         _generation++;
         return true;
       }
       if (res.statusCode >= 500) {
         throw ApiException(
-            res.statusCode, 'SERVER', 'Server error while renewing the session.');
+          res.statusCode,
+          'SERVER',
+          'Server error while renewing the session.',
+        );
       }
       return false;
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw ApiException(0, 'NETWORK',
-          'Cannot reach the server. Check your connection and API address.');
+      throw ApiException(
+        0,
+        'NETWORK',
+        'Cannot reach the server. Check your connection and API address.',
+      );
     }
   }
 
-  Future<bool> _applyTokenResponse(dynamic decoded,
-      {required bool requireRefreshToken}) async {
+  Future<bool> _applyTokenResponse(
+    dynamic decoded, {
+    required bool requireRefreshToken,
+  }) async {
     if (decoded is! Map) return false;
     final access = decoded['accessToken'] as String?;
     final rotated = decoded['refreshToken'] as String?;
     if (access == null || access.isEmpty) return false;
-    if (requireRefreshToken && (rotated == null || rotated.isEmpty)) return false;
+    if (requireRefreshToken && (rotated == null || rotated.isEmpty))
+      return false;
 
-    final refresh = (rotated != null && rotated.isNotEmpty) ? rotated : refreshToken;
+    final refresh = (rotated != null && rotated.isNotEmpty)
+        ? rotated
+        : refreshToken;
     if (refresh == null || refresh.isEmpty) return false;
 
     accessToken = access;
     refreshToken = refresh;
     expiresAt = _parseExpiry(decoded['expiresIn']);
-    await _vault.write(TokenPair(
-      accessToken: access,
-      refreshToken: refresh,
-      expiresAt: expiresAt,
-    ));
+    await _vault.write(
+      TokenPair(
+        accessToken: access,
+        refreshToken: refresh,
+        expiresAt: expiresAt,
+      ),
+    );
     return true;
   }
 
@@ -411,8 +494,11 @@ class ApiClient {
         e['details'],
       );
     }
-    throw ApiException(res.statusCode, _errorCode(res),
-        'Request failed (${res.statusCode}). Please try again.');
+    throw ApiException(
+      res.statusCode,
+      _errorCode(res),
+      'Request failed (${res.statusCode}). Please try again.',
+    );
   }
 
   Future<void> upload(String url, Uint8List bytes, String contentType) async {
@@ -432,8 +518,11 @@ class ApiClient {
       throw ApiException(0, 'NETWORK', 'Upload failed. Check your connection.');
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw ApiException(res.statusCode, 'UPLOAD_FAILED',
-          'Could not upload the file. Please try again.');
+      throw ApiException(
+        res.statusCode,
+        'UPLOAD_FAILED',
+        'Could not upload the file. Please try again.',
+      );
     }
   }
 }

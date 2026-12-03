@@ -261,8 +261,17 @@ export function SOS() {
   useEffect(() => stop, [])
   const saveContact = async () => {
     if (!add) return
+    const name = add.name.trim()
+    // Full name must be a real name: letters, spaces and basic name
+    // punctuation only — no numbers or unsupported special characters.
+    if (name.length < 2) return toast('Enter a valid full name')
+    if (!/^[\p{L}\p{M} .'-]+$/u.test(name) || !/\p{L}/u.test(name)) {
+      return toast('Full name cannot contain numbers or special characters')
+    }
+    const digits = add.phone.replace(/\D/g, '')
+    if (digits.length < 10 || digits.length > 15) return toast('Enter a valid mobile number (10–15 digits)')
     try {
-      await api('/v1/emergency-contacts', { body: add })
+      await api('/v1/emergency-contacts', { body: { ...add, name, phone: add.phone } })
       toast('Emergency contact saved')
       setAdd(null)
       await contacts.reload()

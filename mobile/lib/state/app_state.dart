@@ -107,9 +107,8 @@ class AppState extends ChangeNotifier {
   // Demo earnings are calculated from delivered demo orders only.
   // The delivery timestamp is stored in the delivered timeline event.
   DateTime? _demoDeliveredAt(Map<String, dynamic> order) {
-    final raw = order['deliveredAt'] ??
-        order['completedAt'] ??
-        order['updatedAt'];
+    final raw =
+        order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
     if (raw is DateTime) return raw;
     final parsed = DateTime.tryParse(asString(raw));
     if (parsed != null) return parsed;
@@ -137,7 +136,11 @@ class AppState extends ChangeNotifier {
 
       final deliveredAt = _demoDeliveredAt(order);
       if (deliveredAt == null) return false;
-      final date = DateTime(deliveredAt.year, deliveredAt.month, deliveredAt.day);
+      final date = DateTime(
+        deliveredAt.year,
+        deliveredAt.month,
+        deliveredAt.day,
+      );
 
       switch (range) {
         case 'today':
@@ -161,25 +164,25 @@ class AppState extends ChangeNotifier {
     return saved > 0
         ? saved
         : asInt(order['payBasePaise']) +
-            asInt(order['payDistancePaise']) +
-            asInt(order['tipPaise']);
+              asInt(order['payDistancePaise']) +
+              asInt(order['tipPaise']);
   }
 
   int demoEarningsFor(String range) {
-    return demoDeliveredOrdersFor(range).fold<int>(
-      0,
-      (total, order) => total + demoOrderEarning(order),
-    );
+    return demoDeliveredOrdersFor(range)
+        .fold<int>(0, (total, order) => total + demoOrderEarning(order));
   }
 
-  int demoBasePayFor(String range) => demoDeliveredOrdersFor(range)
-      .fold<int>(0, (total, order) => total + asInt(order['payBasePaise']));
+  int demoBasePayFor(String range) =>
+      demoDeliveredOrdersFor(range)
+          .fold<int>(0, (total, order) => total + asInt(order['payBasePaise']));
 
   int demoDistancePayFor(String range) => demoDeliveredOrdersFor(range)
       .fold<int>(0, (total, order) => total + asInt(order['payDistancePaise']));
 
-  int demoExtrasFor(String range) => demoDeliveredOrdersFor(range)
-      .fold<int>(0, (total, order) => total + asInt(order['tipPaise']));
+  int demoExtrasFor(String range) =>
+      demoDeliveredOrdersFor(range)
+          .fold<int>(0, (total, order) => total + asInt(order['tipPaise']));
 
   int get demoDeliveriesToday => demoDeliveredOrdersFor('today').length;
   int get demoEarningsToday => demoEarningsFor('today');
@@ -239,7 +242,7 @@ class AppState extends ChangeNotifier {
   Locale get locale {
     final String lang = isLocalizationTestMode
         ? asString(settings['language'], 'en')
-        : asString(partner?['language'], 'en');
+        : asString(partner?['language'], asString(settings['language'], 'en'));
 
     switch (lang) {
       case 'en':
@@ -272,14 +275,40 @@ class AppState extends ChangeNotifier {
   /// Updates settings locally without calling the backend.
   /// Used for temporary localization testing and local UI updates.
   void updateLocalSettings(Map<String, dynamic> patch) {
-    settings = {
-      ...settings,
-      ...patch,
-    };
+    settings = {...settings, ...patch};
+
+    // Persist locally as well as in memory: navigating away and reopening a
+    // screen, or restarting the app, must keep the user's choices.
+    api.saveLocalSettings(settings);
 
     if (!_disposed) {
       notifyListeners();
     }
+  }
+
+  /// Applies a language immediately so the whole app switches without waiting
+  /// for the network round-trip, then persists it to the partner profile.
+  Future<void> saveLanguage(String code) async {
+    applyLocalLanguage(code);
+    if (api.isLocalSession) return;
+
+    try {
+      await api.patch('/v1/me', body: {'language': code});
+      await loadMe();
+    } on ApiException catch (e) {
+      // Keep the locally applied language when only the connection failed.
+      if (e.status != 0) rethrow;
+    }
+  }
+
+  /// Updates the in-memory profile language and notifies the MaterialApp.
+  void applyLocalLanguage(String code) {
+    if (partner != null) {
+      partner = {...partner!, 'language': code};
+    }
+    settings = {...settings, 'language': code};
+    api.saveLocalSettings(settings);
+    _notify();
   }
 
   // --------------------------------------------------
@@ -314,6 +343,11 @@ class AppState extends ChangeNotifier {
       // logout that could not reach the server, then validate the session.
       await api.restore();
       await api.flushPendingLogout();
+
+      // Show the last known preferences immediately; the server response
+      // below replaces them with the authoritative values when available.
+      settings = api.getLocalSettings();
+
       await loadCities();
       if (api.hasSession) {
         if (api.isLocalSession) {
@@ -359,6 +393,7 @@ class AppState extends ChangeNotifier {
       }
     }
   }
+
   /// Called when the app returns to the foreground. Shares the single-flight
   /// refresh with boot so startup and resume cannot double-spend a token.
   Future<void> resumeSession() {
@@ -453,9 +488,15 @@ class AppState extends ChangeNotifier {
     try {
       final result = await api.get('/v1/me/settings');
 
-      settings = result is Map
+      final local = api.getLocalSettings();
+      final remote = result is Map
           ? Map<String, dynamic>.from(result)
-          : {};
+          : <String, dynamic>{};
+
+      // Merge so a temporarily empty response cannot wipe choices the user
+      // already made; the server still wins for every key it returns.
+      settings = {...local, ...remote};
+      await api.saveLocalSettings(settings);
 
       if (!_disposed) {
         notifyListeners();
@@ -471,14 +512,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshUnread() async {
     try {
-      final result = await api.get(
-        '/v1/notifications',
-        query: {'limit': '1'},
-      );
+      final result = await api.get('/v1/notifications', query: {'limit': '1'});
 
-      unread = result is Map
-          ? asInt(result['unreadCount'])
-          : 0;
+      unread = result is Map ? asInt(result['unreadCount']) : 0;
 
       if (!_disposed) {
         notifyListeners();
@@ -492,16 +528,10 @@ class AppState extends ChangeNotifier {
   // PHONE / PASSWORD LOGIN
   // --------------------------------------------------
 
-  Future<void> login(
-    String phone,
-    String password,
-  ) async {
+  Future<void> login(String phone, String password) async {
     final res = await api.post(
       '/v1/auth/login',
-      body: {
-        'phone': phone,
-        'password': password,
-      },
+      body: {'phone': phone, 'password': password},
     );
 
     await api.setTokens(Map<String, dynamic>.from(res as Map));
@@ -512,10 +542,7 @@ class AppState extends ChangeNotifier {
   /// Dev-mode login: opens a local session without calling the backend, so
   /// the app can be used fully offline.
   Future<void> loginLocally(String phone) async {
-    await api.setTokens({
-      'accessToken': 'dev-$phone',
-      'refreshToken': 'dev',
-    });
+    await api.setTokens({'accessToken': 'dev-$phone', 'refreshToken': 'dev'});
 
     partner = <String, dynamic>{
       'id': 'dev',
@@ -565,17 +592,11 @@ class AppState extends ChangeNotifier {
     return Map<String, dynamic>.from(res as Map);
   }
 
-  Future<void> signupVerify(
-    String phone,
-    String code,
-  ) async {
+  Future<void> signupVerify(String phone, String code) async {
     try {
       final res = await api.post(
         '/v1/auth/signup/verify',
-        body: {
-          'phone': phone,
-          'code': code,
-        },
+        body: {'phone': phone, 'code': code},
       );
 
       await api.setTokens(Map<String, dynamic>.from(res as Map));
@@ -590,10 +611,7 @@ class AppState extends ChangeNotifier {
 
     // Temporary dev bypass: accept the code and set a local session without
     // calling the backend. Only reached when the backend cannot be reached.
-    await api.setTokens({
-      'accessToken': 'dev-$phone',
-      'refreshToken': 'dev',
-    });
+    await api.setTokens({'accessToken': 'dev-$phone', 'refreshToken': 'dev'});
 
     final draft = signupDraft;
     partner = <String, dynamic>{
@@ -611,19 +629,20 @@ class AppState extends ChangeNotifier {
 
   /// Creates a partner account after Firebase has verified the phone number.
   /// The backend verifies the Firebase ID token and returns the app session.
-  Future<void> firebaseSignup({
-    required String idToken,
-  }) async {
+  Future<void> firebaseSignup({required String idToken}) async {
     final draft = signupDraft;
     final cityId = int.tryParse(draft['cityId']?.toString() ?? '');
     if (cityId == null) {
       throw Exception('Please select a valid city from the city list.');
     }
 
-    final phone = draft['phoneE164']?.toString() ??
+    final phone =
+        draft['phoneE164']?.toString() ??
         '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
     if (!phone.startsWith('+')) {
-      throw Exception('The signup phone number is not in international format.');
+      throw Exception(
+        'The signup phone number is not in international format.',
+      );
     }
 
     final body = <String, dynamic>{
@@ -655,9 +674,7 @@ class AppState extends ChangeNotifier {
   // OTP LOGIN
   // --------------------------------------------------
 
-  Future<Map<String, dynamic>> loginOtpStart(
-    String phone,
-  ) async {
+  Future<Map<String, dynamic>> loginOtpStart(String phone) async {
     final res = await api.post(
       '/v1/auth/login/otp/start',
       body: {'phone': phone},
@@ -666,16 +683,10 @@ class AppState extends ChangeNotifier {
     return Map<String, dynamic>.from(res as Map);
   }
 
-  Future<void> loginOtpVerify(
-    String phone,
-    String code,
-  ) async {
+  Future<void> loginOtpVerify(String phone, String code) async {
     final res = await api.post(
       '/v1/auth/login/otp/verify',
-      body: {
-        'phone': phone,
-        'code': code,
-      },
+      body: {'phone': phone, 'code': code},
     );
 
     await api.setTokens(Map<String, dynamic>.from(res as Map));
@@ -688,15 +699,10 @@ class AppState extends ChangeNotifier {
   // --------------------------------------------------
 
   Future<void> setPassword(String password) async {
-    await api.post(
-      '/v1/auth/password',
-      body: {'password': password},
-    );
+    await api.post('/v1/auth/password', body: {'password': password});
   }
 
-  Future<Map<String, dynamic>> resetStart(
-    String phone,
-  ) async {
+  Future<Map<String, dynamic>> resetStart(String phone) async {
     final res = await api.post(
       '/v1/auth/password/reset/start',
       body: {'phone': phone},
@@ -705,18 +711,10 @@ class AppState extends ChangeNotifier {
     return Map<String, dynamic>.from(res as Map);
   }
 
-  Future<void> resetVerify(
-    String phone,
-    String code,
-    String password,
-  ) async {
+  Future<void> resetVerify(String phone, String code, String password) async {
     await api.post(
       '/v1/auth/password/reset/verify',
-      body: {
-        'phone': phone,
-        'code': code,
-        'password': password,
-      },
+      body: {'phone': phone, 'code': code, 'password': password},
     );
   }
 
@@ -725,10 +723,7 @@ class AppState extends ChangeNotifier {
   // --------------------------------------------------
 
   Future<void> toggleOnline(bool value) async {
-    final res = await api.put(
-      '/v1/me/online',
-      body: {'online': value},
-    );
+    final res = await api.put('/v1/me/online', body: {'online': value});
 
     partner?['isOnline'] = res is Map ? res['online'] : value;
 
@@ -743,20 +738,12 @@ class AppState extends ChangeNotifier {
 
   /// Saves preferences to the backend settings endpoint.
   /// Do not use this method to save the application language.
-  Future<void> saveSettings(
-    Map<String, dynamic> patch,
-  ) async {
-    final res = await api.patch(
-      '/v1/me/settings',
-      body: patch,
-    );
+  Future<void> saveSettings(Map<String, dynamic> patch) async {
+    final res = await api.patch('/v1/me/settings', body: patch);
 
     settings = res is Map
         ? Map<String, dynamic>.from(res)
-        : {
-            ...settings,
-            ...patch,
-          };
+        : {...settings, ...patch};
 
     if (!_disposed) {
       notifyListeners();
@@ -768,9 +755,7 @@ class AppState extends ChangeNotifier {
   // --------------------------------------------------
 
   /// Updates partner profile fields, including application language.
-  Future<void> saveProfile(
-    Map<String, dynamic> patch,
-  ) async {
+  Future<void> saveProfile(Map<String, dynamic> patch) async {
     await api.patch('/v1/me', body: patch);
 
     await loadMe();

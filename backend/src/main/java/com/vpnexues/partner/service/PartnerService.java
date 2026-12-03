@@ -99,11 +99,25 @@ public class PartnerService {
     }
 
     public Map<String, Object> settings() {
+        return ensureSettings();
+    }
+
+    /**
+     * Older partner rows may predate the settings table. Create the row on
+     * demand so a PATCH can never silently update zero rows and lose toggles.
+     */
+    private Map<String, Object> ensureSettings() {
         Map<String, Object> s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
+        if (s == null) {
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT (partner_id) DO NOTHING",
+                    current.partnerId());
+            s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
+        }
         return s == null ? Map.of() : s;
     }
 
     public Map<String, Object> patchSettings(Dtos.SettingsBody b) {
+        ensureSettings();
         List<String> sets = new ArrayList<>();
         List<Object> args = new ArrayList<>();
         if (b.autoAcceptNearby() != null) { sets.add("auto_accept_nearby = ?"); args.add(b.autoAcceptNearby()); }

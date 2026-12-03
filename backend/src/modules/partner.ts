@@ -55,7 +55,16 @@ export default async function partnerRoutes(app: FastifyInstance) {
   })
 
   /** Settings screen. */
-  app.get('/settings', async (req) => one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)]))
+  const ensureSettings = async (pid: string) => {
+    let settings = await one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [pid])
+    if (!settings) {
+      await query(`INSERT INTO partner_settings (partner_id) VALUES ($1) ON CONFLICT (partner_id) DO NOTHING`, [pid])
+      settings = await one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [pid])
+    }
+    return settings ?? {}
+  }
+
+  app.get('/settings', async (req) => ensureSettings(partnerId(req)))
 
   app.patch('/settings', async (req) => {
     const b = parse(z.object({
@@ -63,13 +72,15 @@ export default async function partnerRoutes(app: FastifyInstance) {
       payoutAlerts: z.boolean(), offersCampaigns: z.boolean(), darkModeAtNight: z.boolean(), dataSaver: z.boolean(),
       voiceNavigation: z.boolean(), fingerprintUnlock: z.boolean(),
     }).partial(), req.body)
+    const pid = partnerId(req)
+    await ensureSettings(pid)
     const snake = (k: string) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())
     const keys = Object.keys(b)
     if (keys.length) {
       await query(`UPDATE partner_settings SET ${keys.map((k, i) => `${snake(k)} = $${i + 2}`).join(', ')} WHERE partner_id = $1`,
-        [partnerId(req), ...keys.map((k) => (b as any)[k])])
+        [pid, ...keys.map((k) => (b as any)[k])])
     }
-    return one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)])
+    return ensureSettings(pid)
   })
 
   /** My zone screen: hub, radius options, areas covered. */

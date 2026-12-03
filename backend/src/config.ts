@@ -55,6 +55,13 @@ const schema = z.object({
   // Business rules
   INSTANT_PAYOUT_FEE_PAISE: z.coerce.number().int().default(1000),
   INSTANT_PAYOUT_MIN_PAISE: z.coerce.number().int().default(10000),
+
+  // Seller → partner order ingestion. The key is a server-to-server secret
+  // shared with the Seller backend; it is never shipped as a partner JWT.
+  SELLER_INGEST_API_KEY: z.string().min(16).optional(),
+  SELLER_DEFAULT_HUB_ID: z.uuid().optional(),
+  SELLER_BASE_PAY_PAISE: z.coerce.number().int().min(0).default(5000),
+  SELLER_DISTANCE_PAISE_PER_KM: z.coerce.number().int().min(0).default(500),
 })
 
 const parsed = schema.safeParse(process.env)

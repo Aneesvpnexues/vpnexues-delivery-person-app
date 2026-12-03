@@ -43,10 +43,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    // Test mode: read settings locally without calling the backend.
-    if (widget.state.isLocalizationTestMode) {
+    // Show the cached values immediately so a slow or offline request never
+    // makes every toggle look reset.
+    final cached = Map<String, dynamic>.from(widget.state.settings);
+    if (cached.isNotEmpty) {
       setState(() {
-        _s = Map<String, dynamic>.from(widget.state.settings);
+        _s = cached;
+        _loading = false;
+      });
+    }
+
+    // Test/local mode: read settings locally without calling the backend.
+    if (widget.state.isLocalizationTestMode ||
+        widget.state.api.isLocalSession) {
+      setState(() {
+        _s = cached;
         _loading = false;
       });
       return;
@@ -58,8 +69,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       if (!mounted) return;
 
+      final remote = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
+
+      // Keep locally saved choices when the server has no value for a key.
+      final merged = {...cached, ...remote};
+      widget.state.updateLocalSettings(merged);
+
       setState(() {
-        _s = res is Map ? Map<String, dynamic>.from(res) : {};
+        _s = merged;
         _loading = false;
       });
     } catch (e) {
@@ -67,46 +86,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       setState(() => _loading = false);
 
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : AppLocalizations.of(context).errLoadSettings,
-      );
+      // The cached values stay on screen; only warn when there is nothing
+      // to fall back to.
+      if (cached.isEmpty) {
+        showToast(
+          context,
+          e is ApiException
+              ? e.message
+              : AppLocalizations.of(context).errLoadSettings,
+        );
+      }
     }
   }
 
   bool _b(String key) => asBool(_s?[key]);
 
   Future<void> _update(String key, dynamic value) async {
-    final previous = _s;
+    final next = {...?_s, key: value};
 
-    setState(() {
-      _s = {
-        ...?_s,
-        key: value,
-      };
-    });
+    // Apply and persist the choice immediately. This is what keeps the
+    // toggle correct after navigating back, even before the API responds.
+    setState(() => _s = next);
+    widget.state.updateLocalSettings({key: value});
 
-    // Test mode: update only local settings.
-    if (widget.state.isLocalizationTestMode) {
-      widget.state.updateLocalSettings({key: value});
+    // Test/local mode: update only local settings.
+    if (widget.state.isLocalizationTestMode ||
+        widget.state.api.isLocalSession) {
       return;
     }
 
     // Normal mode: save to backend.
     try {
-      await widget.state.api.patch(
+      final saved = await widget.state.api.patch(
         '/v1/me/settings',
         body: {key: value},
       );
 
-      widget.state.updateLocalSettings({key: value});
+      if (saved is Map) {
+        final remote = Map<String, dynamic>.from(saved);
+        if (remote.isNotEmpty) {
+          widget.state.updateLocalSettings(remote);
+          if (mounted) {
+            setState(() => _s = {...next, ...remote});
+          }
+        }
+      }
     } catch (e) {
       if (!mounted) return;
 
-      setState(() => _s = previous);
-
+      // Keep the local choice so the UI does not snap back while offline;
+      // the next successful load/save reconciles it with the server.
       showToast(
         context,
         e is ApiException
@@ -121,9 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
 
-    final city = me['city'] is Map
-        ? asString((me['city'] as Map)['name'])
-        : '';
+    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
 
     final hub = me['hub'] is Map
         ? asString((me['hub'] as Map)['name'], l.noHub)
@@ -131,17 +158,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     final km = asInt(me['deliveryRadiusKm'], 5);
 
-    final navApp = asString(
-      _s?['navigationApp'],
-      'google_maps',
-    );
+    final navApp = asString(_s?['navigationApp'], 'google_maps');
 
     // The backend stores the selected language in the partners table.
     // Therefore, use the partner profile as the source of truth.
     final lang = asString(
-  widget.state.settings['language'],
-  asString(me['language'], 'en'),
-);
+      me['language'],
+      asString(widget.state.settings['language'], 'en'),
+    );
 
     Widget toggle(String key) {
       return ToggleSwitch(
@@ -161,262 +185,247 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               const Backdrop(),
 
-          BackBar(title: l.settingsTitle),
+              BackBar(title: l.settingsTitle),
 
-          DTxt(
-            l.secDeliveries,
-            x: 20,
-            y: 100,
-            s: 11,
-            wt: FontWeight.w700,
-            lh: 15.4,
-            c: C.accent,
-            ls: 1.2,
-          ),
+              DTxt(
+                l.secDeliveries,
+                x: 20,
+                y: 100,
+                s: 11,
+                wt: FontWeight.w700,
+                lh: 15.4,
+                c: C.accent,
+                ls: 1.2,
+              ),
 
-          DBox(
-            x: 20,
-            y: 125,
-            w: 372,
-            h: 180,
-            r: 24,
-            bg: Theme.of(context).colorScheme.surface,
-            border: Border.all(color: Theme.of(context).dividerColor),
-            shadow: sh(8, 20, .04),
-          ),
+              DBox(
+                x: 20,
+                y: 125,
+                w: 372,
+                h: 180,
+                r: 24,
+                bg: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+                shadow: sh(8, 20, .04),
+              ),
 
-          _row(
-            0,
-            icon: LucideIcons.zap,
-            title: l.autoAcceptTitle,
-            sub: l.autoAcceptSub,
-            right: toggle('autoAcceptNearby'),
-          ),
+              _row(
+                0,
+                icon: LucideIcons.zap,
+                title: l.autoAcceptTitle,
+                sub: l.autoAcceptSub,
+                right: toggle('autoAcceptNearby'),
+              ),
 
-          _row(
-            1,
-            icon: LucideIcons.mapPin,
-            title: l.zoneTitle,
-            sub: '$city · $hub · $km km',
-            right: const Icon(
-              LucideIcons.chevronRight,
-              size: 16,
-              color: Color(0xFF8A988F),
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ZoneScreen(state: widget.state),
-                ),
-              );
-            },
-          ),
-
-          _row(
-            2,
-            icon: LucideIcons.navigation,
-            title: l.navTitle,
-            sub: navApp == 'in_app'
-                ? l.navInApp
-                : l.navGoogleMaps,
-            right: ToggleSwitch(
-              on: navApp != 'in_app',
-              onColor: C.green,
-              onChanged: (v) {
-                _update(
-                  'navigationApp',
-                  v ? 'google_maps' : 'in_app',
-                );
-              },
-            ),
-          ),
-
-          DTxt(
-            l.secAlerts,
-            x: 20,
-            y: 317,
-            s: 11,
-            wt: FontWeight.w700,
-            lh: 15.4,
-            c: C.accent,
-            ls: 1.2,
-          ),
-
-          DBox(
-            x: 20,
-            y: 342,
-            w: 372,
-            h: 169,
-            r: 24,
-            bg: Theme.of(context).colorScheme.surface,
-            border: Border.all(color: Theme.of(context).dividerColor),
-            shadow: sh(8, 20, .04),
-          ),
-
-          _row(
-            0,
-            base: 342,
-            h: 56.3,
-            icon: LucideIcons.volume1,
-            title: l.newOrderSoundTitle,
-            sub: l.newOrderSoundSub,
-            right: toggle('newOrderSound'),
-          ),
-
-          _row(
-            1,
-            base: 342,
-            h: 56.3,
-            icon: LucideIcons.wallet,
-            title: l.payoutAlertsTitle,
-            right: toggle('payoutAlerts'),
-          ),
-
-          _row(
-            2,
-            base: 342,
-            h: 56.3,
-            icon: LucideIcons.star,
-            title: l.offersTitle,
-            right: toggle('offersCampaigns'),
-          ),
-
-          DTxt(
-            l.secApp,
-            x: 20,
-            y: 523,
-            s: 11,
-            wt: FontWeight.w700,
-            lh: 15.4,
-            c: C.accent,
-            ls: 1.2,
-          ),
-
-          DBox(
-            x: 20,
-            y: 549,
-            w: 372,
-            h: 168,
-            r: 24,
-            bg: Theme.of(context).colorScheme.surface,
-            border: Border.all(color: Theme.of(context).dividerColor),
-            shadow: sh(8, 20, .04),
-          ),
-
-          _row(
-            0,
-            base: 549,
-            h: 56,
-            icon: LucideIcons.globe,
-            title: l.languageTitle,
-            right: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  langLabel(lang),
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                const Icon(
+              _row(
+                1,
+                icon: LucideIcons.mapPin,
+                title: l.zoneTitle,
+                sub: '$city · $hub · $km km',
+                right: const Icon(
                   LucideIcons.chevronRight,
                   size: 16,
                   color: Color(0xFF8A988F),
                 ),
-              ],
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => LanguageScreen(state: widget.state),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ZoneScreen(state: widget.state),
+                    ),
+                  );
+                },
+              ),
+
+              _row(
+                2,
+                icon: LucideIcons.navigation,
+                title: l.navTitle,
+                sub: navApp == 'in_app' ? l.navInApp : l.navGoogleMaps,
+                right: ToggleSwitch(
+                  on: navApp != 'in_app',
+                  onColor: C.green,
+                  onChanged: (v) {
+                    _update('navigationApp', v ? 'google_maps' : 'in_app');
+                  },
                 ),
-              );
-            },
-          ),
+              ),
 
-          _row(
-            1,
-            base: 549,
-            h: 56,
-            icon: LucideIcons.moon,
-            title: l.darkModeTitle,
-            // Dark mode is not available yet. Keep the switch off and
-            // show an informational message when the user taps it.
-            right: ToggleSwitch(
-              on: false,
-              onColor: C.green,
-              onChanged: (_) {
-                showToast(context, 'Dark theme mode will be available soon.');
-              },
-            ),
-          ),
+              DTxt(
+                l.secAlerts,
+                x: 20,
+                y: 317,
+                s: 11,
+                wt: FontWeight.w700,
+                lh: 15.4,
+                c: C.accent,
+                ls: 1.2,
+              ),
 
-          _row(
-            2,
-            base: 549,
-            h: 56,
-            icon: LucideIcons.activity,
-            title: l.dataSaverTitle,
-            sub: l.dataSaverSub,
-            right: toggle('dataSaver'),
-          ),
+              DBox(
+                x: 20,
+                y: 342,
+                w: 372,
+                h: 169,
+                r: 24,
+                bg: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+                shadow: sh(8, 20, .04),
+              ),
 
-          DTxt(
-            l.secSecurity,
-            x: 20,
-            y: 728,
-            s: 11,
-            wt: FontWeight.w700,
-            lh: 15.4,
-            c: C.accent,
-            ls: 1.2,
-          ),
+              _row(
+                0,
+                base: 342,
+                h: 56.3,
+                icon: LucideIcons.volume1,
+                title: l.newOrderSoundTitle,
+                sub: l.newOrderSoundSub,
+                right: toggle('newOrderSound'),
+              ),
 
-          DBox(
-            x: 20,
-            y: 754,
-            w: 372,
-            h: 126,
-            r: 24,
-            bg: Theme.of(context).colorScheme.surface,
-            border: Border.all(color: Theme.of(context).dividerColor),
-            shadow: sh(8, 20, .04),
-          ),
+              _row(
+                1,
+                base: 342,
+                h: 56.3,
+                icon: LucideIcons.wallet,
+                title: l.payoutAlertsTitle,
+                right: toggle('payoutAlerts'),
+              ),
 
-          _row(
-            0,
-            base: 754,
-            h: 63,
-            icon: LucideIcons.lock,
-            title: l.changePasswordTitle,
-            right: const Icon(
-              LucideIcons.chevronRight,
-              size: 16,
-              color: Color(0xFF8A988F),
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(
-                    state: widget.state,
-                  ),
+              _row(
+                2,
+                base: 342,
+                h: 56.3,
+                icon: LucideIcons.star,
+                title: l.offersTitle,
+                right: toggle('offersCampaigns'),
+              ),
+
+              DTxt(
+                l.secApp,
+                x: 20,
+                y: 523,
+                s: 11,
+                wt: FontWeight.w700,
+                lh: 15.4,
+                c: C.accent,
+                ls: 1.2,
+              ),
+
+              DBox(
+                x: 20,
+                y: 549,
+                w: 372,
+                h: 168,
+                r: 24,
+                bg: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+                shadow: sh(8, 20, .04),
+              ),
+
+              _row(
+                0,
+                base: 549,
+                h: 56,
+                icon: LucideIcons.globe,
+                title: l.languageTitle,
+                right: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      langLabel(lang),
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: Color(0xFF8A988F),
+                    ),
+                  ],
                 ),
-              );
-            },
-          ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => LanguageScreen(state: widget.state),
+                    ),
+                  );
+                },
+              ),
 
-          _row(
-            1,
-            base: 754,
-            h: 63,
-            icon: LucideIcons.shield,
-            title: l.fingerprintTitle,
-            right: toggle('fingerprintUnlock'),
-          ),
+              _row(
+                1,
+                base: 549,
+                h: 56,
+                icon: LucideIcons.moon,
+                title: l.darkModeTitle,
+                right: toggle('darkModeAtNight'),
+              ),
+
+              _row(
+                2,
+                base: 549,
+                h: 56,
+                icon: LucideIcons.activity,
+                title: l.dataSaverTitle,
+                sub: l.dataSaverSub,
+                right: toggle('dataSaver'),
+              ),
+
+              DTxt(
+                l.secSecurity,
+                x: 20,
+                y: 728,
+                s: 11,
+                wt: FontWeight.w700,
+                lh: 15.4,
+                c: C.accent,
+                ls: 1.2,
+              ),
+
+              DBox(
+                x: 20,
+                y: 754,
+                w: 372,
+                h: 126,
+                r: 24,
+                bg: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+                shadow: sh(8, 20, .04),
+              ),
+
+              _row(
+                0,
+                base: 754,
+                h: 63,
+                icon: LucideIcons.lock,
+                title: l.changePasswordTitle,
+                right: const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: Color(0xFF8A988F),
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ResetPasswordScreen(state: widget.state),
+                    ),
+                  );
+                },
+              ),
+
+              _row(
+                1,
+                base: 754,
+                h: 63,
+                icon: LucideIcons.shield,
+                title: l.fingerprintTitle,
+                right: toggle('fingerprintUnlock'),
+              ),
 
               // About VP Nexues is placed below the Security card.
               DTxt(
@@ -479,7 +488,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               width: 32,
               height: 32,
               child: Center(
-                child: Icon(icon, size: 16, color: Theme.of(context).colorScheme.primary),
+                child: Icon(
+                  icon,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -530,7 +543,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-
 }
 
 class LanguageScreen extends StatefulWidget {
@@ -564,20 +576,18 @@ class _LanguageScreenState extends State<LanguageScreen> {
 
     // The selected language is stored on the partner profile.
     _sel = asString(
-  widget.state.isLocalizationTestMode
-      ? widget.state.settings['language']
-      : widget.state.partner?['language'],
-  'en',
-);
+      widget.state.isLocalizationTestMode
+          ? widget.state.settings['language']
+          : widget.state.partner?['language'],
+      asString(widget.state.settings['language'], 'en'),
+    );
 
     // Guard against an old/unsupported value being returned by local state.
     if (!_langs.any((language) => language.$4 == _sel)) {
       _sel = 'en';
     }
 
-    _voice = asBool(
-      widget.state.settings['voiceNavigation'] ?? true,
-    );
+    _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
 
     _load();
   }
@@ -588,9 +598,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
       if (!mounted) return;
 
       setState(() {
-        _voice = asBool(
-          widget.state.settings['voiceNavigation'] ?? true,
-        );
+        _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
       });
 
       return;
@@ -614,43 +622,72 @@ class _LanguageScreenState extends State<LanguageScreen> {
     } catch (_) {}
   }
 
+  /// Voice navigation is a preference, so save it the moment the switch is
+  /// flipped instead of waiting for the APPLY button.
+  Future<void> _saveVoice(bool value) async {
+    final previous = _voice;
+    setState(() => _voice = value);
+    widget.state.updateLocalSettings({'voiceNavigation': value});
+
+    if (widget.state.isLocalizationTestMode ||
+        widget.state.api.isLocalSession) {
+      return;
+    }
+
+    try {
+      final saved = await widget.state.api.patch(
+        '/v1/me/settings',
+        body: {'voiceNavigation': value},
+      );
+      if (saved is Map) {
+        widget.state.updateLocalSettings(Map<String, dynamic>.from(saved));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _voice = previous);
+      widget.state.updateLocalSettings({'voiceNavigation': previous});
+      showToast(
+        context,
+        e is ApiException
+            ? e.message
+            : AppLocalizations.of(context).errSaveSetting,
+      );
+    }
+  }
+
   Future<void> _apply() async {
     setState(() => _busy = true);
 
     try {
-      if (widget.state.isLocalizationTestMode) {
-        // Test mode: update language locally.
+      if (widget.state.isLocalizationTestMode ||
+          widget.state.api.isLocalSession) {
+        // Test/local mode: update language locally.
         widget.state.updateLocalSettings({
           'language': _sel,
           'voiceNavigation': _voice,
         });
+        widget.state.applyLocalLanguage(_sel);
       } else {
         // Language belongs to the partner profile, not partner_settings.
-        // PATCH /v1/me updates partners.language.
-        await widget.state.api.patch(
-          '/v1/me',
-          body: {'language': _sel},
-        );
+        // This also updates the app locale immediately, before the request.
+        await widget.state.saveLanguage(_sel);
 
-        // Voice navigation belongs to partner_settings.
-        // PATCH /v1/me/settings updates voiceNavigation.
-        await widget.state.api.patch(
-          '/v1/me/settings',
-          body: {'voiceNavigation': _voice},
-        );
-
-        // Reload the backend values so AppState reflects the saved profile
-        // language and settings.
-        await widget.state.loadMe();
+        // Voice navigation is normally saved as soon as the switch changes.
+        // Retry it here so a previous offline toggle is not lost, but never
+        // let it block the language change.
+        try {
+          await widget.state.api.patch(
+            '/v1/me/settings',
+            body: {'voiceNavigation': _voice},
+          );
+        } catch (_) {}
       }
 
       if (!mounted) return;
 
       showToast(
         context,
-        AppLocalizations.of(context).languageSetTo(
-          langLabel(_sel),
-        ),
+        AppLocalizations.of(context).languageSetTo(langLabel(_sel)),
       );
 
       Navigator.of(context).maybePop();
@@ -691,110 +728,112 @@ class _LanguageScreenState extends State<LanguageScreen> {
             c: C.muted,
           ),
 
-        
-            
-Positioned(
-  left: 20,
-  top: 154,
-  width: 372,
-  height: 510,
-  child: ListView.separated(
-    padding: EdgeInsets.zero,
-    physics: const BouncingScrollPhysics(),
-    itemCount: _langs.length,
-    separatorBuilder: (_, __) =>
-        const SizedBox(height: 12),
-    itemBuilder: (context, i) {
-      final selected = _sel == _langs[i].$4;
+          Positioned(
+            left: 20,
+            top: 154,
+            width: 372,
+            height: 510,
+            child: ListView.separated(
+              padding: EdgeInsets.zero,
+              physics: const BouncingScrollPhysics(),
+              itemCount: _langs.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              itemBuilder: (context, i) {
+                final selected = _sel == _langs[i].$4;
 
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _busy
-            ? null
-            : () {
-                setState(() {
-                  _sel = _langs[i].$4;
-                });
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _busy
+                      ? null
+                      : () {
+                          setState(() {
+                            _sel = _langs[i].$4;
+                          });
+                        },
+                  child: Container(
+                    height: 73,
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? Theme.of(context).colorScheme.secondaryContainer
+                          : Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                                  .withValues(alpha: 0.35)
+                            : Theme.of(context).dividerColor,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            _langs[i].$1,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: selected
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _langs[i].$2,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface,
+                                ),
+                              ),
+                              Text(
+                                _langs[i].$3,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (selected)
+                          Icon(
+                            LucideIcons.check,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                      ],
+                    ),
+                  ),
+                );
               },
-        child: Container(
-          height: 73,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 15,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? Theme.of(context).colorScheme.secondaryContainer
-                : Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: selected
-                  ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.35)
-                  : Theme.of(context).dividerColor,
             ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  _langs[i].$1,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: selected
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _langs[i].$2,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                    Text(
-                      _langs[i].$3,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (selected)
-                Icon(
-                  LucideIcons.check,
-                  size: 16,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-            ],
-          ),
-        ),
-      );
-    },
-  ),
-),
 
           DBox(
             x: 20,
@@ -817,24 +856,14 @@ Positioned(
             lh: 20,
           ),
 
-          DTxt(
-            l.voiceNavSub,
-            x: 36,
-            y: 715,
-            s: 12,
-            lh: 16.8,
-          ),
+          DTxt(l.voiceNavSub, x: 36, y: 715, s: 12, lh: 16.8),
 
           ToggleSwitch(
             x: 325,
             y: 698,
             on: _voice,
             onColor: C.green,
-            onChanged: (v) {
-              setState(() {
-                _voice = v;
-              });
-            },
+            onChanged: _saveVoice,
           ),
 
           Positioned(
