@@ -6,9 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
-import 'package:vpnexues_partner/screens/firebase_phone_auth_screen.dart';
 import 'package:vpnexues_partner/screens/login_screen.dart';
-import 'package:vpnexues_partner/screens/reset_password_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/support_screen.dart';
@@ -106,6 +104,29 @@ void main() {
     );
   });
 
+  testWidgets('welcome logo fades and scales in over 600ms', (tester) async {
+    final state = await _state();
+    await tester.pumpWidget(_app(SplashScreen(state: state)));
+
+    double logoScale() => tester
+        .widget<Transform>(find.byKey(const Key('welcome-logo-scale')))
+        .transform
+        .storage[0];
+    double logoOpacity() => tester
+        .widget<Opacity>(find.byKey(const Key('welcome-logo-fade')))
+        .opacity;
+
+    expect(logoOpacity(), 0);
+    expect(logoScale(), closeTo(.94, .001));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(logoOpacity(), greaterThan(0));
+    expect(logoOpacity(), lessThan(1));
+    expect(logoScale(), greaterThan(.94));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(logoOpacity(), 1);
+    expect(logoScale(), closeTo(1, .001));
+  });
+
   testWidgets('welcome actions keep signup and login destinations', (
     tester,
   ) async {
@@ -140,135 +161,58 @@ void main() {
     expect(find.text('I ALREADY HAVE AN ACCOUNT'), findsNothing);
   });
 
-  testWidgets('login screen exposes only working sign-in affordances', (
+  testWidgets('login screen exposes only OTP sign-in affordances', (
     tester,
   ) async {
     final state = await _state();
     await tester.pumpWidget(_app(LoginScreen(state: state)));
-
     expect(find.text('Welcome back!'), findsOneWidget);
     expect(
-      find.text('Sign in to manage your deliveries and earnings.'),
+      find.textContaining('securely access your partner account'),
       findsOneWidget,
     );
     expect(find.text('Mobile number'), findsOneWidget);
-    expect(find.text('Password'), findsNWidgets(2));
-    expect(find.text('Forgot password?'), findsOneWidget);
-    expect(find.text('LOG IN →'), findsOneWidget);
-    expect(find.text('OR'), findsOneWidget);
-    expect(find.text('VERIFY WITH FIREBASE OTP'), findsOneWidget);
+    expect(find.text('Password'), findsNothing);
+    expect(find.text('Forgot password?'), findsNothing);
+    expect(find.text('SEND OTP'), findsOneWidget);
+    expect(find.text('SECURE PHONE VERIFICATION'), findsOneWidget);
     expect(find.text('New to VP Nexues?'), findsOneWidget);
-    expect(find.text('CREATE A PARTNER ACCOUNT'), findsOneWidget);
-
-    final logo = tester.widget<Image>(
-      find.descendant(
-        of: find.byKey(const Key('login-logo')),
-        matching: find.byType(Image),
-      ),
-    );
-    expect(
-      (logo.image as AssetImage).assetName,
-      'assets/vpnexues_official_logo.png',
-    );
-    expect(
-      find.textContaining('fingerprint', findRichText: true),
-      findsNothing,
-    );
-    expect(
-      find.textContaining('Keep me logged in', findRichText: true),
-      findsNothing,
-    );
+    expect(find.text('CREATE PARTNER ACCOUNT'), findsOneWidget);
   });
-
-  testWidgets('login password visibility toggle works', (tester) async {
-    final state = await _state();
-    await tester.pumpWidget(_app(LoginScreen(state: state)));
-
-    TextField password() =>
-        tester.widget<TextField>(find.byType(TextField).last);
-
-    expect(password().obscureText, isTrue);
-    await tester.tap(find.bySemanticsLabel('Show password'));
-    await tester.pump();
-    expect(password().obscureText, isFalse);
-    await tester.tap(find.bySemanticsLabel('Hide password'));
-    await tester.pump();
-    expect(password().obscureText, isTrue);
-  });
-
-  testWidgets('login segmented tabs switch password and one-time-code modes', (
+  testWidgets('login offers Firebase OTP only, without legacy controls', (
     tester,
   ) async {
     final state = await _state();
     await tester.pumpWidget(_app(LoginScreen(state: state)));
-
-    await tester.tap(find.text('One-time code'));
-    await tester.pump();
-    expect(find.text('SEND CODE →'), findsOneWidget);
+    expect(find.text('SEND OTP'), findsOneWidget);
+    expect(find.text('SECURE PHONE VERIFICATION'), findsOneWidget);
+    expect(find.text('Password'), findsNothing);
+    expect(find.text('One-time code'), findsNothing);
     expect(find.text('Forgot password?'), findsNothing);
+    expect(find.text('Fingerprint unlock'), findsNothing);
+  });
+
+  testWidgets('pre-login help gives account support guidance', (tester) async {
+    final state = await _state();
+    await tester.pumpWidget(_app(LoginScreen(state: state)));
+    await tester.tap(find.text('Need help?'));
+    await tester.pump();
+    expect(find.text('Need help signing in?'), findsOneWidget);
     expect(
-      find.text('We will text a 6-digit one-time code to this number.'),
+      find.textContaining('registered to your partner account'),
       findsOneWidget,
     );
-
-    await tester.tap(find.text('Password'));
-    await tester.pump();
-    expect(find.text('LOG IN →'), findsOneWidget);
-    expect(find.text('Forgot password?'), findsOneWidget);
+    expect(find.byType(SupportScreen), findsNothing);
   });
 
-  testWidgets(
-    'pre-login help is explicit and does not open authenticated support',
-    (tester) async {
-      final state = await _state();
-      await tester.pumpWidget(_app(LoginScreen(state: state)));
-
-      await tester.tap(find.text('Need help?'));
-      await tester.pump();
-
-      expect(find.text('Need help signing in?'), findsOneWidget);
-      expect(
-        find.text(
-          'If you forgot your password, use Forgot password below. Support chat becomes available after you sign in.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.byType(SupportScreen), findsNothing);
-    },
-  );
-
-  testWidgets('login secondary actions keep their destinations', (
-    tester,
-  ) async {
+  testWidgets('login registration action opens signup', (tester) async {
     final state = await _state();
-    state.cities = [
-      {'id': 'city_1', 'name': 'Kozhikode', 'state': 'KL'},
-    ];
-
     await tester.pumpWidget(_app(LoginScreen(state: state)));
-    await tester.ensureVisible(find.text('VERIFY WITH FIREBASE OTP'));
-    await tester.pump();
-    await tester.tap(find.text('VERIFY WITH FIREBASE OTP'));
-    await _pumpRoute(tester);
-    expect(find.byType(FirebasePhoneAuthScreen), findsOneWidget);
-
-    await _reset(tester);
-    await tester.pumpWidget(_app(LoginScreen(state: state)));
-    await tester.ensureVisible(find.text('Forgot password?'));
-    await tester.pump();
-    await tester.tap(find.text('Forgot password?'));
-    await _pumpRoute(tester);
-    expect(find.byType(ResetPasswordScreen), findsOneWidget);
-
-    await _reset(tester);
-    await tester.pumpWidget(_app(LoginScreen(state: state)));
-    await tester.ensureVisible(find.text('CREATE A PARTNER ACCOUNT'));
-    await tester.pump();
-    await tester.tap(find.text('CREATE A PARTNER ACCOUNT'));
+    await tester.ensureVisible(find.text('CREATE PARTNER ACCOUNT'));
+    await tester.tap(find.text('CREATE PARTNER ACCOUNT'));
     await _pumpRoute(tester);
     expect(find.byType(SignupScreen), findsOneWidget);
   });
-
   testWidgets('welcome and login fit common phone sizes', (tester) async {
     final state = await _state();
     final errors = <String>[];
@@ -308,17 +252,18 @@ void main() {
   ) async {
     final state = await _state();
     await tester.pumpWidget(_app(SplashScreen(state: state)));
-    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 700));
 
     final rider = find.byKey(const Key('delivery-rider-art'));
     expect(rider, findsOneWidget);
     expect(find.byKey(const Key('delivery-pin')), findsNothing);
 
     final floatBefore = tester.getRect(rider);
-    await tester.pump(const Duration(milliseconds: 1800));
+    await tester.pump(const Duration(milliseconds: 1300));
     final floatAfter = tester.getRect(rider);
     expect(floatAfter.left, closeTo(floatBefore.left, 0.5));
-    expect((floatAfter.top - floatBefore.top).abs(), lessThan(2.5));
+    expect((floatAfter.top - floatBefore.top).abs(), greaterThan(5));
+    expect((floatAfter.top - floatBefore.top).abs(), lessThan(9));
 
     await _reset(tester);
     await tester.pumpWidget(
@@ -332,26 +277,22 @@ void main() {
     expect(staticAfter.top, closeTo(staticBefore.top, 0.5));
   });
 
-  testWidgets('login validation errors appear inline and clear on edit', (
+  testWidgets('invalid login phone is shown inline and clears on edit', (
     tester,
   ) async {
     final state = await _state();
     await tester.pumpWidget(_app(LoginScreen(state: state)));
-    await tester.pump(const Duration(milliseconds: 850));
-
-    await tester.tap(find.text('LOG IN →'));
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('SEND OTP'));
+    await tester.pump();
     expect(find.byKey(const Key('mobile-error')), findsOneWidget);
     expect(
-      find.text('Enter a valid Indian mobile number starting with 6, 7, 8 or 9'),
-      findsWidgets,
+      find.text('Enter a valid mobile number for the selected country.'),
+      findsOneWidget,
     );
-
     await tester.enterText(find.byType(TextField).first, '9876543210');
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
     expect(find.byKey(const Key('mobile-error')), findsNothing);
   });
-
   testWidgets('login stays stable with keyboard and scaled text', (
     tester,
   ) async {
@@ -374,6 +315,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('LOG IN →'), findsOneWidget);
+    expect(find.text('SEND OTP'), findsOneWidget);
   });
 }

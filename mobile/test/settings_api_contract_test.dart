@@ -37,6 +37,7 @@ void main() {
       }
       return jsonResponse(404, {'error': {'code': 'ROUTE_NOT_FOUND', 'message': 'Unexpected path'}});
     }));
+    await api.api.setTokens(tokenResponse('access-settings', 'refresh-settings'));
 
     await api.saveProfile({'language': 'ta'});
     await api.saveSettings({'voiceNavigation': true});

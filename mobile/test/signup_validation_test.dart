@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
+import 'package:vpnexues_partner/core/firebase_startup.dart';
 import 'package:vpnexues_partner/core/firebase_phone_auth.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
@@ -52,12 +53,42 @@ Future<AppState> buildState(http.Client client) async {
     ApiClient(prefs, vault: MemoryVault(), httpClient: client),
   );
   state.cities = [
-    {'id': 7, 'name': 'Chennai', 'state': 'Tamil Nadu'},
+    {'id': 7, 'name': 'Chennai', 'state': 'Tamil Nadu', 'countryCode': 'IN'},
   ];
   return state;
 }
 
 void main() {
+  testWidgets('signup defers initial city loading until after first frame', (
+    tester,
+  ) async {
+    var cityRequests = 0;
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/cities') {
+          cityRequests++;
+          return http.Response(
+            '[{"id":9,"name":"Colombo","state":"Western","countryCode":"LK"}]',
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        return http.Response('', 404);
+      }),
+    );
+    state.cities.clear();
+
+    await tester.pumpWidget(MaterialApp(home: SignupScreen(state: state)));
+    expect(tester.takeException(), isNull);
+
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(cityRequests, 1);
+    expect(state.cities.single['name'], 'Colombo');
+    expect(state.citiesLoading, isFalse);
+  });
+
   testWidgets('signup validates name and phone before starting Firebase OTP', (
     tester,
   ) async {
@@ -104,6 +135,7 @@ void main() {
         });
       }),
     );
+    state.applyFirebaseStartup(const FirebaseStartupResult(ready: true));
 
     await tester.pumpWidget(
       MaterialApp(

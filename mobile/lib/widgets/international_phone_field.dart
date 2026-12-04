@@ -9,6 +9,7 @@ class InternationalPhoneField extends StatefulWidget {
     required this.controller,
     this.initialCountryCode = 'IN',
     this.onChanged,
+    this.onCountryChanged,
     this.enabled = true,
     this.hintText = 'Phone number',
     this.borderColor = const Color(0xFFE5EAE7),
@@ -19,6 +20,7 @@ class InternationalPhoneField extends StatefulWidget {
   final TextEditingController controller;
   final String initialCountryCode;
   final ValueChanged<InternationalPhoneValue>? onChanged;
+  final ValueChanged<String>? onCountryChanged;
   final bool enabled;
   final String hintText;
   final Color borderColor;
@@ -34,9 +36,9 @@ class InternationalPhoneField extends StatefulWidget {
       final digits = nationalNumber.replaceAll(RegExp(r'\D'), '');
       // Firebase test numbers use a reserved range and may fail Google's
       // public metadata checks. Let Firebase validate the configured test ID.
-      if (isoCode.toUpperCase() == 'IN' && digits == '3005557897') {
+      if (isoCode.toUpperCase() == 'IN' && digits == '3005557887') {
         return const InternationalPhoneValue(
-          e164: '+913005557897',
+          e164: '+913005557887',
           isValid: true,
         );
       }
@@ -98,6 +100,7 @@ class _InternationalPhoneFieldState extends State<InternationalPhoneField> {
       ),
       onSelect: (country) {
         setState(() => _country = country);
+        widget.onCountryChanged?.call(country.countryCode.toUpperCase());
         _notify(widget.controller.text);
       },
     );

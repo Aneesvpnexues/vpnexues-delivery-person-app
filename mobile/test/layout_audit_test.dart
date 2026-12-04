@@ -20,14 +20,11 @@ import 'package:vpnexues_partner/screens/money_tab.dart';
 import 'package:vpnexues_partner/screens/notifications_screen.dart';
 import 'package:vpnexues_partner/screens/order_detail_screen.dart';
 import 'package:vpnexues_partner/screens/orders_tab.dart';
-import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/pickup_qr_screen.dart';
 import 'package:vpnexues_partner/screens/profile_tab.dart';
-import 'package:vpnexues_partner/screens/reset_password_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/screens/settings_screen.dart';
-import 'package:vpnexues_partner/screens/set_password_screen.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/sos_screen.dart';
 import 'package:vpnexues_partner/screens/support_screen.dart';
@@ -87,12 +84,6 @@ void main() {
       'SplashScreen.loading': (s) => SplashScreen(state: s, loading: true),
       'LoginScreen': (s) => LoginScreen(state: s),
       'SignupScreen': (s) => SignupScreen(state: s),
-      'OtpScreen': (s) =>
-          OtpScreen(state: s, phone: '9876543210', purpose: 'login'),
-      'SetPasswordScreen': (s) => SetPasswordScreen(state: s),
-      'SetPasswordScreen.fromSettings': (s) =>
-          SetPasswordScreen(state: s, fromSettings: true),
-      'ResetPasswordScreen': (s) => ResetPasswordScreen(state: s),
       'HomeShell': (s) => HomeShell(state: s),
       'HomeTab': (s) => HomeTab(state: s, onOpenTab: onOpenTab),
       'OrdersTab': (s) => OrdersTab(state: s, onOpenTab: onOpenTab),

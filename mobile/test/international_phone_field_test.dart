@@ -26,9 +26,9 @@ void main() {
   });
 
   test('temporarily allows the configured Firebase India test number', () {
-    final result = InternationalPhoneField.parse('3005557897', 'IN');
+    final result = InternationalPhoneField.parse('3005557887', 'IN');
     expect(result.isValid, isTrue);
-    expect(result.e164, '+913005557897');
+    expect(result.e164, '+913005557887');
   });
 
   test('explains Indian mobile number prefix requirements', () {

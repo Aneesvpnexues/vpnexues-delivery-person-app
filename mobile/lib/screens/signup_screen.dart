@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api_client.dart';
-import '../core/firebase_startup.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -30,6 +30,7 @@ class _SignupScreenState extends State<SignupScreen> {
   final _cityCtl = TextEditingController();
   int? _cityId;
   bool _pickCity = false;
+  String _selectedCountryCode = 'IN';
   String _vehicle = 'Motorbike';
   bool _agree = true;
   bool _busy = false;
@@ -49,7 +50,16 @@ class _SignupScreenState extends State<SignupScreen> {
   void initState() {
     super.initState();
     widget.state.addListener(_onState);
-    if (widget.state.cities.isEmpty) widget.state.loadCities();
+    if (widget.state.cities.isEmpty && !widget.state.citiesLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            widget.state.cities.isNotEmpty ||
+            widget.state.citiesLoading) {
+          return;
+        }
+        unawaited(widget.state.loadCities());
+      });
+    }
   }
 
   void _onState() {
@@ -73,11 +83,22 @@ class _SignupScreenState extends State<SignupScreen> {
     return null;
   }
 
+  bool get _cityRequired {
+    if (widget.state.citiesLoading) return true;
+    return widget.state.cities.any(
+      (city) =>
+          city['countryCode']?.toString().toUpperCase() == _selectedCountryCode,
+    );
+  }
+
   List<Map<String, dynamic>> get _visibleCities {
-    final all = widget.state.cities;
+    final all = widget.state.cities.where(
+      (city) =>
+          city['countryCode']?.toString().toUpperCase() == _selectedCountryCode,
+    );
     final q = _cityCtl.text.trim().toLowerCase();
     final selected = _selectedCity?['name']?.toString().toLowerCase();
-    if (q.isEmpty || q == selected) return all;
+    if (q.isEmpty || q == selected) return all.toList();
     return all
         .where(
           (c) =>
@@ -88,6 +109,7 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   void _openCityPicker() {
+    if (!_cityRequired) return;
     FocusScope.of(context).unfocus();
     setState(() => _pickCity = true);
   }
@@ -126,7 +148,7 @@ class _SignupScreenState extends State<SignupScreen> {
         _showError('Enter a valid mobile number for the selected country');
         return;
       }
-      if (_cityId == null) {
+      if (_cityRequired && _cityId == null) {
         _showError('Choose your city');
         return;
       }
@@ -134,13 +156,13 @@ class _SignupScreenState extends State<SignupScreen> {
         _showError('Please accept the partner terms to continue');
         return;
       }
-        if (!widget.state.firebaseReady) {
-          _showError(
-            widget.state.firebaseNotice ??
-                'Firebase phone verification is not configured on this device.',
-          );
-          return;
-        }
+      if (!widget.state.firebaseReady) {
+        _showError(
+          widget.state.firebaseNotice ??
+              'Firebase phone verification is not configured on this device.',
+        );
+        return;
+      }
       if (mounted) {
         setState(() {
           _busy = true;
@@ -158,7 +180,7 @@ class _SignupScreenState extends State<SignupScreen> {
             initialPhoneNumber: phone,
             signupProfile: FirebaseSignupProfile(
               fullName: name,
-              cityId: _cityId!,
+              cityId: _cityId,
               vehicleType: vehicle,
               referralCode: referral,
             ),
@@ -248,13 +270,14 @@ class _SignupScreenState extends State<SignupScreen> {
             BackBar(
               title: 'Create account',
               step: 1,
+              totalSteps: 2,
               onBack: () => Navigator.of(context).maybePop(),
             ),
-            for (var i = 0; i < 5; i++)
+            for (var i = 0; i < 2; i++)
               DBox(
-                x: 20 + i * 76.0,
+                x: 20 + i * 192.0,
                 y: 104,
-                w: 70,
+                w: 180,
                 h: 6,
                 r: 3,
                 bg: i == 0 ? C.lime : C.line,
@@ -358,6 +381,12 @@ class _SignupScreenState extends State<SignupScreen> {
               child: InternationalPhoneField(
                 controller: _mobile,
                 borderColor: C.green,
+                onCountryChanged: (countryCode) => setState(() {
+                  _selectedCountryCode = countryCode;
+                  _cityId = null;
+                  _cityCtl.clear();
+                  _pickCity = _cityRequired;
+                }),
                 onChanged: (value) => setState(() {
                   _phoneE164 = value.e164;
                   _phoneValid = value.isValid;
@@ -375,8 +404,8 @@ class _SignupScreenState extends State<SignupScreen> {
               c: C.muted,
             ),
 
-            const DTxt(
-              'City',
+            DTxt(
+              _cityRequired ? 'City' : 'City (optional)',
               x: 20,
               y: 466,
               w: 372,
@@ -401,7 +430,8 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 24,
               child: TextField(
                 controller: _cityCtl,
-                onTap: () => setState(() => _pickCity = true),
+                readOnly: !_cityRequired,
+                onTap: _openCityPicker,
                 onChanged: (_) => setState(() {
                   _pickCity = true;
                   if (_cityCtl.text.trim() !=
@@ -427,7 +457,9 @@ class _SignupScreenState extends State<SignupScreen> {
                   focusedErrorBorder: InputBorder.none,
                   hintText: widget.state.citiesLoading && cities.isEmpty
                       ? 'Loading cities�?�'
-                      : 'Type or choose your city',
+                      : _cityRequired
+                      ? 'Type or choose your city'
+                      : 'Optional for now',
                   hintStyle: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 16,
@@ -590,6 +622,17 @@ class _SignupScreenState extends State<SignupScreen> {
     final st = widget.state;
     final visible = _visibleCities;
     final q = _cityCtl.text.trim();
+    final hasCitiesForCountry = st.cities.any(
+      (city) =>
+          city['countryCode']?.toString().toUpperCase() == _selectedCountryCode,
+    );
+    final emptyMessage = st.citiesFailed
+        ? "Couldn't load cities. Check your connection."
+        : !hasCitiesForCountry
+        ? 'No partner cities available in the selected country yet.'
+        : q.isEmpty
+        ? 'No cities available yet.'
+        : 'No city matches "$q".';
     final items = <Widget>[
       for (var i = 0; i < visible.length; i++)
         InkWell(
@@ -649,11 +692,7 @@ class _SignupScreenState extends State<SignupScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                st.citiesFailed
-                    ? "Couldn't load cities. Check your connection."
-                    : q.isEmpty
-                    ? 'No cities available yet.'
-                    : 'No city matches "$q".',
+                emptyMessage,
                 style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
