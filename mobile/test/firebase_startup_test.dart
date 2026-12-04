@@ -24,8 +24,8 @@ void main() {
     );
 
     expect(result.ready, isFalse);
-    expect(result.message, contains('Firebase configuration is unavailable'));
-    expect(result.message, contains('password sign-in still works'));
+    expect(result.message, contains('Phone verification is unavailable'));
+    expect(result.message, contains('try again later'));
     expect(result.message, isNot(contains('google-services.json')));
   });
 }

@@ -22,10 +22,17 @@ class MemorySecureStore implements SecureKeyValueStore {
 
 class MemoryVault implements TokenVault {
   TokenPair? pair;
-  String? pendingRevocation;
+  final List<String> pendingRevocations = [];
+  CachedPartnerProfile? cachedProfile;
   bool initialized = false;
+  bool failWrites = false;
 
-  MemoryVault({this.pair, this.pendingRevocation});
+  MemoryVault({this.pair, String? pendingRevocation, this.cachedProfile}) {
+    if (pendingRevocation != null) pendingRevocations.add(pendingRevocation);
+  }
+
+  String? get pendingRevocation =>
+      pendingRevocations.isEmpty ? null : pendingRevocations.first;
 
   @override
   Future<void> initialize() async => initialized = true;
@@ -34,40 +41,62 @@ class MemoryVault implements TokenVault {
   Future<TokenPair?> read() async => pair;
 
   @override
-  Future<void> write(TokenPair tokens) async => pair = tokens;
+  Future<void> write(TokenPair tokens) async {
+    if (failWrites) throw StateError('secure storage unavailable');
+    pair = tokens;
+  }
 
   @override
-  Future<void> clear() async => pair = null;
+  Future<void> clear() async {
+    pair = null;
+    cachedProfile = null;
+  }
 
   @override
-  Future<String?> readPendingRevocation() async => pendingRevocation;
+  Future<List<String>> readPendingRevocations() async =>
+      List<String>.from(pendingRevocations);
 
   @override
-  Future<void> writePendingRevocation(String refreshToken) async =>
-      pendingRevocation = refreshToken;
+  Future<void> enqueuePendingRevocation(String refreshToken) async {
+    if (!pendingRevocations.contains(refreshToken)) {
+      pendingRevocations.add(refreshToken);
+    }
+  }
 
   @override
-  Future<void> clearPendingRevocation() async => pendingRevocation = null;
+  Future<void> removePendingRevocation(String refreshToken) async =>
+      pendingRevocations.remove(refreshToken);
+
+  @override
+  Future<CachedPartnerProfile?> readCachedProfile() async => cachedProfile;
+
+  @override
+  Future<void> writeCachedProfile(CachedPartnerProfile profile) async =>
+      cachedProfile = profile;
+
+  @override
+  Future<void> clearCachedProfile() async => cachedProfile = null;
 }
 
-http.Response jsonResponse(int status, Map<String, dynamic> body) => http.Response(
+http.Response jsonResponse(int status, Map<String, dynamic> body) =>
+    http.Response(
       jsonEncode(body),
       status,
       headers: {'Content-Type': 'application/json'},
     );
 
 Map<String, dynamic> tokenResponse(String access, String refresh) => {
-      'accessToken': access,
-      'refreshToken': refresh,
-      'tokenType': 'Bearer',
-      'expiresIn': 300,
-    };
+  'accessToken': access,
+  'refreshToken': refresh,
+  'tokenType': 'Bearer',
+  'expiresIn': 300,
+};
 
 /// Mirrors the real Fastify `/v1/auth/*` response: `expiresIn` is the string
 /// from config (`15m`), not a numeric Dart duration.
 Map<String, dynamic> backendTokenResponse(String access, String refresh) => {
-      'accessToken': access,
-      'refreshToken': refresh,
-      'tokenType': 'Bearer',
-      'expiresIn': '15m',
-    };
+  'accessToken': access,
+  'refreshToken': refresh,
+  'tokenType': 'Bearer',
+  'expiresIn': '15m',
+};

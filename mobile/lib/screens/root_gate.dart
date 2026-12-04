@@ -246,6 +246,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _logoEntrance;
   late final AnimationController _intro;
   late final AnimationController _deliveryMotion;
   late final Image _hero;
@@ -256,13 +257,17 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
+    _logoEntrance = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
     _intro = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1100),
+      duration: const Duration(milliseconds: 700),
     );
     _deliveryMotion = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 6),
+      duration: const Duration(milliseconds: 2600),
     );
     _hero = Image.asset(
       'assets/vpnexues_delivery_hero.png',
@@ -283,9 +288,11 @@ class _SplashScreenState extends State<SplashScreen>
     if (!_introStarted) {
       _introStarted = true;
       if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _logoEntrance.value = 1;
         _intro.value = 1;
         _deliveryMotion.value = .5;
       } else {
+        _logoEntrance.forward(from: 0);
         _intro.forward(from: 0);
         _deliveryMotion.repeat(reverse: true);
       }
@@ -303,7 +310,9 @@ class _SplashScreenState extends State<SplashScreen>
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduced) {
       _intro.stop();
+      _logoEntrance.stop();
       _deliveryMotion.stop();
+      _logoEntrance.value = 1;
       _intro.value = 1;
       _deliveryMotion.value = .5;
       return;
@@ -314,8 +323,12 @@ class _SplashScreenState extends State<SplashScreen>
         (lifecycle == null || lifecycle == AppLifecycleState.resumed);
     if (!onScreen) {
       _intro.stop();
+      _logoEntrance.stop();
       _deliveryMotion.stop();
       return;
+    }
+    if (_logoEntrance.value < 1 && !_logoEntrance.isAnimating) {
+      _logoEntrance.forward();
     }
     if (_intro.value < 1 && !_intro.isAnimating) {
       _intro.forward();
@@ -333,6 +346,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _logoEntrance.dispose();
     _intro.dispose();
     _deliveryMotion.dispose();
     super.dispose();
@@ -451,12 +465,22 @@ class _SplashScreenState extends State<SplashScreen>
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             AnimatedBuilder(
-                              animation: _intro,
-                              builder: (context, child) => _SplashEntrance(
-                                progress: _section(0, .32),
-                                slide: 12,
-                                child: child!,
-                              ),
+                              animation: _logoEntrance,
+                              builder: (context, child) {
+                                final progress = Curves.easeOutCubic.transform(
+                                  _logoEntrance.value,
+                                );
+                                return Opacity(
+                                  key: const Key('welcome-logo-fade'),
+                                  opacity: progress,
+                                  alwaysIncludeSemantics: true,
+                                  child: Transform.scale(
+                                    key: const Key('welcome-logo-scale'),
+                                    scale: .94 + (.06 * progress),
+                                    child: child,
+                                  ),
+                                );
+                              },
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.center,
@@ -516,11 +540,11 @@ class _SplashScreenState extends State<SplashScreen>
                                           Transform.translate(
                                             offset: Offset(
                                               0,
-                                              math.cos(
+                                              -math.cos(
                                                     _deliveryMotion.value *
                                                         math.pi,
                                                   ) *
-                                                  1.5,
+                                                  5,
                                             ),
                                             child: child,
                                           ),
@@ -635,27 +659,71 @@ class _SplashScreenState extends State<SplashScreen>
                                         ),
                                       )
                                     else ...[
-                                      Btn(
-                                        kind: BtnKind.yellow,
-                                        w: contentWidth,
-                                        h: 58,
-                                        label: 'GET STARTED',
-                                        icon: LucideIcons.arrowRight,
-                                        iconAfter: true,
-                                        onTap: widget.state == null
-                                            ? null
-                                            : openSignup,
+                                      if (widget.state?.offline == true &&
+                                          widget.state?.cachedPartner !=
+                                              null) ...[
+                                        Container(
+                                          key: const Key(
+                                            'offline-profile-cache',
+                                          ),
+                                          width: contentWidth,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 11,
+                                          ),
+                                          margin: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEAF4DE),
+                                            borderRadius: BorderRadius.circular(
+                                              14,
+                                            ),
+                                            border: Border.all(
+                                              color: const Color(0xFFD7E7C8),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'Saved profile: ${widget.state!.cachedPartner!.fullName}. Reconnect to verify your session.',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: C.inkSoft,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      _WelcomePressFeedback(
+                                        key: const Key(
+                                          'welcome-get-started-press',
+                                        ),
+                                        child: Btn(
+                                          kind: BtnKind.yellow,
+                                          w: contentWidth,
+                                          h: 58,
+                                          label: 'GET STARTED',
+                                          icon: LucideIcons.arrowRight,
+                                          iconAfter: true,
+                                          onTap: widget.state == null
+                                              ? null
+                                              : openSignup,
+                                        ),
                                       ),
                                       const SizedBox(height: 12),
-                                      Btn(
-                                        kind: BtnKind.outline,
-                                        w: contentWidth,
-                                        h: 52,
-                                        fs: 12,
-                                        label: 'I ALREADY HAVE AN ACCOUNT',
-                                        onTap: widget.state == null
-                                            ? null
-                                            : openLogin,
+                                      _WelcomePressFeedback(
+                                        key: const Key('welcome-login-press'),
+                                        child: Btn(
+                                          kind: BtnKind.outline,
+                                          w: contentWidth,
+                                          h: 52,
+                                          fs: 12,
+                                          label: 'I ALREADY HAVE AN ACCOUNT',
+                                          onTap: widget.state == null
+                                              ? null
+                                              : openLogin,
+                                        ),
                                       ),
                                     ],
                                   ],
@@ -745,6 +813,42 @@ class _SplashEntrance extends StatelessWidget {
       child: Transform.translate(
         offset: Offset(0, (1 - progress) * slide),
         child: child,
+      ),
+    );
+  }
+}
+
+class _WelcomePressFeedback extends StatefulWidget {
+  const _WelcomePressFeedback({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_WelcomePressFeedback> createState() => _WelcomePressFeedbackState();
+}
+
+class _WelcomePressFeedbackState extends State<_WelcomePressFeedback> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Listener(
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale: _pressed ? .985 : 1,
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
       ),
     );
   }

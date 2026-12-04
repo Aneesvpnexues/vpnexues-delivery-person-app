@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -239,6 +241,40 @@ void main() {
     },
   );
 
+  test(
+    'secure storage failure revokes the newly issued backend session',
+    () async {
+      var revoked = false;
+      final vault = MemoryVault()..failWrites = true;
+      final client = await buildClient(
+        vault,
+        MockClient((request) async {
+          if (request.url.path.endsWith('/v1/auth/logout')) {
+            revoked = request.body.contains('refresh-new');
+            return jsonResponse(200, {'ok': true});
+          }
+          return jsonResponse(404, {});
+        }),
+      );
+
+      await expectLater(
+        client.setTokens(tokenResponse('access-new', 'refresh-new')),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.code,
+            'code',
+            'SECURE_STORAGE_FAILED',
+          ),
+        ),
+      );
+
+      expect(revoked, isTrue);
+      expect(client.hasSession, isFalse);
+      expect(vault.pair, isNull);
+      expect(vault.pendingRevocation, isNull);
+    },
+  );
+
   test('pending logout is flushed once connectivity returns', () async {
     final seen = <String>[];
     final vault = MemoryVault(pendingRevocation: 'refresh-old');
@@ -273,4 +309,146 @@ void main() {
 
     expect(vault.pendingRevocation, 'refresh-old');
   });
+
+  test('flushing an old offline logout leaves a newly authenticated session intact', () async {
+    String? revokedToken;
+    final vault = MemoryVault();
+    final client = await buildClient(
+      vault,
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/auth/logout')) {
+          revokedToken = request.body;
+          return jsonResponse(200, {'ok': true});
+        }
+        return jsonResponse(200, {});
+      }),
+    );
+    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+    await client.clear(retainForRevocation: true);
+    await client.setTokens(tokenResponse('access-new', 'refresh-new'));
+
+    await client.flushPendingLogout();
+
+    expect(revokedToken, contains('refresh-old'));
+    expect(client.accessToken, 'access-new');
+    expect(client.refreshToken, 'refresh-new');
+    expect(vault.pair?.refreshToken, 'refresh-new');
+    expect(vault.pendingRevocation, isNull);
+  });
+
+  test('logout invalidates a delayed refresh response', () async {
+    final refreshStarted = Completer<void>();
+    final refreshResponse = Completer<http.Response>();
+    final vault = MemoryVault();
+    final client = await buildClient(
+      vault,
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/me')) {
+          return jsonResponse(401, {
+            'error': {'code': 'UNAUTHENTICATED', 'message': 'Expired'},
+          });
+        }
+        if (request.url.path.endsWith('/v1/auth/refresh')) {
+          refreshStarted.complete();
+          return refreshResponse.future;
+        }
+        if (request.url.path.endsWith('/v1/auth/logout')) {
+          return jsonResponse(200, {'ok': true});
+        }
+        return jsonResponse(404, {});
+      }),
+    );
+    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+
+    final request = client.get('/v1/me');
+    await refreshStarted.future;
+    await client.clear(retainForRevocation: true);
+    refreshResponse.complete(
+      jsonResponse(200, tokenResponse('late-access', 'late-refresh')),
+    );
+
+    await expectLater(request, throwsA(isA<ApiException>()));
+    expect(client.accessToken, isNull);
+    expect(client.refreshToken, isNull);
+    expect(vault.pair, isNull);
+    expect(vault.pendingRevocations, ['refresh-old']);
+  });
+
+  test(
+    'a delayed old refresh cannot overwrite an immediate new login',
+    () async {
+      final refreshStarted = Completer<void>();
+      final refreshResponse = Completer<http.Response>();
+      final vault = MemoryVault();
+      final client = await buildClient(
+        vault,
+        MockClient((request) async {
+          if (request.url.path.endsWith('/v1/me')) {
+            return jsonResponse(401, {
+              'error': {'code': 'UNAUTHENTICATED', 'message': 'Expired'},
+            });
+          }
+          if (request.url.path.endsWith('/v1/auth/refresh')) {
+            refreshStarted.complete();
+            return refreshResponse.future;
+          }
+          if (request.url.path.endsWith('/v1/auth/logout')) {
+            return jsonResponse(200, {'ok': true});
+          }
+          return jsonResponse(404, {});
+        }),
+      );
+      await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+
+      final request = client.get('/v1/me');
+      await refreshStarted.future;
+      await client.clear(retainForRevocation: true);
+      await client.setTokens(tokenResponse('access-new', 'refresh-new'));
+      refreshResponse.complete(
+        jsonResponse(200, tokenResponse('late-access', 'late-refresh')),
+      );
+
+      await expectLater(request, throwsA(isA<ApiException>()));
+      expect(client.accessToken, 'access-new');
+      expect(client.refreshToken, 'refresh-new');
+      expect(vault.pair?.accessToken, 'access-new');
+      expect(vault.pair?.refreshToken, 'refresh-new');
+      expect(vault.pendingRevocations, ['refresh-old']);
+    },
+  );
+
+  test(
+    'release API configuration rejects HTTP but debug local HTTP is allowed',
+    () {
+      expect(
+        ApiClient.validateApiBaseUrl('http://127.0.0.1:8080', isRelease: true),
+        isNotNull,
+      );
+      expect(
+        ApiClient.validateApiBaseUrl('http://10.0.2.2:8080', isRelease: false),
+        isNull,
+      );
+      expect(
+        ApiClient.validateApiBaseUrl(
+          'https://api.example.test',
+          isRelease: true,
+        ),
+        isNull,
+      );
+      expect(
+        ApiClient.validateUploadUrl(
+          Uri.parse('http://uploads.example.test/object'),
+          isRelease: true,
+        ),
+        isNotNull,
+      );
+      expect(
+        ApiClient.validateUploadUrl(
+          Uri.parse('http://127.0.0.1:8080/upload'),
+          isRelease: false,
+        ),
+        isNull,
+      );
+    },
+  );
 }

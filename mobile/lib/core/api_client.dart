@@ -45,20 +45,42 @@ class ApiClient {
     return 'http://localhost:8080';
   }
 
+  static String? validateApiBaseUrl(String value, {required bool isRelease}) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      return 'The API server address is invalid.';
+    }
+    if (uri.scheme != 'https' && uri.scheme != 'http') {
+      return 'The API server must use HTTPS.';
+    }
+    if (isRelease && uri.scheme != 'https') {
+      return 'This release requires a secure HTTPS API address.';
+    }
+    if (uri.userInfo.isNotEmpty) {
+      return 'Credentials must not be embedded in the API address.';
+    }
+    return null;
+  }
+
   final TokenVault _vault;
   final http.Client _http;
 
   String? accessToken;
   String? refreshToken;
   DateTime? expiresAt;
+  String? sessionId;
+  String? partnerId;
   void Function()? onSessionExpired;
 
   Future<bool>? _refreshing;
   Future<void>? _expiring;
-  int _generation = 0;
+  Future<void> _storageQueue = Future<void>.value();
+  int _sessionEpoch = 0;
+  int _tokenVersion = 0;
 
   /// Refresh tokens are the source of truth for a restorable session.
   bool get hasSession => accessToken != null || refreshToken != null;
+  int get sessionGeneration => _sessionEpoch;
 
   /// True shortly before the access token expires; the refresh is single-flight.
   bool get needsRefresh {
@@ -75,37 +97,115 @@ class ApiClient {
     accessToken = pair?.accessToken;
     refreshToken = pair?.refreshToken;
     expiresAt = pair?.expiresAt;
+    sessionId = pair?.sessionId;
+    partnerId = pair?.partnerId;
   }
 
-  Future<void> setTokens(Map<String, dynamic> tokens) async {
+  Future<int> setTokens(Map<String, dynamic> tokens) async {
     // Login/OTP verification always issues a new refresh token. Requiring it
     // prevents a new login from silently reusing a stale refresh token.
-    final applied = await _applyTokenResponse(
-      tokens,
-      requireRefreshToken: true,
-    );
-    if (!applied) {
+    final pair = _tokenPairFromResponse(tokens, partnerId: null);
+    if (pair == null) {
       throw ApiException(
         401,
         'UNAUTHENTICATED',
         'Invalid authentication response',
       );
     }
+    final epoch = ++_sessionEpoch;
+    _tokenVersion++;
+    accessToken = null;
+    refreshToken = null;
+    expiresAt = null;
+    sessionId = null;
+    partnerId = null;
+    try {
+      await _serializeStorage(() async {
+        await _vault.clear();
+        await _vault.write(pair);
+      });
+    } catch (_) {
+      ++_sessionEpoch;
+      ++_tokenVersion;
+      try {
+        await _serializeStorage(() async {
+          await _vault.enqueuePendingRevocation(pair.refreshToken);
+          await _vault.clear();
+        });
+      } catch (_) {
+        // The immediate server revocation below is the fallback if secure
+        // storage cannot retain a retry token.
+      }
+      try {
+        await _send(
+          'POST',
+          '/v1/auth/logout',
+          body: {'refreshToken': pair.refreshToken},
+          auth: false,
+          retry: false,
+          timeout: _authTimeout,
+        );
+        await removePendingLogout(pair.refreshToken);
+      } catch (_) {
+        // Leave the one-shot revocation queued when storage allowed it.
+      }
+      throw ApiException(
+        0,
+        'SECURE_STORAGE_FAILED',
+        'Secure session storage failed. Sign in again.',
+      );
+    }
+    if (epoch != _sessionEpoch) {
+      throw _sessionChanged();
+    }
+    accessToken = pair.accessToken;
+    refreshToken = pair.refreshToken;
+    expiresAt = pair.expiresAt;
+    sessionId = pair.sessionId;
+    partnerId = null;
+    return epoch;
   }
 
   /// Clear active credentials. Offline logout keeps only a one-shot revocation
   /// token in secure storage so the server session can be revoked on reconnect.
   Future<void> clear({bool retainForRevocation = false}) async {
-    if (retainForRevocation &&
-        refreshToken != null &&
-        refreshToken!.isNotEmpty) {
-      await _vault.writePendingRevocation(refreshToken!);
-    }
+    final token = refreshToken;
+    _sessionEpoch++;
+    _tokenVersion++;
     accessToken = null;
     refreshToken = null;
     expiresAt = null;
-    await _vault.clear();
+    sessionId = null;
+    partnerId = null;
+    await _serializeStorage(() async {
+      if (retainForRevocation && token != null && token.isNotEmpty) {
+        await _vault.enqueuePendingRevocation(token);
+      }
+      await _vault.clear();
+    });
   }
+
+  Future<void> removePendingLogout(String token) =>
+      _serializeStorage(() => _vault.removePendingRevocation(token));
+
+  Future<void> clearIfSessionGeneration(int epoch) async {
+    if (epoch == _sessionEpoch) await clear();
+  }
+
+  Future<T> _serializeStorage<T>(Future<T> Function() action) {
+    final result = _storageQueue.then((_) => action());
+    _storageQueue = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  ApiException _sessionChanged() => ApiException(
+    401,
+    'SESSION_CHANGED',
+    'Your sign-in state changed. Retry the request.',
+  );
 
   /// Called on boot and on app resume. Never deletes credentials on failure.
   Future<void> expireSession() {
@@ -113,33 +213,38 @@ class ApiClient {
   }
 
   Future<void> _doExpire() async {
-    await clear();
-    onSessionExpired?.call();
+    try {
+      await clear();
+    } finally {
+      onSessionExpired?.call();
+    }
   }
 
   /// Proactively renew a token that is about to expire.
   Future<void> ensureFreshToken() async {
     if (!needsRefresh || refreshToken == null) return;
-    await _ensureRefreshed(refreshToken!, _generation);
+    await _ensureRefreshed(refreshToken!, _sessionEpoch, _tokenVersion);
   }
 
   /// Flush a logout that could not reach the server earlier.
   Future<void> flushPendingLogout() async {
-    final token = await _vault.readPendingRevocation();
-    if (token == null) return;
-    try {
-      await _send(
-        'POST',
-        '/v1/auth/logout',
-        body: {'refreshToken': token},
-        auth: false,
-        retry: false,
-        timeout: _authTimeout,
-      );
-    } on ApiException catch (e) {
-      if (e.status == 0 || e.status >= 500) return; // keep for a later retry
+    final tokens = await _vault.readPendingRevocations();
+    for (final token in tokens) {
+      try {
+        await _send(
+          'POST',
+          '/v1/auth/logout',
+          body: {'refreshToken': token},
+          auth: false,
+          retry: false,
+          timeout: _authTimeout,
+        );
+      } on ApiException catch (e) {
+        if (e.status == 0 || e.status >= 500) return;
+        if (e.status != 401 && e.status != 404) rethrow;
+      }
+      await _serializeStorage(() => _vault.removePendingRevocation(token));
     }
-    await _vault.clearPendingRevocation();
   }
 
   Future<dynamic> get(
@@ -181,6 +286,12 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
+    final configError = validateApiBaseUrl(baseUrl, isRelease: kReleaseMode);
+    if (configError != null) {
+      throw ApiException(0, 'API_CONFIGURATION', configError);
+    }
+    final requestEpoch = _sessionEpoch;
+    final requestTokenVersion = _tokenVersion;
     final base = Uri.parse('$baseUrl$path');
     final uri = query == null
         ? base
@@ -205,14 +316,22 @@ class ApiClient {
       );
     }
 
+    if (auth && requestEpoch != _sessionEpoch) throw _sessionChanged();
+
     if (res.statusCode == 401 &&
         retry &&
         auth &&
         refreshToken != null &&
         !path.contains('/auth/refresh')) {
+      if (requestEpoch != _sessionEpoch) {
+        return _decode(res);
+      }
       final usedToken = refreshToken!;
-      final usedGeneration = _generation;
-      final refreshed = await _ensureRefreshed(usedToken, usedGeneration);
+      final refreshed = await _ensureRefreshed(
+        usedToken,
+        requestEpoch,
+        requestTokenVersion,
+      );
       if (refreshed) {
         return _send(
           method,
@@ -232,14 +351,24 @@ class ApiClient {
   /// All refresh paths funnel through here so no two requests rotate the same
   /// refresh token. Callers that arrive after a rotation simply reuse the new
   /// access token instead of replaying the old refresh token.
-  Future<bool> _ensureRefreshed(String usedToken, int usedGeneration) async {
-    if (usedGeneration != _generation || usedToken != refreshToken) return true;
+  Future<bool> _ensureRefreshed(
+    String usedToken,
+    int sessionEpoch,
+    int tokenVersion,
+  ) async {
+    if (sessionEpoch != _sessionEpoch) throw _sessionChanged();
+    if (tokenVersion != _tokenVersion) return true;
+    if (usedToken != refreshToken) throw _sessionChanged();
 
-    final pending = _refreshing ??= _performRefresh(usedToken)
-        .whenComplete(() => _refreshing = null);
+    final pending = _refreshing ??= _performRefresh(
+      usedToken,
+      sessionEpoch,
+    ).whenComplete(() => _refreshing = null);
     final ok = await pending;
+    if (sessionEpoch != _sessionEpoch) throw _sessionChanged();
     if (!ok) {
-      await expireSession();
+      await clearIfSessionGeneration(sessionEpoch);
+      onSessionExpired?.call();
       throw ApiException(
         401,
         'UNAUTHENTICATED',
@@ -249,8 +378,12 @@ class ApiClient {
     return true;
   }
 
-  Future<bool> _performRefresh(String usedToken) async {
+  Future<bool> _performRefresh(String usedToken, int sessionEpoch) async {
     try {
+      final configError = validateApiBaseUrl(baseUrl, isRelease: kReleaseMode);
+      if (configError != null) {
+        throw ApiException(0, 'API_CONFIGURATION', configError);
+      }
       final res = await _http
           .post(
             Uri.parse('$baseUrl/v1/auth/refresh'),
@@ -260,12 +393,38 @@ class ApiClient {
           .timeout(_authTimeout);
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final applied = await _applyTokenResponse(
-          _decode(res),
-          requireRefreshToken: true,
-        );
-        if (!applied) return false;
-        _generation++;
+        final response = _decode(res);
+        final pair = _tokenPairFromResponse(response, partnerId: partnerId);
+        if (pair == null) return false;
+        if (sessionEpoch != _sessionEpoch || usedToken != refreshToken) {
+          await _revokeRefreshToken(pair.refreshToken);
+          return false;
+        }
+        try {
+          await _serializeStorage(() async {
+            if (sessionEpoch != _sessionEpoch) return;
+            await _vault.write(pair);
+          });
+        } catch (_) {
+          await _revokeRefreshToken(pair.refreshToken);
+          await clearIfSessionGeneration(sessionEpoch);
+          onSessionExpired?.call();
+          throw ApiException(
+            0,
+            'SECURE_STORAGE_FAILED',
+            'Secure session storage failed. Sign in again.',
+          );
+        }
+        if (sessionEpoch != _sessionEpoch || usedToken != refreshToken) {
+          await _revokeRefreshToken(pair.refreshToken);
+          return false;
+        }
+        accessToken = pair.accessToken;
+        refreshToken = pair.refreshToken;
+        expiresAt = pair.expiresAt;
+        sessionId = pair.sessionId;
+        partnerId = pair.partnerId;
+        _tokenVersion++;
         return true;
       }
       if (res.statusCode >= 500) {
@@ -287,36 +446,96 @@ class ApiClient {
     }
   }
 
-  Future<bool> _applyTokenResponse(
-    dynamic decoded, {
-    required bool requireRefreshToken,
-  }) async {
-    if (decoded is! Map) return false;
+  TokenPair? _tokenPairFromResponse(dynamic decoded, {String? partnerId}) {
+    if (decoded is! Map) return null;
     final access = decoded['accessToken'] as String?;
     final rotated = decoded['refreshToken'] as String?;
     if (access == null || access.isEmpty) {
-      return false;
+      return null;
     }
-    if (requireRefreshToken && (rotated == null || rotated.isEmpty)) {
-      return false;
+    if (rotated == null || rotated.isEmpty) {
+      return null;
     }
-
-    final refresh = (rotated != null && rotated.isNotEmpty)
-        ? rotated
-        : refreshToken;
-    if (refresh == null || refresh.isEmpty) return false;
-
-    accessToken = access;
-    refreshToken = refresh;
-    expiresAt = _parseExpiry(decoded['expiresIn']);
-    await _vault.write(
-      TokenPair(
-        accessToken: access,
-        refreshToken: refresh,
-        expiresAt: expiresAt,
-      ),
+    final expiresAt = _parseExpiry(decoded['expiresIn']);
+    if (expiresAt == null) return null;
+    return TokenPair(
+      accessToken: access,
+      refreshToken: rotated,
+      expiresAt: expiresAt,
+      sessionId: decoded['sessionId'] is String
+          ? decoded['sessionId'] as String
+          : null,
+      partnerId: partnerId,
     );
-    return true;
+  }
+
+  Future<void> _revokeRefreshToken(String token) async {
+    try {
+      await _send(
+        'POST',
+        '/v1/auth/logout',
+        body: {'refreshToken': token},
+        auth: false,
+        retry: false,
+        timeout: _authTimeout,
+      );
+    } catch (_) {
+      await _serializeStorage(() => _vault.enqueuePendingRevocation(token));
+    }
+  }
+
+  Future<void> saveValidatedPartnerProfile(Map<String, dynamic> profile) async {
+    final id = profile['id']?.toString();
+    final fullName = profile['fullName']?.toString();
+    if (id == null || id.isEmpty || fullName == null || fullName.isEmpty) {
+      throw ApiException(
+        502,
+        'INVALID_PROFILE',
+        'The server returned an invalid partner profile',
+      );
+    }
+    if (partnerId != null && partnerId != id) {
+      throw ApiException(
+        401,
+        'SESSION_IDENTITY_MISMATCH',
+        'Sign in again to continue.',
+      );
+    }
+    final epoch = _sessionEpoch;
+    final pair = TokenPair(
+      accessToken: accessToken ?? '',
+      refreshToken: refreshToken ?? '',
+      expiresAt: expiresAt,
+      sessionId: sessionId,
+      partnerId: id,
+    );
+    if (pair.accessToken.isEmpty || pair.refreshToken.isEmpty) {
+      throw _sessionChanged();
+    }
+    await _serializeStorage(() async {
+      if (epoch != _sessionEpoch) return;
+      await _vault.write(pair);
+      await _vault.writeCachedProfile(
+        CachedPartnerProfile(
+          partnerId: id,
+          fullName: fullName,
+          partnerCode: profile['partnerCode']?.toString(),
+        ),
+      );
+    });
+    if (epoch != _sessionEpoch) throw _sessionChanged();
+    partnerId = id;
+  }
+
+  Future<CachedPartnerProfile?> readCachedPartnerProfile() async {
+    final profile = await _vault.readCachedProfile();
+    if (!hasSession || partnerId == null || profile?.partnerId != partnerId) {
+      if (profile != null) {
+        await _serializeStorage(() => _vault.clearCachedProfile());
+      }
+      return null;
+    }
+    return profile;
   }
 
   static DateTime? _parseExpiry(Object? value) {
@@ -395,12 +614,31 @@ class ApiClient {
     );
   }
 
+  static String? validateUploadUrl(Uri uri, {required bool isRelease}) {
+    if (isRelease && uri.scheme != 'https') {
+      return 'File uploads require a secure HTTPS address in release builds.';
+    }
+    if (uri.scheme != 'https' && uri.scheme != 'http') {
+      return 'The file upload address is invalid.';
+    }
+    return null;
+  }
+
   Future<void> upload(String url, Uint8List bytes, String contentType) async {
+    final configError = validateApiBaseUrl(baseUrl, isRelease: kReleaseMode);
+    if (configError != null) {
+      throw ApiException(0, 'API_CONFIGURATION', configError);
+    }
+    final uploadUri = resolveUploadUri(url);
+    final uploadError = validateUploadUrl(uploadUri, isRelease: kReleaseMode);
+    if (uploadError != null) {
+      throw ApiException(0, 'API_CONFIGURATION', uploadError);
+    }
     late http.Response res;
     try {
       res = await _http
           .put(
-            resolveUploadUri(url),
+            uploadUri,
             headers: {
               if (accessToken != null) 'Authorization': 'Bearer $accessToken',
               'Content-Type': contentType,

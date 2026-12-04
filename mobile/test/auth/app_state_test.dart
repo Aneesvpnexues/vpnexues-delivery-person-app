@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -71,7 +73,12 @@ void main() {
   });
 
   test('offline logout clears locally and queues server revocation', () async {
-    final vault = MemoryVault();
+    final vault = MemoryVault(
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-a',
+        fullName: 'Partner A',
+      ),
+    );
     final state = await buildState(
       vault,
       MockClient((request) async => throw http.ClientException('offline')),
@@ -84,6 +91,96 @@ void main() {
     expect(state.offline, isTrue);
     expect(vault.pair, isNull);
     expect(vault.pendingRevocation, 'refresh-old');
+    expect(vault.cachedProfile, isNull);
+    expect(state.cachedPartner, isNull);
+  });
+
+  test(
+    'concurrent logout immediately clears UI and sends one server request',
+    () async {
+      final logoutStarted = Completer<void>();
+      final logoutResponse = Completer<http.Response>();
+      var logoutCalls = 0;
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          if (request.url.path.endsWith('/v1/auth/logout')) {
+            logoutCalls++;
+            logoutStarted.complete();
+            return logoutResponse.future;
+          }
+          return jsonResponse(200, {});
+        }),
+      );
+      await state.api.setTokens(tokenResponse('access-old', 'refresh-old'));
+      state.partner = {'id': 'partner-a', 'fullName': 'Partner A'};
+
+      final first = state.logout();
+      expect(
+        state.partner,
+        isNull,
+        reason: 'logout invalidates UI before network',
+      );
+      expect(state.api.refreshToken, isNull);
+      final second = state.logout();
+      await logoutStarted.future;
+      logoutResponse.complete(jsonResponse(200, {'ok': true}));
+      await Future.wait([first, second]);
+
+      expect(logoutCalls, 1);
+      expect(vault.pair, isNull);
+      expect(vault.pendingRevocation, isNull);
+    },
+  );
+
+  test('offline startup keeps cached profile display-only', () async {
+    final vault = MemoryVault(
+      pair: TokenPair(
+        accessToken: 'access-old',
+        refreshToken: 'refresh-old',
+        partnerId: 'partner-cached',
+      ),
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-cached',
+        fullName: 'Cached Partner',
+      ),
+    );
+    final state = await buildState(
+      vault,
+      MockClient((request) async => throw http.ClientException('offline')),
+    );
+
+    await state.boot();
+
+    expect(state.offline, isTrue);
+    expect(state.cachedPartner?.fullName, 'Cached Partner');
+    expect(state.partner, isNull, reason: 'cache must never authorize access');
+    expect(state.loggedIn, isFalse);
+  });
+
+  test('account-mismatched cached profile is discarded', () async {
+    final vault = MemoryVault(
+      pair: TokenPair(
+        accessToken: 'access-old',
+        refreshToken: 'refresh-old',
+        partnerId: 'partner-current',
+      ),
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-previous',
+        fullName: 'Previous Account',
+      ),
+    );
+    final state = await buildState(
+      vault,
+      MockClient((request) async => throw http.ClientException('offline')),
+    );
+
+    await state.boot();
+
+    expect(state.cachedPartner, isNull);
+    expect(vault.cachedProfile, isNull);
+    expect(state.partner, isNull);
   });
 
   test('boot restores a valid secure session and loads partner data', () async {
@@ -138,6 +235,9 @@ void main() {
     expect(state.api.accessToken, 'access-old');
     expect(state.api.refreshToken, 'refresh-old');
     expect(vault.pair?.refreshToken, 'refresh-old');
+    expect(vault.pair?.partnerId, 'partner-restored-uuid');
+    expect(vault.cachedProfile?.partnerId, 'partner-restored-uuid');
+    expect(vault.cachedProfile?.fullName, 'Restored Partner');
     expect(paths, contains('/v1/me'));
     expect(paths, contains('/v1/me/settings'));
     expect(paths, contains('/v1/notifications'));
@@ -263,7 +363,7 @@ void main() {
         vault,
         MockClient((request) async {
           final path = request.url.path;
-          if (path.endsWith('/v1/auth/login')) {
+          if (path.endsWith('/v1/auth/login/firebase')) {
             return jsonResponse(
               200,
               backendTokenResponse('access-new', 'refresh-new'),
@@ -292,7 +392,7 @@ void main() {
       state.settings = {'language': 'ta'};
       state.unread = 7;
 
-      await state.login('9000000000', 'Passw0rd!');
+      await state.loginWithFirebaseIdToken('firebase-id-token');
 
       expect(state.partnerId, 'partner-b');
       expect(state.name, 'Partner B');
@@ -310,7 +410,7 @@ void main() {
         vault,
         MockClient((request) async {
           final path = request.url.path;
-          if (path.endsWith('/v1/auth/login')) {
+          if (path.endsWith('/v1/auth/login/firebase')) {
             return jsonResponse(
               200,
               backendTokenResponse('access-new', 'refresh-new'),
@@ -324,7 +424,7 @@ void main() {
       );
 
       await expectLater(
-        state.login('9000000000', 'Passw0rd!'),
+        state.loginWithFirebaseIdToken('firebase-id-token'),
         throwsA(
           isA<ApiException>().having((e) => e.code, 'code', 'INVALID_PROFILE'),
         ),
@@ -335,4 +435,33 @@ void main() {
       expect(vault.pair, isNull);
     },
   );
+
+  test('network loss after login keeps issued tokens for safe retry', () async {
+    final vault = MemoryVault();
+    final state = await buildState(
+      vault,
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/auth/login/firebase')) {
+          return jsonResponse(
+            200,
+            backendTokenResponse('access-new', 'refresh-new'),
+          );
+        }
+        if (request.url.path.endsWith('/v1/me')) {
+          throw http.ClientException('offline');
+        }
+        return jsonResponse(200, {});
+      }),
+    );
+
+    await expectLater(
+      state.loginWithFirebaseIdToken('firebase-id-token'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'NETWORK')),
+    );
+
+    expect(state.offline, isTrue);
+    expect(state.partner, isNull);
+    expect(state.api.refreshToken, 'refresh-new');
+    expect(vault.pair?.refreshToken, 'refresh-new');
+  });
 }

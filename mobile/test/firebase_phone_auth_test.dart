@@ -21,12 +21,23 @@ class FakePhoneOtpService implements PhoneOtpService {
   bool autoSignIn = false;
   bool failSignOut = false;
   String? sendError;
+  String? nextSendError;
   String? lastPhone;
+  bool deferSends = false;
   Duration sendDelay = Duration.zero;
   Duration verifyDelay = Duration.zero;
   int sendCount = 0;
   int verifyCount = 0;
   int signOutCount = 0;
+  final resendTokens = <int?>[];
+  final pendingSends =
+      <
+        ({
+          void Function(String, int?) onCodeSent,
+          void Function(String) onError,
+          void Function(FirebasePhoneOtpResult) onAutoSignedIn,
+        })
+      >[];
 
   @override
   bool get isSignedIn => signedIn;
@@ -42,9 +53,20 @@ class FakePhoneOtpService implements PhoneOtpService {
   }) async {
     sendCount += 1;
     lastPhone = phoneNumber;
+    resendTokens.add(resendToken);
+    if (deferSends) {
+      pendingSends.add((
+        onCodeSent: onCodeSent,
+        onError: onError,
+        onAutoSignedIn: onAutoSignedIn,
+      ));
+      return;
+    }
     if (sendDelay > Duration.zero) await Future<void>.delayed(sendDelay);
-    if (sendError != null) {
-      onError(sendError!);
+    final error = nextSendError ?? sendError;
+    nextSendError = null;
+    if (error != null) {
+      onError(error);
       return;
     }
     if (autoSignIn) {
@@ -108,7 +130,12 @@ http.Response partnerResponse(String path) {
   }
 }
 
-Widget harness(AppState state, PhoneOtpService service) {
+Widget harness(
+  AppState state,
+  PhoneOtpService service, {
+  FirebaseSignupProfile? signupProfile,
+  String? initialPhoneNumber,
+}) {
   return MaterialApp(
     home: Builder(
       builder: (context) => Scaffold(
@@ -117,8 +144,12 @@ Widget harness(AppState state, PhoneOtpService service) {
             child: const Text('ROOT SCREEN'),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) =>
-                    FirebasePhoneAuthScreen(state: state, service: service),
+                builder: (_) => FirebasePhoneAuthScreen(
+                  state: state,
+                  service: service,
+                  signupProfile: signupProfile,
+                  initialPhoneNumber: initialPhoneNumber,
+                ),
               ),
             ),
           ),
@@ -167,6 +198,75 @@ void main() {
       contains('not enabled in Firebase Console'),
     );
     expect(firebasePhoneOtpMessage(StateError('nope')), contains('failed'));
+    final androidAppNotAuthorized = firebasePhoneOtpMessage(
+      FirebaseAuthException(code: 'app-not-authorized'),
+      isWeb: false,
+    );
+    expect(androidAppNotAuthorized, contains('Android app'));
+    expect(androidAppNotAuthorized, isNot(contains('Web app')));
+    final webAppNotAuthorized = firebasePhoneOtpMessage(
+      FirebaseAuthException(code: 'app-not-authorized'),
+      isWeb: true,
+    );
+    expect(webAppNotAuthorized, contains('website'));
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'invalid-app-credential'),
+        isWeb: false,
+      ),
+      contains('Android app verification'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'invalid-app-credential'),
+        isWeb: true,
+      ),
+      contains('reCAPTCHA'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(
+          code: 'unknown',
+          message: 'Error code: 18002 invalid PlayIntegrity token',
+        ),
+        isWeb: false,
+      ),
+      contains('Play could not verify'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(
+          code: 'unknown',
+          message: 'Error code: 39 (17499)',
+        ),
+        isWeb: false,
+      ),
+      contains('internal phone-verification error'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(
+          code: 'unknown',
+          message: 'Error 17028 app-not-authorized',
+        ),
+        isWeb: false,
+      ),
+      contains('registered package'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'captcha-check-failed'),
+        isWeb: false,
+      ),
+      contains('SHA-1'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'missing-activity-for-recaptcha'),
+        isWeb: false,
+      ),
+      contains('app activity'),
+    );
   });
 
   test('maps backend 401/403/429/503/network errors safely', () {
@@ -431,6 +531,9 @@ void main() {
       find.textContaining('not enabled in Firebase Console'),
       findsOneWidget,
     );
+    expect(find.text('Firebase verified'), findsNothing);
+    expect(find.text('Partner sign-in failed'), findsNothing);
+    expect(find.text('Enter the 6-digit code'), findsNothing);
     expect(exchangeCalls, 0);
     expect(state.loggedIn, isFalse);
   });
@@ -465,7 +568,7 @@ void main() {
     await enterCode(tester);
     await tester.tap(find.text('VERIFY & SIGN IN'));
     await tester.pump();
-    await tester.tap(find.text('VERIFYING…'));
+    await tester.tap(find.textContaining('VERIFYING'));
     await settle(tester);
 
     expect(service.verifyCount, 1);
@@ -562,11 +665,109 @@ void main() {
     await settle(tester);
 
     expect(service.sendCount, 2);
+    expect(find.text('Enter the 6-digit code'), findsOneWidget);
+    expect(find.text('A new code was sent by Firebase SMS.'), findsOneWidget);
     expect(exchangeCalls, 1, reason: 'no stale Firebase token may be replayed');
 
     await enterCode(tester);
     await tester.tap(find.text('VERIFY & SIGN IN'));
     await settle(tester);
     expect(exchangeCalls, 2);
+  });
+
+  testWidgets('failed resend remains unverified and can be retried', (
+    tester,
+  ) async {
+    var exchangeCalls = 0;
+    final service = FakePhoneOtpService();
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path == '/v1/auth/login/firebase') exchangeCalls++;
+        return partnerResponse(request.url.path);
+      }),
+    );
+    await tester.pumpWidget(harness(state, service));
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 31));
+
+    service.nextSendError = 'Check your connection and try again.';
+    await tester.tap(find.text('Resend'));
+    await settle(tester);
+    expect(find.text('Enter the 6-digit code'), findsOneWidget);
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
+    expect(exchangeCalls, 0);
+
+    await tester.tap(find.text('Resend'));
+    await settle(tester);
+    expect(service.sendCount, 3);
+    expect(service.resendTokens[1], 42);
+    expect(service.resendTokens[2], 42);
+    expect(find.text('A new code was sent by Firebase SMS.'), findsOneWidget);
+    expect(exchangeCalls, 0);
+  });
+
+  testWidgets('stale send error is ignored while a newer resend is pending', (
+    tester,
+  ) async {
+    final service = FakePhoneOtpService()..deferSends = true;
+    final state = await buildState(
+      MockClient((request) async => partnerResponse(request.url.path)),
+    );
+    await tester.pumpWidget(harness(state, service));
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.pump();
+
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await tester.pump();
+    expect(service.sendCount, 1);
+    service.pendingSends[0].onCodeSent('first-verification-id', 42);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.tap(find.text('Resend'));
+    await tester.pump();
+    expect(service.sendCount, 2);
+
+    service.pendingSends[0].onError('stale failure');
+    await tester.pump();
+    expect(find.text('stale failure'), findsNothing);
+    expect(find.text('SENDING CODE…'), findsOneWidget);
+
+    service.pendingSends[1].onCodeSent('second-verification-id', 43);
+    await settle(tester);
+    expect(find.text('Enter the 6-digit code'), findsOneWidget);
+    expect(find.text('A new code was sent by Firebase SMS.'), findsOneWidget);
+  });
+
+  testWidgets('signup Edit returns to the signup form route', (tester) async {
+    final service = FakePhoneOtpService();
+    final state = await buildState(
+      MockClient((request) async => partnerResponse(request.url.path)),
+    );
+    await tester.pumpWidget(
+      harness(
+        state,
+        service,
+        signupProfile: const FirebaseSignupProfile(
+          fullName: 'Test Partner',
+          vehicleType: 'motorbike',
+        ),
+        initialPhoneNumber: '+919876543210',
+      ),
+    );
+    await tester.tap(find.text('ROOT SCREEN'));
+    await settle(tester);
+    expect(service.sendCount, 1);
+    await tester.tap(find.text('Edit'));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('ROOT SCREEN'), findsOneWidget);
+    expect(find.text('Enter the 6-digit code'), findsNothing);
   });
 }

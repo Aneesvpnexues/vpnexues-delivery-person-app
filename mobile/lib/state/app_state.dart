@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/api_client.dart';
 import '../core/firebase_startup.dart';
 import '../core/format.dart';
+import '../core/token_vault.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.api) {
@@ -18,11 +19,13 @@ class AppState extends ChangeNotifier {
   String? firebaseNotice;
   Future<void>? _resuming;
   Map<String, dynamic>? partner;
+  CachedPartnerProfile? cachedPartner;
   Map<String, dynamic> settings = {};
   List<Map<String, dynamic>> cities = [];
   bool citiesLoading = false;
   bool citiesFailed = false;
   int unread = 0;
+  int _authGeneration = 0;
 
   bool get loggedIn => partner != null;
   String? get partnerId {
@@ -36,7 +39,9 @@ class AppState extends ChangeNotifier {
   String get accountStatus => asString(partner?['status'], 'onboarding');
 
   void _handleSessionExpired() {
+    _authGeneration++;
     partner = null;
+    cachedPartner = null;
     settings = {};
     cities = [];
     citiesFailed = false;
@@ -52,10 +57,33 @@ class AppState extends ChangeNotifier {
 
   void _clearSessionState() {
     partner = null;
+    cachedPartner = null;
     settings = {};
     cities = [];
     citiesFailed = false;
     unread = 0;
+  }
+
+  Future<void> _handleAuthBootstrapFailure(
+    Object error, {
+    required int attempt,
+    required int sessionEpoch,
+  }) async {
+    if (attempt != _authGeneration) return;
+    _clearSessionState();
+    final definitive =
+        error is ApiException &&
+        (_invalidSession(error) ||
+            error.code == 'INVALID_PROFILE' ||
+            error.code == 'SESSION_IDENTITY_MISMATCH');
+    if (sessionEpoch >= 0 && definitive) {
+      await api.clearIfSessionGeneration(sessionEpoch);
+    } else if (sessionEpoch >= 0 &&
+        error is ApiException &&
+        (error.status == 0 || error.status >= 500)) {
+      offline = true;
+    }
+    notifyListeners();
   }
 
   /// Records the non-fatal Firebase startup result for UI notice and gating.
@@ -73,17 +101,22 @@ class AppState extends ChangeNotifier {
   /// Retries startup data after a network failure without discarding tokens.
   Future<void> retryAfterOffline() async {
     if (booting || retrying) return;
+    final epoch = api.sessionGeneration;
     retrying = true;
     notifyListeners();
     try {
       await api.flushPendingLogout();
+      if (epoch != api.sessionGeneration) return;
       await loadCities();
+      if (epoch != api.sessionGeneration) return;
       if (api.hasSession) {
         await api.ensureFreshToken();
+        if (epoch != api.sessionGeneration) return;
         await loadMe();
       }
       offline = citiesFailed;
     } on ApiException catch (e) {
+      if (epoch != api.sessionGeneration) return;
       if (_invalidSession(e)) {
         await api.expireSession();
         _clearSessionState();
@@ -92,6 +125,7 @@ class AppState extends ChangeNotifier {
         offline = true;
       }
     } catch (_) {
+      if (epoch != api.sessionGeneration) return;
       offline = true;
     } finally {
       retrying = false;
@@ -102,6 +136,7 @@ class AppState extends ChangeNotifier {
   Future<void> boot() async {
     try {
       await api.restore();
+      cachedPartner = await api.readCachedPartnerProfile();
       await api.flushPendingLogout();
       await loadCities();
       if (api.hasSession) {
@@ -116,6 +151,7 @@ class AppState extends ChangeNotifier {
       } else {
         // Network/server errors must not destroy a valid stored session.
         offline = true;
+        cachedPartner = await api.readCachedPartnerProfile();
       }
     } catch (_) {
       offline = true;
@@ -133,12 +169,17 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _doResume() async {
+    final epoch = api.sessionGeneration;
     try {
       await api.flushPendingLogout();
+      if (epoch != api.sessionGeneration) return;
       await api.ensureFreshToken();
+      if (epoch != api.sessionGeneration) return;
       await loadMe();
+      if (epoch != api.sessionGeneration) return;
       offline = false;
     } on ApiException catch (e) {
+      if (epoch != api.sessionGeneration) return;
       if (_invalidSession(e)) {
         await api.expireSession();
         _clearSessionState();
@@ -146,6 +187,7 @@ class AppState extends ChangeNotifier {
         offline = true;
       }
     } catch (_) {
+      if (epoch != api.sessionGeneration) return;
       offline = true;
     }
     notifyListeners();
@@ -168,7 +210,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadMe() async {
+    final epoch = api.sessionGeneration;
     final res = await api.get('/v1/me');
+    if (epoch != api.sessionGeneration) return;
     final profile = Map<String, dynamic>.from(res as Map);
     final id = profile['id']?.toString();
     if (id == null || id.isEmpty) {
@@ -185,6 +229,13 @@ class AppState extends ChangeNotifier {
       unread = 0;
     }
     partner = profile;
+    await api.saveValidatedPartnerProfile(profile);
+    if (epoch != api.sessionGeneration) return;
+    cachedPartner = CachedPartnerProfile(
+      partnerId: id,
+      fullName: asString(profile['fullName'], 'Partner'),
+      partnerCode: profile['partnerCode']?.toString(),
+    );
     try {
       final s = await api.get('/v1/me/settings');
       settings = s is Map ? Map<String, dynamic>.from(s) : {};
@@ -201,89 +252,12 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> login(String phone, String password) async {
-    final res = await api.post(
-      '/v1/auth/login',
-      body: {'phone': phone, 'password': password},
-    );
-    try {
-      await api.setTokens(Map<String, dynamic>.from(res as Map));
-      _clearSessionState();
-      await loadMe();
-    } catch (_) {
-      await api.clear();
-      _clearSessionState();
-      rethrow;
-    }
-  }
-
-  Future<Map<String, dynamic>> signupStart({
-    required String fullName,
-    required String phone,
-    required int cityId,
-    required String vehicleType,
-    String? referralCode,
-  }) async {
-    final res = await api.post(
-      '/v1/auth/signup/start',
-      body: {
-        'fullName': fullName,
-        'phone': phone,
-        'cityId': cityId,
-        'vehicleType': vehicleType,
-        'referralCode': (referralCode == null || referralCode.trim().isEmpty)
-            ? null
-            : referralCode.trim(),
-        'acceptedTerms': true,
-      },
-    );
-    return Map<String, dynamic>.from(res as Map);
-  }
-
-  Future<void> signupVerify(String phone, String code) async {
-    final res = await api.post(
-      '/v1/auth/signup/verify',
-      body: {'phone': phone, 'code': code},
-    );
-    try {
-      await api.setTokens(Map<String, dynamic>.from(res as Map));
-      _clearSessionState();
-      await loadMe();
-    } catch (_) {
-      await api.clear();
-      _clearSessionState();
-      rethrow;
-    }
-  }
-
-  Future<Map<String, dynamic>> loginOtpStart(String phone) async {
-    final res = await api.post(
-      '/v1/auth/login/otp/start',
-      body: {'phone': phone},
-    );
-    return Map<String, dynamic>.from(res as Map);
-  }
-
-  Future<void> loginOtpVerify(String phone, String code) async {
-    final res = await api.post(
-      '/v1/auth/login/otp/verify',
-      body: {'phone': phone, 'code': code},
-    );
-    try {
-      await api.setTokens(Map<String, dynamic>.from(res as Map));
-      _clearSessionState();
-      await loadMe();
-    } catch (_) {
-      await api.clear();
-      _clearSessionState();
-      rethrow;
-    }
-  }
-
   /// Exchanges a server-verified Firebase ID token for the existing backend
   /// session. The phone identity comes only from the token; the client sends
   /// no phone number and stores no Firebase credential.
   Future<void> loginWithFirebaseIdToken(String idToken) async {
+    final attempt = ++_authGeneration;
+    var epoch = -1;
     if (idToken.trim().isEmpty) {
       throw ApiException(
         401,
@@ -297,12 +271,23 @@ class AppState extends ChangeNotifier {
         body: {'idToken': idToken},
         auth: false,
       );
-      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) return;
+      epoch = await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) {
+        await api.clearIfSessionGeneration(epoch);
+        return;
+      }
       _clearSessionState();
       await loadMe();
-    } catch (_) {
-      await api.clear();
-      _clearSessionState();
+    } catch (error) {
+      if (attempt == _authGeneration && epoch < 0 && api.hasSession) {
+        await api.clear(retainForRevocation: true);
+      }
+      await _handleAuthBootstrapFailure(
+        error,
+        attempt: attempt,
+        sessionEpoch: epoch,
+      );
       rethrow;
     }
   }
@@ -312,10 +297,12 @@ class AppState extends ChangeNotifier {
   Future<void> signupWithFirebaseIdToken(
     String idToken, {
     required String fullName,
-    required int cityId,
+    required int? cityId,
     required String vehicleType,
     String? referralCode,
   }) async {
+    final attempt = ++_authGeneration;
+    var epoch = -1;
     if (idToken.trim().isEmpty) {
       throw ApiException(
         401,
@@ -338,33 +325,25 @@ class AppState extends ChangeNotifier {
         },
         auth: false,
       );
-      await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) return;
+      epoch = await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) {
+        await api.clearIfSessionGeneration(epoch);
+        return;
+      }
       _clearSessionState();
       await loadMe();
-    } catch (_) {
-      await api.clear();
-      _clearSessionState();
+    } catch (error) {
+      if (attempt == _authGeneration && epoch < 0 && api.hasSession) {
+        await api.clear(retainForRevocation: true);
+      }
+      await _handleAuthBootstrapFailure(
+        error,
+        attempt: attempt,
+        sessionEpoch: epoch,
+      );
       rethrow;
     }
-  }
-
-  Future<void> setPassword(String password) async {
-    await api.post('/v1/auth/password', body: {'password': password});
-  }
-
-  Future<Map<String, dynamic>> resetStart(String phone) async {
-    final res = await api.post(
-      '/v1/auth/password/reset/start',
-      body: {'phone': phone},
-    );
-    return Map<String, dynamic>.from(res as Map);
-  }
-
-  Future<void> resetVerify(String phone, String code, String password) async {
-    await api.post(
-      '/v1/auth/password/reset/verify',
-      body: {'phone': phone, 'code': code, 'password': password},
-    );
   }
 
   Future<void> toggleOnline(bool value) async {
@@ -386,6 +365,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> logout() async {
     final token = api.refreshToken;
+    _authGeneration++;
+    final clearing = api.clear(retainForRevocation: token != null);
+    _clearSessionState();
+    offline = false;
+    notifyListeners();
+    await clearing;
     if (token != null) {
       try {
         await api.post(
@@ -394,27 +379,22 @@ class AppState extends ChangeNotifier {
           auth: false,
           timeout: const Duration(seconds: 15),
         );
+        await api.removePendingLogout(token);
       } on ApiException catch (e) {
         if (e.status == 0 || e.status >= 500) {
-          // Offline/server failure: keep a one-shot revocation token in secure
-          // storage and flush it on the next boot or resume.
-          await api.clear(retainForRevocation: true);
-          _clearSessionState();
           offline = true;
           notifyListeners();
           return;
         }
         // 401/404 means the session is already invalid on the server.
+        if (e.status == 401 || e.status == 404) {
+          await api.removePendingLogout(token);
+        }
       } catch (_) {
-        await api.clear(retainForRevocation: true);
-        _clearSessionState();
         offline = true;
         notifyListeners();
         return;
       }
     }
-    await api.clear();
-    _clearSessionState();
-    notifyListeners();
   }
 }

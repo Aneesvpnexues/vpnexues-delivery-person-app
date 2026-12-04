@@ -51,6 +51,7 @@ class FirebasePhoneOtpService implements PhoneOtpService {
 
   final FirebaseAuth _auth;
   bool _autoSignInStarted = false;
+  int _requestGeneration = 0;
   ConfirmationResult? _webConfirmation;
 
   @override
@@ -65,15 +66,18 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
     void Function(String verificationId)? onTimeout,
   }) async {
+    final requestGeneration = ++_requestGeneration;
     _autoSignInStarted = false;
     if (kIsWeb) {
       try {
         final confirmation = await _auth.signInWithPhoneNumber(
           normalizeFirebasePhoneNumber(phoneNumber),
         );
+        if (requestGeneration != _requestGeneration) return;
         _webConfirmation = confirmation;
         onCodeSent(confirmation.verificationId, null);
       } catch (error) {
+        logFirebasePhoneAuthFailure(error, stage: 'send-code');
         onError(firebasePhoneOtpMessage(error));
       }
       return;
@@ -83,21 +87,37 @@ class FirebasePhoneOtpService implements PhoneOtpService {
       timeout: const Duration(seconds: 60),
       forceResendingToken: resendToken,
       verificationCompleted: (credential) {
-        if (_autoSignInStarted) return;
+        if (requestGeneration != _requestGeneration || _autoSignInStarted) {
+          return;
+        }
         _autoSignInStarted = true;
         unawaited(() async {
           try {
             final result = await _completeSignIn(credential);
+            if (requestGeneration != _requestGeneration) return;
             onAutoSignedIn(result);
           } catch (e) {
+            if (requestGeneration != _requestGeneration) return;
+            logFirebasePhoneAuthFailure(e, stage: 'automatic-verification');
             onError(firebasePhoneOtpMessage(e));
           }
         }());
       },
-      verificationFailed: (error) => onError(firebasePhoneOtpMessage(error)),
-      codeSent: (verificationId, token) => onCodeSent(verificationId, token),
-      codeAutoRetrievalTimeout: (verificationId) =>
-          onTimeout?.call(verificationId),
+      verificationFailed: (error) {
+        if (requestGeneration != _requestGeneration) return;
+        logFirebasePhoneAuthFailure(error, stage: 'send-code');
+        onError(firebasePhoneOtpMessage(error));
+      },
+      codeSent: (verificationId, token) {
+        if (requestGeneration == _requestGeneration) {
+          onCodeSent(verificationId, token);
+        }
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        if (requestGeneration == _requestGeneration) {
+          onTimeout?.call(verificationId);
+        }
+      },
     );
   }
 
@@ -106,41 +126,46 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     String verificationId,
     String smsCode,
   ) async {
-    if (kIsWeb) {
-      final confirmation = _webConfirmation;
-      if (confirmation == null ||
-          confirmation.verificationId != verificationId) {
-        throw FirebaseAuthException(
-          code: 'missing-verification-id',
-          message: 'Request a new verification code.',
+    try {
+      if (kIsWeb) {
+        final confirmation = _webConfirmation;
+        if (confirmation == null ||
+            confirmation.verificationId != verificationId) {
+          throw FirebaseAuthException(
+            code: 'missing-verification-id',
+            message: 'Request a new verification code.',
+          );
+        }
+        final userCredential = await confirmation.confirm(smsCode.trim());
+        final user = _auth.currentUser ?? userCredential.user;
+        if (user == null) {
+          throw FirebaseAuthException(
+            code: 'user-not-found',
+            message: 'Firebase sign-in did not return a current user.',
+          );
+        }
+        final idToken = await user.getIdToken(false);
+        if (idToken == null || idToken.isEmpty) {
+          throw FirebaseAuthException(
+            code: 'id-token-unavailable',
+            message: 'Firebase did not return a usable ID token.',
+          );
+        }
+        _webConfirmation = null;
+        return FirebasePhoneOtpResult(
+          currentUserAvailable: true,
+          idToken: idToken,
         );
       }
-      final userCredential = await confirmation.confirm(smsCode.trim());
-      final user = _auth.currentUser ?? userCredential.user;
-      if (user == null) {
-        throw FirebaseAuthException(
-          code: 'user-not-found',
-          message: 'Firebase sign-in did not return a current user.',
-        );
-      }
-      final idToken = await user.getIdToken(false);
-      if (idToken == null || idToken.isEmpty) {
-        throw FirebaseAuthException(
-          code: 'id-token-unavailable',
-          message: 'Firebase did not return a usable ID token.',
-        );
-      }
-      _webConfirmation = null;
-      return FirebasePhoneOtpResult(
-        currentUserAvailable: true,
-        idToken: idToken,
+      final credential = PhoneAuthProvider.credential(
+        verificationId: verificationId.trim(),
+        smsCode: smsCode.trim(),
       );
+      return await _completeSignIn(credential);
+    } catch (error) {
+      logFirebasePhoneAuthFailure(error, stage: 'verify-code');
+      rethrow;
     }
-    final credential = PhoneAuthProvider.credential(
-      verificationId: verificationId.trim(),
-      smsCode: smsCode.trim(),
-    );
-    return _completeSignIn(credential);
   }
 
   Future<FirebasePhoneOtpResult> _completeSignIn(
@@ -169,6 +194,7 @@ class FirebasePhoneOtpService implements PhoneOtpService {
 
   @override
   Future<void> signOut() async {
+    _requestGeneration++;
     _webConfirmation = null;
     await _auth.signOut();
   }
@@ -192,8 +218,22 @@ String normalizeFirebasePhoneNumber(String input) {
 
 /// Maps Firebase Auth error codes to safe, user-facing messages.
 /// Raw Firebase messages and credentials are never logged or displayed.
-String firebasePhoneOtpMessage(Object error) {
+String firebasePhoneOtpMessage(Object error, {bool? isWeb}) {
+  final web = isWeb ?? kIsWeb;
   if (error is FirebaseAuthException) {
+    final diagnostic = (error.message ?? '').toLowerCase();
+    if (!web &&
+        (diagnostic.contains('18002') ||
+            diagnostic.contains('playintegrity') ||
+            diagnostic.contains('play integrity'))) {
+      return 'Google Play could not verify this app installation. For a sideloaded build, test from a Play internal-testing track; also check Google Play services and Firebase reCAPTCHA fallback setup.';
+    }
+    if (!web &&
+        (diagnostic.contains('17499') ||
+            diagnostic.contains('error code: 39') ||
+            diagnostic.contains('error code:39'))) {
+      return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
+    }
     switch (error.code) {
       case 'invalid-phone-number':
         return 'Enter a valid mobile number with country code.';
@@ -204,10 +244,25 @@ String firebasePhoneOtpMessage(Object error) {
       case 'web-storage-unsupported':
         return 'Enable browser storage and cookies to use Firebase sign-in.';
       case 'missing-app-credential':
-        return 'Firebase could not complete browser verification. Check the authorized domain and try again.';
+        return web
+            ? 'Firebase could not complete browser verification. Check the authorized domain and try again.'
+            : 'Firebase could not complete Android app verification. Check the app registration and signing configuration.';
       case 'invalid-app-credential':
+        return web
+            ? 'Firebase could not verify this website. Check the Web app configuration and reCAPTCHA setup.'
+            : 'Firebase rejected Android app verification. Check the registered Android app configuration and signing fingerprints.';
       case 'app-not-authorized':
-        return 'This Web app is not authorized for Firebase Phone Authentication. Check its Firebase project settings.';
+        return web
+            ? 'This website is not authorized for Firebase Phone Authentication. Check its registered Web app and authorized domains.'
+            : 'Firebase rejected this Android app for phone verification. Check that the Firebase API key restrictions include this package and that the registered app has the current signing fingerprints.';
+      case 'missing-activity-for-recaptcha':
+      case 'missing-activity':
+        return 'Firebase needs the Android app activity to complete its reCAPTCHA fallback. Keep the app open and retry; if it repeats, check the Android Firebase Auth integration.';
+      case 'recaptcha-verification-failed':
+      case 'captcha-check-failed':
+        return web
+            ? 'Firebase could not complete browser verification. Check the authorized domain and retry.'
+            : 'Firebase reCAPTCHA fallback did not complete. Return to the app after the challenge; verify the Android SHA-1 and Firebase API key restrictions.';
       case 'network-request-failed':
         return 'Check your connection and try again.';
       case 'too-many-requests':
@@ -226,8 +281,11 @@ String firebasePhoneOtpMessage(Object error) {
         return 'Firebase could not find that phone sign-in. Request a new code.';
       case 'web-context-cancelled':
         return 'Firebase verification was cancelled. Please try again.';
-      case 'captcha-check-failed':
-        return 'Firebase could not verify this device. Please try again.';
+      case 'unknown':
+        if (!web && diagnostic.contains('17028')) {
+          return 'Firebase rejected this Android app for phone verification. Check the registered package, signing fingerprints, and Firebase API key restrictions.';
+        }
+        return 'Firebase could not classify the phone-verification failure. Check Play Integrity or reCAPTCHA app verification and retry later.';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'This number is already linked to another sign-in method.';
@@ -238,6 +296,19 @@ String firebasePhoneOtpMessage(Object error) {
     }
   }
   return 'Firebase phone verification failed. Please try again.';
+}
+
+/// Logs only non-sensitive Firebase diagnostic metadata in debug builds.
+/// Never include request data, credentials, tokens, or Firebase's raw message.
+void logFirebasePhoneAuthFailure(Object error, {required String stage}) {
+  if (!kDebugMode) return;
+  final code = error is FirebaseAuthException
+      ? error.code
+      : error.runtimeType.toString();
+  final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
+  debugPrint(
+    'Firebase phone auth failure: stage=$stage platform=$platform code=$code',
+  );
 }
 
 /// Builds the network message shown after a verified Firebase sign-in cannot
@@ -254,7 +325,7 @@ String firebaseNetworkMessage({
 
   final host = Uri.tryParse(baseUrl)?.host.toLowerCase() ?? '';
   if (host == '127.0.0.1' || host == 'localhost') {
-    return '$generic On a phone, $host points to the phone itself; use your computer’s Wi-Fi IP instead.';
+    return '$generic On a phone, $host points to the phone itself; use your computer Wi-Fi IP instead.';
   }
   if (host == '10.0.2.2') {
     return '$generic 10.0.2.2 only works in the Android emulator; use your computer’s Wi-Fi IP on a physical phone.';

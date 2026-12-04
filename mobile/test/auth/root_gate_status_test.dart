@@ -4,6 +4,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
+import 'package:vpnexues_partner/core/token_vault.dart';
 import 'package:vpnexues_partner/screens/docs_screen.dart';
 import 'package:vpnexues_partner/screens/home_shell.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
@@ -39,6 +40,24 @@ Future<void> pumpGate(WidgetTester tester, AppState state) async {
 }
 
 void main() {
+  testWidgets(
+    'offline cached identity is informational and cannot open dashboard',
+    (tester) async {
+      final state = await buildState();
+      state.offline = true;
+      state.cachedPartner = const CachedPartnerProfile(
+        partnerId: 'partner-cache',
+        fullName: 'Cached Partner',
+      );
+
+      await pumpGate(tester, state);
+
+      expect(find.byKey(const Key('offline-profile-cache')), findsOneWidget);
+      expect(find.textContaining('Cached Partner'), findsOneWidget);
+      expect(find.byType(HomeShell), findsNothing);
+    },
+  );
+
   testWidgets('onboarding shows profile and document continuation', (
     tester,
   ) async {
