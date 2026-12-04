@@ -31,24 +31,41 @@ public class JwtService {
     }
 
     public String issueAccess(String partnerId) {
+        return issueAccess(partnerId, null);
+    }
+
+    public String issueAccess(String partnerId, String sessionId) {
         Date now = new Date();
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(partnerId)
                 .claim("typ", "access")
                 .issuedAt(now)
-                .expiration(new Date(now.getTime() + accessTtlSeconds * 1000))
-                .signWith(key)
-                .compact();
+                .expiration(new Date(now.getTime() + accessTtlSeconds * 1000));
+        if (sessionId != null && !sessionId.isBlank()) {
+            builder.claim("sid", sessionId);
+        }
+        return builder.signWith(key).compact();
     }
 
     public String issueAdmin(String adminId, String role) {
-        Date now = new Date();
+        return issueAdmin(adminId, role, new Date());
+    }
+
+    /**
+     * Issues an admin token at the database revocation boundary recorded during
+     * login, so the login's own updated_at trigger does not immediately revoke it.
+     */
+    public String issueAdmin(String adminId, String role, Date issuedAt) {
+        // JWT NumericDate is encoded at whole-second precision. Round up so the
+        // token is never considered older than the DB update that created it.
+        long issuedAtSeconds = Math.floorDiv(issuedAt.getTime() + 999, 1000) * 1000;
+        Date now = new Date(issuedAtSeconds);
         return Jwts.builder()
                 .subject(adminId)
                 .claim("typ", "admin")
                 .claim("role", role)
                 .issuedAt(now)
-                .expiration(new Date(now.getTime() + ADMIN_TTL_SECONDS * 1000))
+                .expiration(new Date(Math.max(System.currentTimeMillis(), now.getTime()) + ADMIN_TTL_SECONDS * 1000))
                 .signWith(key)
                 .compact();
     }

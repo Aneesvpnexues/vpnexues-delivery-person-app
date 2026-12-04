@@ -23,7 +23,9 @@ class AuthServicePhoneNumberTest {
 
     @Test
     void temporarilyAcceptsConfiguredFirebaseTestNumber() {
-        assertEquals("+913005557897", AuthService.normalizePhone("3005557897"));
-        assertEquals("+913005557897", AuthService.normalizePhone("+91 300 555 7897"));
+        assertThrows(ApiException.class, () -> AuthService.normalizePhone("3005557887"));
+        assertThrows(ApiException.class, () -> AuthService.normalizePhone("+91 300 555 7887"));
+        assertEquals("+913005557887", AuthService.normalizePhone("3005557887", true));
+        assertEquals("+913005557887", AuthService.normalizePhone("+91 300 555 7887", true));
     }
 }

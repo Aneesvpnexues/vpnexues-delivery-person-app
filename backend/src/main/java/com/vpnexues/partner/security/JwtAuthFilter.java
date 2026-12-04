@@ -49,15 +49,27 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 List<SimpleGrantedAuthority> authorities = new ArrayList<>();
                 if ("admin".equals(type)) {
                     long issuedAt = claims.getIssuedAt() == null ? 0 : claims.getIssuedAt().getTime();
+                    // JWT iat has millisecond precision; PostgreSQL timestamptz may retain
+                    // microseconds. Compare in epoch milliseconds to avoid rejecting a token
+                    // issued from the exact timestamp written by the login update.
                     var admin = db.one("SELECT role FROM admin_users WHERE id = ? AND is_active " +
-                                    "AND updated_at <= to_timestamp(? / 1000.0)", subject, issuedAt);
+                                    "AND floor(extract(epoch FROM updated_at) * 1000) <= ?",
+                            subject, issuedAt);
                     if (admin != null) {
                         role = String.valueOf(admin.get("role"));
                         authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
                         authorities.add(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()));
                     }
                 } else if ("access".equals(type)) {
-                    var partner = db.one("SELECT status::text AS status FROM partners WHERE id = ?", subject);
+                    String sessionId = claims.get("sid", String.class);
+                    var partner = sessionId == null
+                            // Compatibility for access tokens issued before sid was added. They remain
+                            // bounded by their existing short JWT expiry and disappear after max TTL.
+                            ? db.one("SELECT status::text AS status FROM partners WHERE id = ?", subject)
+                            : db.one("SELECT p.status::text AS status FROM sessions s " +
+                                    "JOIN partners p ON p.id = s.partner_id " +
+                                    "WHERE s.id = ? AND s.partner_id = ? AND s.revoked_at IS NULL " +
+                                    "AND s.expires_at > now()", sessionId, subject);
                     if (partner != null
                             && !Set.of("suspended", "deactivated").contains(String.valueOf(partner.get("status")))) {
                         authorities.add(new SimpleGrantedAuthority("ROLE_PARTNER"));

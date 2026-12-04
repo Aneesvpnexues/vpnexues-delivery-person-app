@@ -6,13 +6,14 @@ import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 
 import java.util.Locale;
+import java.util.Arrays;
 
 /**
  * Fail-closed guard that runs while the Environment is being prepared, before
  * Flyway auto-configuration or any application bean is created.
  *
- * The Java V1-V11 Flyway scripts are not equivalent to the SQL 0001-0011
- * migrations already applied in the isolated Supabase project. They must never
+ * The Java Flyway scripts are not equivalent to the SQL migrations in the
+ * historical owner-applied lineage. They must never
  * be run, baselined, or repaired against a remote database. Flyway is disabled
  * by default; this guard additionally refuses to let it initialise unless the
  * target is explicitly local and the datasource URL is loopback.
@@ -22,6 +23,7 @@ public class MigrationSafetyEnvironmentPostProcessor implements EnvironmentPostP
     public static final String FLYWAY_ENABLED = "spring.flyway.enabled";
     public static final String MIGRATION_TARGET = "app.migration-target";
     public static final String DATASOURCE_URL = "spring.datasource.url";
+    public static final String TEST_PHONE_NORMALIZATION = "app.firebase.allow-test-phone-normalization";
 
     @Override
     public int getOrder() {
@@ -33,6 +35,16 @@ public class MigrationSafetyEnvironmentPostProcessor implements EnvironmentPostP
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        boolean testPhoneNormalization = environment.getProperty(
+                TEST_PHONE_NORMALIZATION, Boolean.class, Boolean.FALSE);
+        boolean localProfile = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> "local".equalsIgnoreCase(profile) || "test".equalsIgnoreCase(profile));
+        boolean loopbackDatasource = isLoopback(environment.getProperty(DATASOURCE_URL, ""));
+        if (testPhoneNormalization && (!localProfile || !loopbackDatasource)) {
+            throw new IllegalStateException(
+                    "Firebase test phone normalization requires a local/test profile and loopback datasource");
+        }
+
         boolean flywayEnabled = environment.getProperty(FLYWAY_ENABLED, Boolean.class, Boolean.FALSE);
         if (!flywayEnabled) {
             return;

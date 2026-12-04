@@ -82,6 +82,9 @@ class FirebaseSignupIntegrationTest {
         assertEquals("onboarding", jdbc.queryForObject("SELECT status::text FROM partners WHERE id = ?::uuid", String.class, id));
         assertEquals("not_started", jdbc.queryForObject("SELECT kyc_status::text FROM partners WHERE id = ?::uuid", String.class, id));
         assertNotNull(jdbc.queryForObject("SELECT phone_verified_at FROM partners WHERE id = ?::uuid", Object.class, id));
+        assertEquals("uid-" + phone,
+                jdbc.queryForObject("SELECT firebase_uid FROM partners WHERE id = ?::uuid", String.class, id));
+        assertNull(jdbc.queryForObject("SELECT password_hash FROM partners WHERE id = ?::uuid", String.class, id));
         assertEquals(1, count(phone));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM partner_settings WHERE partner_id = ?::uuid", Integer.class, id));
         String access = String.valueOf(body.get("accessToken"));
@@ -116,6 +119,7 @@ class FirebaseSignupIntegrationTest {
         assertEquals(1, count(verifiedPhone));
         assertEquals(0, count("+919810000001"));
     }
+
 
     @Test void duplicatePhoneIsRejectedWithoutAnotherPartnerOrSession() {
         String phone = "+94112345678";

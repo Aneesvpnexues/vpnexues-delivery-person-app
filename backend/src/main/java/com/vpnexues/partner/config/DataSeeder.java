@@ -67,23 +67,20 @@ public class DataSeeder implements ApplicationRunner {
         Map<String, Object> existing = db.one(
                 "SELECT id FROM partners WHERE phone = '+919876543210'");
         if (existing != null) {
-            // Local demo data survives database restarts. Keep its documented
-            // password in sync so an earlier manual password change cannot
-            // make the local demo login appear broken.
-            db.update("UPDATE partners SET password_hash = ?, status = 'active', kyc_status = 'verified', is_online = false WHERE id = ?",
-                    encoder.encode("Demo@12345"), existing.get("id"));
-            log.info("Refreshed local demo partner credentials for {}", "+919876543210");
+            db.update("UPDATE partners SET status = 'active', kyc_status = 'verified', is_online = false WHERE id = ?",
+                    existing.get("id"));
+            log.info("Refreshed local demo partner profile for {}", "+919876543210");
             return;
         }
         Map<String, Object> city = db.one("SELECT id FROM cities WHERE name = 'Chennai'");
         if (city == null) return;
         Map<String, Object> hub = db.one("SELECT id FROM hubs WHERE city_id = ? ORDER BY name LIMIT 1", city.get("id"));
         Map<String, Object> p = db.one(
-                "INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, email, password_hash, city_id, hub_id, " +
+                "INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, email, city_id, hub_id, " +
                         "vehicle_type, status, kyc_status, referral_code) VALUES " +
                         "('VPN-' || lpad(nextval('partner_code_seq')::text, 5, '0'), 'Demo Partner', '+919876543210', now(), " +
-                        "'demo@vpnexues.test', ?, ?, ?, 'motorbike', 'active', 'verified', 'DEMO2026') RETURNING id",
-                encoder.encode("Demo@12345"), city.get("id"), hub == null ? null : hub.get("id"));
+                        "'demo@vpnexues.test', ?, ?, 'motorbike', 'active', 'verified', 'DEMO2026') RETURNING id",
+                city.get("id"), hub == null ? null : hub.get("id"));
         String pid = p.get("id").toString();
         db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT DO NOTHING", pid);
         db.update("INSERT INTO wallet_ledger (partner_id, type, amount_paise, description) VALUES (?, 'bonus', 25000, 'Welcome bonus (demo)')", pid);

@@ -9,7 +9,8 @@ public final class FirebaseVerificationException extends RuntimeException {
         WRONG_PROJECT,
         REVOKED,
         MISSING_PHONE,
-        UNSUPPORTED_SIGN_IN
+        UNSUPPORTED_SIGN_IN,
+        STALE_AUTHENTICATION
     }
 
     private final Reason reason;

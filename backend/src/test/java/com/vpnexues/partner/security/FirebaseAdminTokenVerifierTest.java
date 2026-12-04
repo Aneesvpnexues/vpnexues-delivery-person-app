@@ -44,6 +44,7 @@ class FirebaseAdminTokenVerifierTest {
         claims.put("aud", PROJECT);
         claims.put("firebase", Map.of("sign_in_provider", "phone"));
         claims.put("phone_number", PHONE);
+        claims.put("auth_time", java.time.Instant.now().getEpochSecond());
         claims.putAll(overrides);
         when(token.getClaims()).thenReturn(claims);
         lenient().when(token.getIssuer()).thenReturn("https://securetoken.google.com/" + PROJECT);
@@ -61,6 +62,13 @@ class FirebaseAdminTokenVerifierTest {
         assertEquals(PHONE, identity.phone());
         assertEquals("phone", identity.signInProvider());
         verify(auth).verifyIdToken(TOKEN, true);
+    }
+
+    @Test
+    void stalePhoneAuthenticationIsRejected() throws Exception {
+        stubValidToken(Map.of("auth_time", java.time.Instant.now().minusSeconds(301).getEpochSecond()));
+        assertEquals(FirebaseVerificationException.Reason.STALE_AUTHENTICATION,
+                assertThrows(FirebaseVerificationException.class, () -> verifier.verify(TOKEN)).reason());
     }
 
     @Test

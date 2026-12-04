@@ -118,7 +118,22 @@ class FirebaseExchangeIntegrationTest {
 
         assertEquals(200, response.getStatusCode().value());
         assertSession(response, partnerId);
+        assertEquals("uid-" + phone,
+                jdbc.queryForObject("SELECT firebase_uid FROM partners WHERE id = ?::uuid", String.class, partnerId));
         assertFalse(String.valueOf(response.getBody()).contains(ID_TOKEN), "Firebase token must not be echoed");
+    }
+
+    @Test
+    void verifiedFirebaseUidCannotBeReplacedByAnotherIdentity() {
+        String phone = "+919810000014";
+        String partnerId = partner(phone, "active", true);
+        jdbc.update("UPDATE partners SET firebase_uid = 'original-owner' WHERE id = ?::uuid", partnerId);
+        when(verifier.verify(ID_TOKEN)).thenReturn(new FirebaseIdentity("different-owner", phone, "phone"));
+
+        assertError(403, "FIREBASE_IDENTITY_CONFLICT");
+        assertEquals("original-owner",
+                jdbc.queryForObject("SELECT firebase_uid FROM partners WHERE id = ?::uuid", String.class, partnerId));
+        assertEquals(0, countSessionsForPhone(phone));
     }
 
     @Test
@@ -317,8 +332,65 @@ class FirebaseExchangeIntegrationTest {
 
         assertEquals(200, post("/v1/auth/logout",
                 Map.of("refreshToken", rotated), null).getStatusCode().value());
+        assertEquals(401, get("/v1/me",
+                String.valueOf(rotatedTokens.get("accessToken"))).getStatusCode().value(),
+                "logout must revoke the associated access JWT immediately");
         assertEquals(401, post("/v1/auth/refresh",
                 Map.of("refreshToken", rotated), null).getStatusCode().value());
+    }
+
+    @Test
+    void logoutRevokesOnlyTheMatchingDeviceSessionFamily() {
+        String phone = "+919810000021";
+        String partnerId = partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> firstLogin = exchange(Map.of("idToken", ID_TOKEN));
+        ResponseEntity<Map> secondLogin = exchange(Map.of("idToken", ID_TOKEN));
+        assertEquals(200, firstLogin.getStatusCode().value());
+        assertEquals(200, secondLogin.getStatusCode().value());
+        assertSession(firstLogin, partnerId);
+        assertSession(secondLogin, partnerId);
+
+        Map<?, ?> first = firstLogin.getBody();
+        Map<?, ?> second = secondLogin.getBody();
+        assertNotNull(first);
+        assertNotNull(second);
+        assertEquals(200, post("/v1/auth/logout",
+                Map.of("refreshToken", first.get("refreshToken")), null).getStatusCode().value());
+
+        assertEquals(401, get("/v1/me", String.valueOf(first.get("accessToken"))).getStatusCode().value());
+        assertEquals(200, get("/v1/me", String.valueOf(second.get("accessToken"))).getStatusCode().value());
+        assertEquals(200, post("/v1/auth/refresh",
+                Map.of("refreshToken", second.get("refreshToken")), null).getStatusCode().value());
+    }
+
+    @Test
+    void replayedRotatedRefreshRevokesOnlyItsFamily() {
+        String phone = "+919810000022";
+        String partnerId = partner(phone, "active", true);
+        when(verifier.verify(ID_TOKEN)).thenReturn(identity(phone));
+
+        ResponseEntity<Map> firstLogin = exchange(Map.of("idToken", ID_TOKEN));
+        Map<?, ?> first = firstLogin.getBody();
+        assertNotNull(first);
+        ResponseEntity<Map> rotation = post("/v1/auth/refresh",
+                Map.of("refreshToken", first.get("refreshToken")), null);
+        assertEquals(200, rotation.getStatusCode().value());
+        Map<?, ?> rotated = rotation.getBody();
+        assertNotNull(rotated);
+
+        ResponseEntity<Map> secondLogin = exchange(Map.of("idToken", ID_TOKEN));
+        Map<?, ?> second = secondLogin.getBody();
+        assertNotNull(second);
+        assertSession(secondLogin, partnerId);
+
+        assertEquals(401, post("/v1/auth/refresh",
+                Map.of("refreshToken", first.get("refreshToken")), null).getStatusCode().value());
+        assertEquals(401, get("/v1/me", String.valueOf(rotated.get("accessToken"))).getStatusCode().value());
+        assertEquals(200, get("/v1/me", String.valueOf(second.get("accessToken"))).getStatusCode().value());
+        assertEquals(200, post("/v1/auth/refresh",
+                Map.of("refreshToken", second.get("refreshToken")), null).getStatusCode().value());
     }
 
     @Test
@@ -388,18 +460,20 @@ class FirebaseExchangeIntegrationTest {
     private void assertSession(ResponseEntity<Map> response, String partnerId) {
         Map<String, Object> body = response.getBody();
         assertNotNull(body);
-        for (String key : new String[]{"accessToken", "refreshToken", "tokenType", "expiresIn"}) {
+        for (String key : new String[]{"accessToken", "refreshToken", "tokenType", "expiresIn", "sessionId"}) {
             assertTrue(body.containsKey(key), "Missing token key: " + key);
         }
         assertEquals("Bearer", body.get("tokenType"));
         String accessToken = String.valueOf(body.get("accessToken"));
         assertEquals(partnerId, jwt.parse(accessToken).getSubject());
         assertEquals("access", jwt.parse(accessToken).get("typ", String.class));
+        String sessionId = String.valueOf(body.get("sessionId"));
+        assertEquals(sessionId, jwt.parse(accessToken).get("sid", String.class));
 
         String refreshToken = String.valueOf(body.get("refreshToken"));
         Integer sessions = jdbc.queryForObject(
-                "SELECT count(*) FROM sessions WHERE partner_id = ? AND refresh_token_hash = ? AND revoked_at IS NULL",
-                Integer.class, UUID.fromString(partnerId), Crypto.sha256(refreshToken));
+                "SELECT count(*) FROM sessions WHERE id = ?::uuid AND partner_id = ? AND refresh_token_hash = ? AND revoked_at IS NULL",
+                Integer.class, UUID.fromString(sessionId), UUID.fromString(partnerId), Crypto.sha256(refreshToken));
         assertEquals(1, sessions);
     }
 

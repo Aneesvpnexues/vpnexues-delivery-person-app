@@ -31,6 +31,20 @@ class MigrationSafetyEnvironmentPostProcessorTest {
     }
 
     @Test
+    void firebaseTestPhoneNormalizationIsAllowedOnlyForLocalLoopback() {
+        MockEnvironment local = env("false", "none", "jdbc:postgresql://localhost:5432/vpnexues")
+                .withProperty("app.firebase.allow-test-phone-normalization", "true");
+        local.setActiveProfiles("local");
+        assertDoesNotThrow(() -> guard.postProcessEnvironment(local, (SpringApplication) null));
+
+        MockEnvironment remote = env("false", "none", "jdbc:postgresql://db.example.invalid:5432/app")
+                .withProperty("app.firebase.allow-test-phone-normalization", "true");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> guard.postProcessEnvironment(remote, (SpringApplication) null));
+        assertTrue(error.getMessage().contains("local/test profile"));
+    }
+
+    @Test
     void remoteFlywayInitialisationFailsClosedBeforeBeansAreCreated() {
         MockEnvironment environment = env("true", "local",
                 "jdbc:postgresql://db.abcdefghijklmnopqrst.supabase.co:5432/postgres");
