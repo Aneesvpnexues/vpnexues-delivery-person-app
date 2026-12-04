@@ -100,8 +100,8 @@ class _HandOverScreenState extends State<HandOverScreen> {
       return;
     }
     if (widget.isDemo) {
-      if (code != '7391') {
-        showToast(context, 'Demo delivery code is incorrect. Use 7391.');
+      if (code != '1321') {
+        showToast(context, 'Demo delivery code is incorrect. Use 1321.');
         for (final controller in _controllers) {
           controller.clear();
         }
@@ -279,7 +279,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
           const DTxt('The customer sees this code in their app and by SMS.',
               x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
           if (trial)
-            const DTxt('Trial demo orders use code 7391',
+            const DTxt('Trial demo orders use code 1321',
                 x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
 
           DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),

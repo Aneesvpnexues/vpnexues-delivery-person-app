@@ -15,7 +15,7 @@ import java.util.Map;
 /** Trial-mode demo order so a new partner can walk the full delivery flow. */
 @Service
 public class TrialService {
-    public static final String DEMO_CODE = "7391";
+    public static final String DEMO_CODE = "1321";
 
     private final Db db;
     private final CurrentUser current;

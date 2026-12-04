@@ -31,8 +31,12 @@ class ApiClient {
   /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
   /// The partner API (Fastify) listens on port 4000.
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
+  static const String _kApiBaseUrlOverride = 'vpnexues.apiBaseUrlOverride';
   static const Duration _defaultTimeout = Duration(seconds: 25);
   static const Duration _authTimeout = Duration(seconds: 15);
+
+  /// Runtime override stored in SharedPreferences (set from Settings).
+  String? _runtimeBaseUrl;
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
@@ -55,6 +59,24 @@ class ApiClient {
   Future<void>? _expiring;
   int _generation = 0;
 
+  /// Effective base URL, runtime override first, then compile-time/default.
+  String get effectiveBaseUrl => _runtimeBaseUrl ?? baseUrl;
+
+  /// Reads the runtime API base URL override saved by Settings.
+  String? getBaseUrlOverride() => _prefs.getString(_kApiBaseUrlOverride);
+
+  /// Saves (or clears with null) the runtime API base URL override.
+  Future<void> setBaseUrlOverride(String? value) async {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(_kApiBaseUrlOverride);
+      _runtimeBaseUrl = null;
+    } else {
+      await _prefs.setString(_kApiBaseUrlOverride, trimmed);
+      _runtimeBaseUrl = trimmed;
+    }
+  }
+
   /// Refresh tokens are the source of truth for a restorable session.
   bool get hasSession => accessToken != null || refreshToken != null;
 
@@ -73,6 +95,7 @@ class ApiClient {
     accessToken = pair?.accessToken;
     refreshToken = pair?.refreshToken;
     expiresAt = pair?.expiresAt;
+    _runtimeBaseUrl = getBaseUrlOverride();
   }
 
   // ---- Local storage (no database yet) ----
@@ -278,7 +301,7 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
-    final base = Uri.parse('$baseUrl$path');
+    final base = Uri.parse('$effectiveBaseUrl$path');
     final uri = query == null
         ? base
         : base.replace(queryParameters: {...base.queryParameters, ...query});
@@ -350,7 +373,7 @@ class ApiClient {
     try {
       final res = await _http
           .post(
-            Uri.parse('$baseUrl/v1/auth/refresh'),
+            Uri.parse('$effectiveBaseUrl/v1/auth/refresh'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'refreshToken': usedToken}),
           )

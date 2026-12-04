@@ -37,7 +37,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     ('accepted', 'Accepted', 'Head to the hub'),
     ('picked_up', 'Picked up', 'Scan every crate’s QR at the hub'),
     ('arrived', 'At doorstep', 'Swipe when you arrive'),
-    ('delivered', 'Delivered', 'Customer shares a 4-digit code'),
+    ('delivered', 'Delivered', 'Seller confirms with the handover code'),
   ];
 
   Map<String, dynamic>? _order;
@@ -230,6 +230,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         asInt(o['payDistancePaise']) +
         asInt(o['tipPaise']);
     final delivered = status == 'delivered' || status == 'cancelled';
+    final handoverCode = asString(o['handoverCode']);
     final label = switch (status) {
       'assigned' => _busy ? 'ACCEPTING…' : 'ACCEPT ORDER',
       'accepted' || 'at_pickup' => 'SCAN PICKUP QR',
@@ -279,6 +280,44 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             bg: C.green,
             fg: const Color(0xFFD6EE75),
           ),
+          if (handoverCode.isNotEmpty)
+            DBox(
+              x: 20,
+              y: 120,
+              w: 228,
+              h: 48,
+              r: 24,
+              bg: Colors.white,
+              border: Border.all(color: C.line),
+              shadow: sh(4, 12, .05),
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  const Icon(LucideIcons.lock, size: 16, color: C.green),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Handover OTP',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: C.muted,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    handoverCode,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
+                      letterSpacing: 3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Pill(
             x: 20,
             y: 190,

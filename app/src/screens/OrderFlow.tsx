@@ -150,12 +150,13 @@ export function PickupQR() {
       await reload()
     } catch (e) { showError(e) } finally { setBusy(false) }
   }
-  // No camera plugin yet: in trial mode the server shares each crate's QR, so a tap simulates the scan.
+  // Tap the scan frame to verify the next crate immediately — no manual entry.
   const tapScan = () => {
     const next = o.crates.find((c) => !c.scanned)
     if (!next) return toast('All crates are scanned')
-    if (trial && next.trialQr) void scan(next.trialQr)
-    else setManual('')
+    const code = next.trialQr ?? next.qrCode
+    if (code) void scan(code)
+    else toast('Could not read the crate QR code')
   }
   const confirm = async () => {
     if (!all) return toast(`Scan all ${o.crates.length} crates first`)

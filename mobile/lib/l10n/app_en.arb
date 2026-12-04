@@ -137,5 +137,8 @@
       "demoCode": { "type": "String" }
     }
   },
-  "errDemo": "Could not create a demo order"
+  "errDemo": "Could not create a demo order",
+  "apiBaseUrlTitle": "API server address",
+  "cancel": "CANCEL",
+  "save": "SAVE"
 }

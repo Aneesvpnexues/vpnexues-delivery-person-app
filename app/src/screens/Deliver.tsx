@@ -71,7 +71,7 @@ export function HandOver() {
             border: focus === i ? `1.5px solid ${C.green}` : `1px solid ${C.line}`, boxShadow: focus === i ? '0 0 0 4px rgba(9,83,52,.08)' : undefined }} />
       ))}
       <T x={20} y={324} w={372} s={13.5} wt={500} lh={20} c={C.muted} align="center">The customer sees this code in their app and by SMS.</T>
-      {trial && <T x={20} y={344} w={372} s={13.5} wt={700} lh={20} c={C.green} align="center">Trial demo orders use code 7391</T>}
+      {trial && <T x={20} y={344} w={372} s={13.5} wt={700} lh={20} c={C.green} align="center">Trial demo orders use code 1321</T>}
 
       <div style={{ position: 'absolute', left: 20, top: 381, width: 372, height: 250, padding: '15px 16px 0', ...card }}>
         <p style={{ font: '700 11px/15.4px Inter', color: C.accent }}>CUSTOMER NOT ANSWERING?</p>

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -32,42 +34,121 @@ class _OrdersTabState extends State<OrdersTab> {
   @override
   void initState() {
     super.initState();
-    widget.state.addListener(_onAppStateChanged);
     _load();
+    // Keep the list live: the seller can create an order at any moment, and
+    // the browser app must show it without a manual refresh.
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _pollOrders());
   }
 
-  void _onAppStateChanged() {
-    if (mounted) _load();
+  Timer? _poll;
+  bool _fetching = false;
+  bool _firstLoad = true;
+  Set<String> _knownOrderIds = <String>{};
+
+  Future<void> _pollOrders() async {
+    if (!mounted || _fetching) return;
+    await _load();
+    if (mounted && widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      await widget.state.refreshUnread();
+    }
   }
 
   @override
   void dispose() {
-    widget.state.removeListener(_onAppStateChanged);
+    _poll?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    // Demo orders are held in AppState, so the Completed tab can refresh
-    // immediately without depending on the backend.
-    if (!mounted) return;
+    if (!mounted || _fetching) return;
+    _fetching = true;
+
+    final List<Map<String, dynamic>> fetched = <Map<String, dynamic>>[];
+    try {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        final res = await widget.state.api.get(
+          '/v1/orders',
+          query: {'tab': _tab, 'range': _range, 'limit': '50'},
+        );
+        if (res is List) {
+          for (final item in res) {
+            if (item is Map) {
+              fetched.add(Map<String, dynamic>.from(item));
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Keep the local demo list when the API is unreachable.
+    }
+
+    if (!mounted) {
+      _fetching = false;
+      return;
+    }
+
+    // Real orders from the partner API win over the in-memory demo rows;
+    // demo rows still fill in when the API returns nothing.
+    final Map<String, Map<String, dynamic>> merged =
+        <String, Map<String, dynamic>>{};
+    for (final order in fetched) {
+      final id = asString(order['id']);
+      if (id.isNotEmpty) merged[id] = order;
+    }
+    for (final order in widget.state.demoOrders) {
+      final status = asString(order['status']);
+      final matchesTab = _tab == 'completed'
+          ? status == 'delivered' || status == 'cancelled'
+          : _tab == 'upcoming'
+          ? status == 'scheduled'
+          : status != 'delivered' &&
+                status != 'cancelled' &&
+                status != 'scheduled';
+      if (!matchesTab) continue;
+      final id = asString(order['id']);
+      if (id.isEmpty) continue;
+      merged.putIfAbsent(id, () => Map<String, dynamic>.from(order));
+    }
+
+    final items = merged.values.toList();
+    final newIds = <String>{};
+    if (_tab == 'active') {
+      for (final order in items) {
+        final id = asString(order['id']);
+        if (id.isNotEmpty &&
+            !_knownOrderIds.contains(id) &&
+            asString(order['status']) == 'assigned') {
+          newIds.add(id);
+        }
+      }
+    }
+    _knownOrderIds = <String>{
+      for (final order in items) asString(order['id']),
+    }..remove('');
+
+    if (!mounted) {
+      _fetching = false;
+      return;
+    }
     setState(() {
       _items
         ..clear()
-        ..addAll(
-          widget.state.demoOrders.where((order) {
-            final status = asString(order['status']);
-            if (_tab == 'completed') {
-              return status == 'delivered' || status == 'cancelled';
-            }
-            if (_tab == 'upcoming') {
-              return status == 'scheduled';
-            }
-            return status != 'delivered' && status != 'cancelled' && status != 'scheduled';
-          }).map((order) => Map<String, dynamic>.from(order)),
-        );
+        ..addAll(items);
       _loading = false;
     });
+    if (!_firstLoad && newIds.isNotEmpty && mounted) {
+      final first = items.firstWhere(
+        (order) => asString(order['id']) == newIds.first,
+        orElse: () => const <String, dynamic>{},
+      );
+      showToast(
+        context,
+        'New order nearby: #${asString(first['orderCode'])}',
+      );
+    }
+    _firstLoad = false;
+    _fetching = false;
   }
 
   Future<void> _setOnline() async {

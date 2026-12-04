@@ -752,6 +752,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not create a demo order'**
   String get errDemo;
+
+  /// No description provided for @apiBaseUrlTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'API server address'**
+  String get apiBaseUrlTitle;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'CANCEL'**
+  String get cancel;
+
+  /// No description provided for @save.
+  ///
+  /// In en, this message translates to:
+  /// **'SAVE'**
+  String get save;
 }
 
 class _AppLocalizationsDelegate

@@ -200,12 +200,18 @@ class _OtpScreenState extends State<OtpScreen> {
             ),
           );
         }
+      } else if (widget.useBackendOtp) {
+        // Web/local flow: the backend issued and validates the login OTP and
+        // returns a real partner session.
+        await widget.state.loginOtpVerify(widget.phone, _code);
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
       } else {
-        // Preserve the existing login OTP behaviour. Signup verification is
-        // now handled by Firebase and never accepts the demo code.
-        if (_code != '123456') {
+        // Legacy offline login: the fixed demo code unlocks the app without a
+        // backend session.
+        if (_code != AppState.devOtpCode) {
           HapticFeedback.lightImpact();
-          showToast(context, 'Invalid OTP. Use 123456');
+          showToast(context, 'Invalid OTP. Use ${AppState.devOtpCode}');
           return;
         }
         if (!mounted) return;
@@ -233,14 +239,14 @@ class _OtpScreenState extends State<OtpScreen> {
     if (_wait > 0 || _busy) return;
 
     HapticFeedback.selectionClick();
-    if (!_isSignup) {
-      // Keep the existing login demo resend behaviour unchanged.
+    if (!_isSignup && !widget.useBackendOtp) {
+      // Keep the legacy offline login resend behaviour unchanged.
       for (var i = 0; i < 6; i++) {
-        _controllers[i].text = '123456'[i];
+        _controllers[i].text = AppState.devOtpCode[i];
       }
       setState(() {});
       _startTimer();
-      showToast(context, 'Your demo OTP is 123456');
+      showToast(context, 'Your demo OTP is ${AppState.devOtpCode}');
       return;
     }
 
@@ -433,8 +439,9 @@ class _OtpScreenState extends State<OtpScreen> {
                               const SizedBox(height: 28),
                               _buildOtpRow(),
                               const SizedBox(height: 18),
-                              if (!_isSignup) ...[
-                                _buildDemoBanner(),
+                              if (widget.devCode != null &&
+                                  widget.devCode!.isNotEmpty) ...[
+                                _buildDemoBanner(widget.devCode!),
                                 const SizedBox(height: 16),
                               ],
                               _buildResendCard(),
@@ -663,7 +670,7 @@ class _OtpScreenState extends State<OtpScreen> {
     );
   }
 
-  Widget _buildDemoBanner() {
+  Widget _buildDemoBanner(String code) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -671,18 +678,18 @@ class _OtpScreenState extends State<OtpScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFC4E7CE)),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          _OtpDesignAsset(
+          const _OtpDesignAsset(
             'assets/ui/check-green.svg',
             width: 16,
             height: 16,
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Demo OTP: 123456 · filled in for you',
-              style: TextStyle(
+              'Development OTP: $code · filled in for you',
+              style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
                 fontWeight: FontWeight.w500,

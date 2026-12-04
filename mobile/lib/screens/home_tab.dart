@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -29,12 +31,20 @@ class _HomeTabState extends State<HomeTab> {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
   bool _creating = false;
+  Timer? _unreadPoll;
 
   @override
   void initState() {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
     _load();
+    // The bell badge must update while the partner is on Home; OrdersTab has
+    // its own poll for the order list.
+    _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        widget.state.refreshUnread();
+      }
+    });
   }
 
   void _onAppStateChanged() {
@@ -53,6 +63,7 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void dispose() {
     widget.state.removeListener(_onAppStateChanged);
+    _unreadPoll?.cancel();
     super.dispose();
   }
 

@@ -375,4 +375,13 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get errDemo => 'డెమో ఆర్డర్‌ను సృష్టించలేకపోయాము';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

@@ -375,4 +375,13 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get errDemo => 'ಡೆಮೊ ಆರ್ಡರ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

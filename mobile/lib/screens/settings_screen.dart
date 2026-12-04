@@ -140,9 +140,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context,
         e is ApiException
             ? e.message
-            : AppLocalizations.of(context).errSaveSetting,
-      );
+              : AppLocalizations.of(context).errSaveSetting,
+        );
     }
+  }
+
+  Future<void> _editApiBaseUrl() async {
+    final controller = TextEditingController(
+      text: widget.state.api.effectiveBaseUrl,
+    );
+    await showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(AppLocalizations.of(context).apiBaseUrlTitle),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration:
+              const InputDecoration(hintText: 'http://192.168.1.1:4000'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(AppLocalizations.of(context).cancel),
+          ),
+          TextButton(
+            onPressed: () {
+              final url = controller.text.trim();
+              if (url.isNotEmpty) {
+                widget.state.api.setBaseUrlOverride(url);
+                if (mounted) setState(() {});
+              }
+              Navigator.of(context).pop();
+            },
+            child: Text(AppLocalizations.of(context).save),
+          ),
+        ],
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   @override
@@ -431,7 +467,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DTxt(
                 l.aboutApp,
                 x: 20,
-                y: 890,
+                y: 955,
                 w: 372,
                 s: 14,
                 wt: FontWeight.w700,
@@ -445,6 +481,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   );
                 },
+              ),
+
+              DBox(
+                x: 20,
+                y: 890,
+                w: 372,
+                h: 60,
+                r: 24,
+                bg: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+                shadow: sh(8, 20, .04),
+              ),
+
+              _row(
+                0,
+                base: 890,
+                h: 56,
+                 icon: LucideIcons.globe,
+                title: 'API server',
+                sub: widget.state.api.effectiveBaseUrl,
+                right: const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: Color(0xFF8A988F),
+                ),
+                onTap: () => _editApiBaseUrl(),
               ),
 
               if (_loading)

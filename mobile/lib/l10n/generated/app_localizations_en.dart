@@ -373,4 +373,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errDemo => 'Could not create a demo order';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

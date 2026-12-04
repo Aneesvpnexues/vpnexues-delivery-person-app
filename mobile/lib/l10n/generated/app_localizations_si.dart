@@ -371,4 +371,13 @@ class AppLocalizationsSi extends AppLocalizations {
 
   @override
   String get errDemo => 'උදාහරණ ඇණවුමක් සෑදිය නොහැක';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

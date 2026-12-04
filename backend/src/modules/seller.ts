@@ -77,7 +77,7 @@ const sellerOrder = z.object({
 
 type SellerOrderBody = z.infer<typeof sellerOrder>
 
-function requireSellerKey(req: FastifyRequest) {
+async function requireSellerKey(req: FastifyRequest) {
   const expected = config.SELLER_INGEST_API_KEY
   if (!expected) {
     throw new AppError(
@@ -170,6 +170,22 @@ function crateWeight(item: SellerOrderBody['items'][number]) {
   return Math.max(1, Math.round(item.weight_grams ?? 1000))
 }
 
+/**
+ * Every active partner in the hub whose delivery radius covers the drop.
+ * The configured broadcast radius (default 7 km) is used as the floor so a
+ * partner who has not set a preference still receives nearby orders.
+ */
+async function findEligiblePartners(hubId: string, distanceKm: number, db: Db) {
+  return query<{ id: string }>(
+    `SELECT id FROM partners
+      WHERE hub_id = $1
+        AND status = 'active'
+        AND $2::numeric <= GREATEST(COALESCE(delivery_radius_km, 5), $3::int)`,
+    [hubId, distanceKm, config.SELLER_BROADCAST_RADIUS_KM],
+    db,
+  )
+}
+
 export default async function sellerRoutes(app: FastifyInstance) {
   app.post('/orders', { preHandler: requireSellerKey }, async (req, reply) => {
     req.log.info('seller ingest: key ok')
@@ -234,6 +250,70 @@ export default async function sellerRoutes(app: FastifyInstance) {
     reply.status(201)
     return created
   })
+
+  /**
+   * Seller confirms the package handover with the 4-digit code shown in the
+   * partner app. The order must already be claimed by a partner; the first
+   * successful call moves it to `picked_up`, and later calls are idempotent.
+   */
+  app.post('/orders/:id/handover', { preHandler: requireSellerKey }, async (req) => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const body = parse(
+      z.object({
+        code: z.string().regex(/^\d{4}$/),
+        seller_order_id: z.string().trim().min(1).max(64).optional(),
+      }),
+      req.body,
+    )
+
+    return tx(async (db) => {
+      const order = await one<{
+        id: string
+        seller_id: string
+        seller_order_id: string
+        status: string
+        partner_id: string | null
+      }>(
+        `SELECT id, seller_id, seller_order_id, status, partner_id
+         FROM orders WHERE id = $1 FOR UPDATE`,
+        [id],
+        db,
+      )
+      if (!order) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'This delivery order does not exist.')
+      }
+      if (body.seller_order_id && order.seller_order_id !== body.seller_order_id) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'This delivery order belongs to a different seller order.')
+      }
+      if (body.code !== config.SELLER_SAMPLE_HANDOVER_CODE) {
+        throw new AppError(400, 'CODE_INVALID', 'That handover code is not correct.')
+      }
+      if (!order.partner_id) {
+        throw new AppError(409, 'NO_PARTNER_ASSIGNED', 'No delivery partner has accepted this order yet.')
+      }
+      if (['picked_up', 'arrived', 'delivered'].includes(order.status)) {
+        return { status: order.status, idempotent: true }
+      }
+      if (!['assigned', 'accepted', 'at_pickup'].includes(order.status)) {
+        throw new AppError(409, 'BAD_ORDER_STATE', `Order is ${order.status}; it cannot be handed over`)
+      }
+
+      await query(
+        `UPDATE orders
+         SET status = 'picked_up', picked_up_at = COALESCE(picked_up_at, now())
+         WHERE id = $1`,
+        [id],
+        db,
+      )
+      await query(
+        `INSERT INTO order_events (order_id, status, actor, note)
+         VALUES ($1, 'picked_up', $2, $3)`,
+        [id, `seller:${order.seller_id}`, 'Seller confirmed handover with OTP'],
+        db,
+      )
+      return { status: 'picked_up', handover_code: body.code }
+    })
+  })
 }
 
 async function createOrder(body: SellerOrderBody, lat: number, lng: number) {
@@ -246,7 +326,7 @@ async function createOrder(body: SellerOrderBody, lat: number, lng: number) {
     )
     const eta = Math.min(600, Math.max(10, Math.ceil((distance / 20) * 60)))
     const id = randomUUID()
-    const code = numericCode(4)
+    const code = config.TRIAL_MODE ? config.SELLER_SAMPLE_HANDOVER_CODE : numericCode(4)
     const payDistance = Math.round(distance * config.SELLER_DISTANCE_PAISE_PER_KM)
 
     const order = await one<{ id: string; order_code: string; status: string }>(
@@ -304,12 +384,35 @@ async function createOrder(body: SellerOrderBody, lat: number, lng: number) {
       db,
     )
 
+    // The order stays `created` with no partner_id. It is exposed to every
+    // eligible partner in the hub (see orders.ts) and each gets a notification;
+    // the first to accept claims it atomically.
+    const partners =
+      config.SELLER_BROADCAST_RADIUS_KM > 0
+        ? await findEligiblePartners(hub.id, distance, db)
+        : []
+    const earnings = (config.SELLER_BASE_PAY_PAISE + payDistance) / 100
+    for (const partner of partners) {
+      await query(
+        `INSERT INTO notifications (partner_id, category, title, body, action_url)
+         VALUES ($1, 'order', $2, $3, $4)`,
+        [
+          partner.id,
+          `New order nearby · #${order.order_code}`,
+          `${body.customer.name} · ${distance} km · ₹${earnings}`,
+          `/orders/${id}`,
+        ],
+        db,
+      )
+    }
+
     // The hand-over code is the customer's proof of delivery; it is stored
     // hashed and must never travel back to the seller app.
     return {
       delivery_order_id: order.id,
       order_code: order.order_code,
       status: order.status,
+      notified_partners: partners.length,
       distance_km: distance,
       eta_minutes: eta,
     }

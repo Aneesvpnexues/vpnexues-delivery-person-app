@@ -373,4 +373,13 @@ class AppLocalizationsMl extends AppLocalizations {
 
   @override
   String get errDemo => 'ഡെമോ ഓർഡർ സൃഷ്ടിക്കാനായില്ല';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

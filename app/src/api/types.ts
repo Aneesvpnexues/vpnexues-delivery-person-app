@@ -7,7 +7,7 @@ export type OrderListItem = {
   created_at: string; delivered_at: string | null; hub_name: string; crate_count: number
 }
 
-export type Crate = { id: string; position: number; label: string; weightGrams: number; scanned: boolean; trialQr?: string | null }
+export type Crate = { id: string; position: number; label: string; weightGrams: number; scanned: boolean; qrCode?: string | null; trialQr?: string | null }
 
 export type OrderDetail = {
   id: string; order_code: string; status: OrderStatus; customer_name: string; customer_phone_masked: string

@@ -375,6 +375,15 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get errDemo => 'Pesanan demo tidak dapat dicipta';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }
 
 /// The translations for Malay, as used in Singapore (`ms_SG`).

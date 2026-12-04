@@ -372,4 +372,13 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get errDemo => 'டெமோ ஆர்டரை உருவாக்க முடியவில்லை';
+
+  @override
+  String get apiBaseUrlTitle => 'API server address';
+
+  @override
+  String get cancel => 'CANCEL';
+
+  @override
+  String get save => 'SAVE';
 }

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { one, query, tx } from '../db.js'
 import { AppError, notFound, parse } from '../lib/errors.js'
 import { partnerId } from '../lib/auth.js'
+import { config, isProd } from '../config.js'
 
 const languages = ['en', 'ta', 'hi', 'ml', 'te', 'kn'] as const
 
@@ -49,7 +50,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
     const { online } = parse(z.object({ online: z.boolean() }), req.body)
     const p = await one<{ status: string; kyc_status: string }>(`SELECT status, kyc_status FROM partners WHERE id = $1`, [partnerId(req)])
     if (!p) throw notFound('Partner')
-    if (online && p.status !== 'active') throw new AppError(403, 'NOT_ACTIVE', 'Finish verification before going online')
+    if (online && p.status !== 'active' && isProd && !config.TRIAL_MODE) throw new AppError(403, 'NOT_ACTIVE', 'Finish verification before going online')
     await query(`UPDATE partners SET is_online = $2, last_online_at = CASE WHEN $2 THEN now() ELSE last_online_at END WHERE id = $1`, [partnerId(req), online])
     return { online }
   })

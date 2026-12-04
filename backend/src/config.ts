@@ -62,6 +62,14 @@ const schema = z.object({
   SELLER_DEFAULT_HUB_ID: z.uuid().optional(),
   SELLER_BASE_PAY_PAISE: z.coerce.number().int().min(0).default(5000),
   SELLER_DISTANCE_PAISE_PER_KM: z.coerce.number().int().min(0).default(500),
+  // Broadcast an ingested order to every active partner in the hub whose
+  // delivery radius covers the drop, so the first to accept claims it.
+  // Also the fallback radius when a partner has no saved preference.
+  SELLER_BROADCAST_RADIUS_KM: z.coerce.number().min(0).max(50).default(7),
+  // Temporary sample OTP shown in the partner app and entered by the seller
+  // to confirm the package handover. Replace with a per-order secret before
+  // production; the partner API never returns the customer delivery code.
+  SELLER_SAMPLE_HANDOVER_CODE: z.string().regex(/^\d{4}$/).default('1321'),
 })
 
 const parsed = schema.safeParse(process.env)

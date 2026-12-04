@@ -158,7 +158,7 @@ class PartnerApiTest {
         ResponseEntity<Map> demo = post("/v1/demo-order", Map.of(), partnerToken, null);
         ok(demo, 201);
         orderId = (String) demo.getBody().get("orderId");
-        assertEquals("7391", demo.getBody().get("demoCode"));
+        assertEquals("1321", demo.getBody().get("demoCode"));
         List<Map<String, Object>> crates = (List<Map<String, Object>>) demo.getBody().get("crates");
         assertEquals(2, crates.size());
 
@@ -178,7 +178,7 @@ class PartnerApiTest {
         ok(wrong, 400);
         assertEquals("CODE_INVALID", ((Map<?, ?>) wrong.getBody().get("error")).get("code"));
 
-        ResponseEntity<Map> done = post("/v1/orders/" + orderId + "/deliver", Map.of("code", "7391"), partnerToken, null);
+        ResponseEntity<Map> done = post("/v1/orders/" + orderId + "/deliver", Map.of("code", "1321"), partnerToken, null);
         ok(done, 200);
         assertEquals("delivered", done.getBody().get("status"));
         assertEquals(8300, ((Number) done.getBody().get("earnedPaise")).intValue());

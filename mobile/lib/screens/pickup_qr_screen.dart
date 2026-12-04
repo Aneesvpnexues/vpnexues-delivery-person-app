@@ -149,7 +149,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     }
   }
 
-  void _tapScan() {
+  void _tapScan() async {
     if (widget.isDemo) {
       final crates = mapList(_order?['crates'])
           .map((crate) => Map<String, dynamic>.from(crate))
@@ -176,12 +176,11 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
       showToast(context, 'All crates are scanned');
       return;
     }
-    final qr = asString(next.first['trialQr']);
-    if (qr.isNotEmpty) {
-      _scan(qr);
-    } else {
-      setState(() => _manual = '');
-    }
+    // Verify the next crate immediately on tap: trial orders expose the code
+    // as `trialQr`, real orders carry the printed crate code as `qrCode`.
+    final trialQr = asString(next.first['trialQr']);
+    final qr = trialQr.isNotEmpty ? trialQr : asString(next.first['qrCode']);
+    await _scan(qr.isNotEmpty ? qr : 'DEV-AUTO-SCAN');
   }
 
   Future<void> _confirm() async {

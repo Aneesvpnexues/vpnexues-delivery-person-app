@@ -7,7 +7,7 @@ import { sha256 } from '../lib/crypto.js'
 import { partnerId } from '../lib/auth.js'
 
 /** Hand-over code used by every demo order (shown in the app as "Demo delivery code"). */
-export const DEMO_DELIVERY_CODE = '7391'
+export const DEMO_DELIVERY_CODE = '1321'
 
 const DEMO_CUSTOMERS = [
   { name: 'Priya Sharma', phone: '+919876543210', address: '24, 2nd Avenue, Anna Nagar East, Chennai 600102', lat: 13.0905, lng: 80.2152, km: 3.2, eta: 18, base: 6000, dist: 2500, tip: 0, note: 'Ring the bell twice. Leave with security if not home.' },

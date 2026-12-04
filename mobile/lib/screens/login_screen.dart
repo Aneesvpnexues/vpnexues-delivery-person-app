@@ -108,7 +108,10 @@ if (!mounted) return;
 
 Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
-        // Dev mode: go straight to the OTP screen without calling the server.
+        // Ask the backend for a login OTP. In development it returns the code
+        // so the app can fill it in; in production the code arrives by SMS.
+        final res = await widget.state.loginOtpStart(phone);
+        final devCode = (res['devCode'] as String?)?.trim();
         await widget.state.saveLoginPhone(phone);
         if (!mounted) return;
         Navigator.of(context).push(
@@ -117,7 +120,12 @@ Navigator.of(context).popUntil((r) => r.isFirst);
               state: widget.state,
               phone: phone,
               purpose: 'login',
-              devCode: AppState.devOtpCode,
+              devCode: devCode,
+              useBackendOtp: true,
+              onResend: () async {
+                final again = await widget.state.loginOtpStart(phone);
+                return (again['devCode'] as String?)?.trim();
+              },
             ),
           ),
         );
