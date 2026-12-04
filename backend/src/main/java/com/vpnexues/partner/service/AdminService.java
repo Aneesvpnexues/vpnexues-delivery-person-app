@@ -18,6 +18,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -88,8 +89,11 @@ public class AdminService {
             throw ApiException.unauthorized("Email or password is incorrect");
         }
         if (!Boolean.TRUE.equals(a.get("isActive"))) throw ApiException.forbidden("ACCOUNT_DISABLED", "This account is disabled");
-        db.update("UPDATE admin_users SET last_login_at = now() WHERE id = ?", a.get("id"));
-        String token = jwt.issueAdmin(a.get("id").toString(), String.valueOf(a.get("role")));
+        Map<String, Object> loginState = db.one(
+                "UPDATE admin_users SET last_login_at = now() WHERE id = ? RETURNING updated_at", a.get("id"));
+        Date issuedAt = loginState == null ? new Date() : Timestamp.from(
+                OffsetDateTime.parse(String.valueOf(loginState.get("updatedAt"))).toInstant());
+        String token = jwt.issueAdmin(a.get("id").toString(), String.valueOf(a.get("role")), issuedAt);
         return Json.map("accessToken", token, "tokenType", "Bearer", "expiresIn", jwt.adminTtlSeconds(),
                 "admin", Json.map("id", a.get("id"), "email", a.get("email"), "fullName", a.get("fullName"), "role", a.get("role")));
     }
@@ -148,7 +152,7 @@ public class AdminService {
         if (limit < 1 || limit > 200) limit = 50;
         return db.query(
                 "SELECT p.id, p.partner_code, p.full_name, p.phone, p.status, p.kyc_status, p.is_online, p.rating, p.created_at, " +
-                        "c.name AS city_name, h.name AS hub_name FROM partners p JOIN cities c ON c.id = p.city_id " +
+                        "c.name AS city_name, h.name AS hub_name FROM partners p LEFT JOIN cities c ON c.id = p.city_id " +
                         "LEFT JOIN hubs h ON h.id = p.hub_id WHERE " +
                         "(?::text IS NULL OR p.full_name ILIKE '%' || ? || '%' OR p.phone LIKE '%' || ? || '%' OR p.partner_code ILIKE '%' || ? || '%') " +
                         "AND (?::text IS NULL OR p.status = ?::partner_status) " +
@@ -163,7 +167,7 @@ public class AdminService {
                 "SELECT p.id, p.partner_code, p.full_name, p.phone, p.email, p.status, p.kyc_status, p.is_online, p.last_online_at, " +
                         "p.vehicle_type, p.delivery_radius_km, p.language, p.date_of_birth, p.blood_group, p.address, p.rating, " +
                         "p.referral_code, p.created_at, c.id AS city_id, c.name AS city_name, h.id AS hub_id, h.name AS hub_name " +
-                        "FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?", pid);
+                        "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?", pid);
         if (p == null) throw ApiException.notFound("Partner");
         return Json.map(
                 "partner", p,
@@ -376,6 +380,8 @@ public class AdminService {
             db.update("UPDATE orders SET partner_id = ?, status = 'assigned', assigned_at = now() WHERE id = ?", partnerId, oid);
             db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'assigned', ?, 'Assigned in ops console')",
                     oid, "admin:" + current.admin().id());
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'order', ?, ?, ?)",
+                    partnerId, "New order assigned", "A new order was assigned to you.", "/orders/" + oid);
             audit("order.assign", "order", oid, Json.map("partnerId", partnerId));
             return Json.map("id", oid, "status", "assigned", "partnerId", partnerId);
         });

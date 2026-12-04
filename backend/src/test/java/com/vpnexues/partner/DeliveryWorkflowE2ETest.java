@@ -66,6 +66,7 @@ class DeliveryWorkflowE2ETest {
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.vpnexues.partner.security.JwtService jwtService;
+    @Autowired com.vpnexues.partner.service.AuthService authService;
 
     private void record(String label, String method, String path, int expected,
                         ResponseEntity<?> response, String detail) {
@@ -144,10 +145,10 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V12|ASSERT|expected=12|actual=").append(applied)
-                    .append('|').append(applied == 11 ? "PASS" : "FAIL")
+            REPORT.append("LOCAL_FLYWAY_V1_V18|ASSERT|expected=18|actual=").append(applied)
+                    .append('|').append(applied == 18 ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 12, "V1-V12 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == 18, "V1-V18 applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
@@ -167,10 +168,12 @@ class DeliveryWorkflowE2ETest {
             ResponseEntity<Map> adminMe = get("/v1/admin/me", adminToken);
             record("ADMIN_ME", "GET", "/v1/admin/me", 200, adminMe, "email=owner@vpnexues.local");
 
-            ResponseEntity<Map> partnerLogin = post("/v1/auth/login",
-                    Map.of("phone", "9876543210", "password", "Demo@12345"), null);
-            record("PARTNER_LOGIN", "POST", "/v1/auth/login", 200, partnerLogin, "accessTokenPresent=" + (token(partnerLogin.getBody()) != null));
-            String partnerToken = token(partnerLogin.getBody());
+            String sessionPartnerId = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+            Map<String, Object> partnerSession = authService.issueTokens(sessionPartnerId);
+            String partnerToken = token(partnerSession);
+            REPORT.append("PARTNER_SESSION_FIXTURE|ASSERT|expected=issued|actual=")
+                    .append(partnerToken == null ? "missing" : "issued").append('|')
+                    .append(partnerToken == null ? "FAIL" : "PASS").append("|isolated test session\n");
             assertNotNull(partnerToken, "partner token");
 
             ResponseEntity<Map> me = get("/v1/me", partnerToken);

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,9 +10,9 @@ import 'package:vpnexues_partner/ui/theme.dart';
 
 void main() {
   test('money formats paise as rupees', () {
-    expect(money(25000), '₹250');
-    expect(money(8300), '₹83');
-    expect(money(1234), '₹12.34');
+    expect(money(25000), '\u20B9250');
+    expect(money(8300), '\u20B983');
+    expect(money(1234), '\u20B912.34');
   });
 
   test('status labels are human friendly', () {
@@ -39,7 +39,7 @@ void main() {
     );
 
     expect(find.text('Welcome back!'), findsOneWidget);
-    expect(find.text('LOG IN →'), findsOneWidget);
+    expect(find.text('SEND OTP'), findsOneWidget);
     expect(find.text('Mobile number'), findsOneWidget);
   });
 }

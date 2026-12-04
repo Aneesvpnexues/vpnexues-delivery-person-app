@@ -372,12 +372,20 @@ class CornerLeaves extends StatelessWidget {
 }
 
 class BackBar extends StatelessWidget {
-  const BackBar({super.key, this.title, this.onBack, this.right, this.step});
+  const BackBar({
+    super.key,
+    this.title,
+    this.onBack,
+    this.right,
+    this.step,
+    this.totalSteps = 5,
+  });
 
   final String? title;
   final VoidCallback? onBack;
   final Widget? right;
   final int? step;
+  final int totalSteps;
 
   @override
   Widget build(BuildContext context) {
@@ -411,7 +419,7 @@ class BackBar extends StatelessWidget {
           ),
         if (step != null)
           DTxt(
-            'Step $step of 5',
+            'Step $step of $totalSteps',
             x: 325,
             y: 57,
             w: 68,
@@ -1016,16 +1024,17 @@ class BottomNav extends StatelessWidget {
 }
 
 class Steps extends StatelessWidget {
-  const Steps({super.key, required this.step});
+  const Steps({super.key, required this.step, this.totalSteps = 5});
 
   final int step;
+  final int totalSteps;
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
         DTxt(
-          'Step $step of 5',
+          'Step $step of $totalSteps',
           x: 325,
           y: 57,
           w: 68,
@@ -1035,11 +1044,11 @@ class Steps extends StatelessWidget {
           c: C.muted,
           align: TextAlign.right,
         ),
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < totalSteps; i++)
           DBox(
-            x: 20 + i * 76.0,
+            x: totalSteps == 2 ? 20 + i * 192.0 : 20 + i * 76.0,
             y: 104,
-            w: 70,
+            w: totalSteps == 2 ? 180 : 70,
             h: 6,
             r: 3,
             bg: i < step - 1 ? C.green : (i == step - 1 ? C.lime : C.line),

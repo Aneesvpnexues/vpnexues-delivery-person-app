@@ -18,7 +18,7 @@ spring:
       data-source-properties:
         stringtype: unspecified
   flyway:
-    # Never enable this against Supabase. The Java V1-V11 scripts are NOT
+    # Never enable this against Supabase. The Java V1+ scripts are NOT
     # equivalent to the SQL 0001-0011 migrations already applied there.
     enabled: false
     locations: classpath:db/migration
@@ -58,6 +58,7 @@ app:
   firebase:
     enabled: ${APP_FIREBASE_ENABLED:false}
     project-id: ${APP_FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
+    allow-test-phone-normalization: ${APP_FIREBASE_ALLOW_TEST_PHONE_NORMALIZATION:false}
 
 logging:
   level:

@@ -79,19 +79,27 @@ public class OrderService {
     }
 
     public Map<String, Object> detail(String id) {
+        String pid = current.partnerId();
         Map<String, Object> o = db.one(
                 "SELECT o.id, o.order_code, o.status, o.customer_name, o.drop_address, o.drop_lat, o.drop_lng, o.drop_instructions, " +
                         "o.leave_at_door, o.distance_km, o.eta_minutes, o.scheduled_for, o.pay_base_paise, o.pay_distance_paise, o.tip_paise, " +
+                        "o.seller_confirmed_at, o.assigned_at, o.accepted_at, o.hub_id, o.partner_id, " +
                         "'+91 ••••• ' || right(o.customer_phone, 5) AS customer_phone_masked, " +
                         "json_build_object('id', h.id, 'name', h.name, 'address', h.address, 'lat', h.lat, 'lng', h.lng) AS pickup, " +
                         "COALESCE((SELECT json_agg(json_build_object('id', c.id, 'position', c.position, 'label', c.label, 'weightGrams', c.weight_grams, " +
                         "'scanned', c.scanned_at IS NOT NULL, 'trialQr', CASE WHEN ? THEN c.qr_code END) ORDER BY c.position) " +
                         "FROM order_crates c WHERE c.order_id = o.id), '[]') AS crates, " +
-                        "COALESCE((SELECT json_agg(json_build_object('status', e.status, 'at', e.created_at) ORDER BY e.created_at) " +
+                        "COALESCE((SELECT json_agg(json_build_object('status', e.status, 'at', e.created_at) ORDER BY e.created_at, e.id) " +
                         "FROM order_events e WHERE e.order_id = o.id), '[]') AS timeline " +
-                        "FROM orders o JOIN hubs h ON h.id = o.hub_id WHERE o.id = ? AND o.partner_id = ?",
-                props.trialMode(), uuid(id), current.partnerId());
+                        "FROM orders o JOIN hubs h ON h.id = o.hub_id WHERE o.id = ? AND (" +
+                        "o.partner_id = ? OR (o.partner_id IS NULL AND o.status = 'created' " +
+                        "AND o.seller_confirmed_at IS NOT NULL AND h.is_active " +
+                        "AND (o.scheduled_for IS NULL OR o.scheduled_for <= now() + interval '30 minutes'))) ",
+                props.trialMode(), uuid(id), pid);
         if (o == null) throw ApiException.notFound("Order");
+        if (o.get("partnerId") == null && !eligibleAvailable(o, pid)) {
+            throw ApiException.notFound("Order");
+        }
         return o;
     }
 
@@ -122,8 +130,163 @@ public class OrderService {
 
     public Map<String, Object> accept(String id) {
         String pid = current.partnerId();
-        db.inTx(() -> transition(myOrder(uuid(id), pid), "accepted", Set.of("assigned"), pid, "accepted_at", null, null, null));
-        return Json.map("status", "accepted");
+        String oid = uuid(id);
+        return db.inTx(() -> {
+            Map<String, Object> before = db.one("SELECT * FROM orders WHERE id = ?", oid);
+            if (before == null) throw ApiException.notFound("Order");
+            String initialStatus = String.valueOf(before.get("status"));
+            Object initialPartnerId = before.get("partnerId");
+            if (initialPartnerId != null && !pid.equals(String.valueOf(initialPartnerId))) {
+                throw ApiException.notFound("Order");
+            }
+
+            boolean initiallyAssignedToMe = pid.equals(String.valueOf(initialPartnerId))
+                    && "assigned".equals(initialStatus);
+            boolean initiallyAvailable = initialPartnerId == null
+                    && "created".equals(initialStatus)
+                    && before.get("sellerConfirmedAt") != null
+                    && eligibleAvailable(before, pid);
+            if (!initiallyAssignedToMe && !initiallyAvailable) {
+                throw ApiException.conflict("BAD_ORDER_STATE", "Order cannot be accepted");
+            }
+
+            Map<String, Object> locked = db.one("SELECT * FROM orders WHERE id = ? FOR UPDATE", oid);
+            if (locked == null) throw ApiException.notFound("Order");
+            String status = String.valueOf(locked.get("status"));
+            Object partnerId = locked.get("partnerId");
+            if (partnerId != null && !pid.equals(String.valueOf(partnerId))) {
+                if (initiallyAssignedToMe || initiallyAvailable) {
+                    throw ApiException.conflict("ALREADY_ASSIGNED", "Another partner has already accepted this order");
+                }
+                throw ApiException.notFound("Order");
+            }
+
+            if (initiallyAssignedToMe && pid.equals(String.valueOf(partnerId)) && "assigned".equals(status)) {
+                requireEligibleAssignedPartner(pid);
+                transition(locked, "accepted", Set.of("assigned"), pid, "accepted_at", null, null, null);
+                return Json.map("status", "accepted");
+            }
+
+            if (initiallyAvailable && partnerId == null && "created".equals(status)
+                    && locked.get("sellerConfirmedAt") != null && eligibleAvailable(locked, pid)) {
+                Map<String, Object> claimed = db.one(
+                        "UPDATE orders SET partner_id = ?, status = 'accepted'::order_status, " +
+                                "assigned_at = now(), accepted_at = now() " +
+                                "WHERE id = ? AND partner_id IS NULL AND status = 'created'::order_status " +
+                                "AND seller_confirmed_at IS NOT NULL " +
+                                "AND EXISTS (SELECT 1 FROM partners p WHERE p.id = ?::uuid " +
+                                "AND p.status = 'active' AND p.kyc_status = 'verified' AND p.is_online) " +
+                                "AND EXISTS (SELECT 1 FROM hubs h WHERE h.id = orders.hub_id AND h.is_active) " +
+                                "RETURNING *",
+                        pid, oid, pid);
+                if (claimed == null) {
+                    throw ApiException.conflict("ALREADY_ASSIGNED", "Another partner has already accepted this order");
+                }
+
+                db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'assigned'::order_status, ?, ?)",
+                        oid, "partner:" + pid, "Claimed available order");
+                db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'accepted'::order_status, ?, ?)",
+                        oid, "partner:" + pid, null);
+                notifyOrder(oid, pid, "Order accepted", "You accepted order #" + claimed.get("orderCode"), "/orders/" + oid);
+                return Json.map("status", "accepted");
+            }
+
+            throw ApiException.conflict("BAD_ORDER_STATE", "Order cannot be accepted");
+        });
+    }
+
+    private void requireEligibleAssignedPartner(String partnerId) {
+        Map<String, Object> partner = db.one(
+                "SELECT status::text AS status, kyc_status::text AS kyc_status FROM partners WHERE id = ?",
+                partnerId);
+        if (partner == null) throw ApiException.unauthorized("Partner account is unavailable");
+        if (!"active".equals(String.valueOf(partner.get("status")))
+                || !"verified".equals(String.valueOf(partner.get("kycStatus")))) {
+            throw ApiException.forbidden("PARTNER_NOT_ELIGIBLE", "Complete account and identity verification before handling deliveries");
+        }
+    }
+
+    private static boolean isTerminalOrAssigned(String status) {
+        return Set.of("cancelled", "delivered", "accepted", "at_pickup", "picked_up", "arrived", "assigned")
+                .contains(status);
+    }
+
+    /** Seller-confirmed, ready, unassigned orders for the current eligible partner. */
+    public Map<String, Object> available(int limit, int offset) {
+        String pid = current.partnerId();
+        if (limit < 1 || limit > 100) throw ApiException.badRequest("INVALID_LIMIT", "Limit must be between 1 and 100");
+        if (offset < 0) throw ApiException.badRequest("INVALID_OFFSET", "Offset must be >= 0");
+
+        String eligible = "p.status = 'active' AND p.kyc_status = 'verified' AND p.is_online";
+        String from = "FROM orders o JOIN hubs h ON h.id = o.hub_id JOIN partners p ON p.id = ? ";
+        String where = "o.partner_id IS NULL AND o.seller_confirmed_at IS NOT NULL " +
+                "AND o.status = 'created'::order_status AND h.is_active = true " +
+                "AND (o.scheduled_for IS NULL OR o.scheduled_for <= now() + interval '30 minutes') " +
+                "AND " + eligible;
+        String columns = "o.id, o.order_code, o.status, o.customer_name, o.drop_address, o.distance_km, o.eta_minutes, " +
+                "o.scheduled_for, o.pay_base_paise, o.pay_distance_paise, o.tip_paise, " +
+                "(o.pay_base_paise + o.pay_distance_paise + o.tip_paise) AS earning_paise, " +
+                "o.created_at, o.seller_confirmed_at, o.hub_id, h.name AS hub_name, " +
+                "o.drop_lat, o.drop_lng, o.drop_instructions, o.leave_at_door, " +
+                "'+91 â€¢â€¢â€¢â€¢â€¢ ' || right(o.customer_phone, 5) AS customer_phone_masked, " +
+                "json_build_object('id', h.id, 'name', h.name, 'address', h.address, 'lat', h.lat, 'lng', h.lng) AS pickup, " +
+                "(SELECT count(*) FROM order_crates c WHERE c.order_id = o.id) AS crate_count";
+        List<Map<String, Object>> orders = db.query(
+                "SELECT " + columns + " " + from + "WHERE " + where + " " +
+                        "ORDER BY COALESCE(o.scheduled_for, o.created_at), o.created_at LIMIT ? OFFSET ?",
+                pid, limit, offset);
+        Object totalValue = db.scalar("SELECT count(*) " + from + "WHERE " + where, pid);
+        long total = totalValue instanceof Number n ? n.longValue() : 0L;
+        return Json.map("orders", orders, "total", total, "limit", limit, "offset", offset);
+    }
+
+    private boolean eligibleAvailable(Map<String, Object> order, String pid) {
+        Map<String, Object> partner = db.one(
+                "SELECT id FROM partners WHERE id = ? AND status = 'active' " +
+                        "AND kyc_status = 'verified' AND is_online",
+                pid);
+        if (partner == null || order.get("hubId") == null) return false;
+        Map<String, Object> hub = db.one("SELECT id FROM hubs WHERE id = ? AND is_active", order.get("hubId"));
+        if (hub == null) return false;
+        String status = String.valueOf(order.get("status"));
+        if (order.get("partnerId") != null || !"created".equals(status)
+                || order.get("sellerConfirmedAt") == null || isTerminalOrAssigned(status)) return false;
+        Object scheduled = order.get("scheduledFor");
+        if (scheduled != null) {
+            try {
+                if (java.time.Instant.parse(scheduled.toString()).isAfter(java.time.Instant.now().plusSeconds(1800))) {
+                    return false;
+                }
+            } catch (RuntimeException ignored) {
+                // SQL applies the authoritative schedule predicate for list/detail.
+            }
+        }
+        return true;
+    }
+
+    /** Internal integration point for a trusted seller confirmation event; no partner-facing endpoint is exposed. */
+    public Map<String, Object> confirmOrder(String id, String actor) {
+        String oid = uuid(id);
+        return db.inTx(() -> {
+            Map<String, Object> order = db.one("SELECT * FROM orders WHERE id = ? FOR UPDATE", oid);
+            if (order == null) throw ApiException.notFound("Order");
+            String status = String.valueOf(order.get("status"));
+            if (order.get("partnerId") != null || !"created".equals(status) || isTerminalOrAssigned(status)) {
+                throw ApiException.conflict("BAD_ORDER_STATE", "Order cannot be seller-confirmed in status " + status);
+            }
+            if (order.get("sellerConfirmedAt") != null) {
+                return Json.map("status", status, "sellerConfirmedAt", order.get("sellerConfirmedAt"), "orderId", oid);
+            }
+            db.update("UPDATE orders SET seller_confirmed_at = now() WHERE id = ? AND partner_id IS NULL AND status = 'created'::order_status", oid);
+            db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, ?::order_status, ?, ?)",
+                    oid, status, actor == null || actor.isBlank() ? "seller" : actor, "Seller confirmed");
+            return Json.map("status", status, "orderId", oid);
+        });
+    }
+
+    private void notifyOrder(String orderId, String partnerId, String title, String body, String actionUrl) {
+        db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'order', ?, ?, ?)",
+                partnerId, title, body, actionUrl);
     }
 
     public Map<String, Object> atPickup(String id, Dtos.LocBody loc) {

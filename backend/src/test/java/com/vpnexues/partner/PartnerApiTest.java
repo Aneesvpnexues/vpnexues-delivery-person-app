@@ -12,6 +12,7 @@ import org.springframework.http.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.util.List;
 import java.util.Map;
@@ -68,6 +69,12 @@ class PartnerApiTest {
 
     @Autowired
     com.vpnexues.partner.security.JwtService jwtService;
+
+    @Autowired
+    com.vpnexues.partner.service.AuthService authService;
+
+    @MockitoSpyBean
+    com.vpnexues.partner.common.Db dbSpy;
 
     @SuppressWarnings("rawtypes")
     private ResponseEntity<Map> get(String path, String token) {
@@ -135,11 +142,10 @@ class PartnerApiTest {
 
     @Test
     @Order(3)
-    void partnerCanLogin() {
-        ResponseEntity<Map> login = post("/v1/auth/login",
-                Map.of("phone", "9876543210", "password", "Demo@12345"), null, null);
-        ok(login, 200);
-        partnerToken = (String) login.getBody().get("accessToken");
+    void partnerSessionCanAccessProtectedProfile() {
+        String partnerId = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+        Map<String, Object> session = authService.issueTokens(partnerId);
+        partnerToken = String.valueOf(session.get("accessToken"));
         assertNotNull(partnerToken);
         ResponseEntity<Map> me = get("/v1/me", partnerToken);
         ok(me, 200);
@@ -277,6 +283,9 @@ class PartnerApiTest {
         ok(created, 201);
         String newId = (String) created.getBody().get("id");
         ok(post("/v1/admin/orders/" + newId + "/assign", Map.of("partnerId", partnerId), adminToken, null), 200);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM notifications WHERE partner_id = ?::uuid AND action_url = ? AND title = ?",
+                Integer.class, partnerId, "/orders/" + newId, "New order assigned"));
 
         ok(patch("/v1/admin/partners/" + partnerId, Map.of("deliveryRadiusKm", 7, "reason", "Smoke test"), adminToken), 200);
         ok(getList("/v1/admin/audit?entity=partner&entityId=" + partnerId, adminToken), 200);
@@ -316,5 +325,80 @@ class PartnerApiTest {
         ok(malformed, 400);
         assertEquals("INVALID_BODY", ((Map<?, ?>) malformed.getBody().get("error")).get("code"));
         assertFalse(String.valueOf(malformed.getBody()).contains("Exception"));
+    }
+
+    @Test
+    @Order(99)
+    void onlyOnePartnerCanClaimASellerConfirmedAvailableOrder() throws Exception {
+        String hubId = jdbc.queryForObject("SELECT id::text FROM hubs WHERE is_active ORDER BY name LIMIT 1", String.class);
+        Integer cityId = jdbc.queryForObject("SELECT id FROM cities ORDER BY id LIMIT 1", Integer.class);
+        String partner1Id = jdbc.queryForObject("SELECT id::text FROM partners ORDER BY created_at LIMIT 1", String.class);
+        assertNotNull(hubId);
+        assertNotNull(cityId);
+        assertNotNull(partner1Id);
+        jdbc.update("UPDATE partners SET status='active', kyc_status='verified', is_online=true WHERE id = ?::uuid", partner1Id);
+        String token1 = jwtService.issueAccess(partner1Id);
+
+        String partner2Id = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO partners (id, partner_code, full_name, phone, city_id, vehicle_type, status, kyc_status, is_online, referral_code, password_hash) " +
+                        "VALUES (?::uuid, ?, ?, ?, ?, 'motorbike', 'active', 'verified', true, ?, 'unused')",
+                partner2Id, "TST-" + UUID.randomUUID(), "Available Order Partner",
+                "+919" + UUID.randomUUID().toString().replace("-", "").substring(0, 9),
+                cityId, "REF-" + UUID.randomUUID());
+        String token2 = jwtService.issueAccess(partner2Id);
+
+        String availableOrderId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO orders (id, order_code, hub_id, partner_id, status, customer_name, customer_phone, drop_address, drop_lat, drop_lng, " +
+                        "distance_km, delivery_code_hash, pay_base_paise, pay_distance_paise, tip_paise, seller_confirmed_at) " +
+                        "VALUES (?::uuid, 'VPN-'||lpad(nextval('order_number_seq')::text,5,'0'), ?::uuid, NULL, 'created', 'Available Customer', '+919000000000', " +
+                        "'9 Available Street', 13.05, 80.25, 2.5, 'test-hash', 4000, 1000, 0, now())",
+                availableOrderId, hubId);
+
+        ResponseEntity<Map> available = get("/v1/orders/available?limit=100", token1);
+        ok(available, 200);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> orders = (List<Map<String, Object>>) available.getBody().get("orders");
+        assertTrue(orders.stream().anyMatch(row -> availableOrderId.equals(row.get("id"))));
+        assertFalse(String.valueOf(available.getBody()).contains("test-hash"));
+        assertFalse(String.valueOf(available.getBody()).contains("delivery_code_hash"));
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch bothRead = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Object sql = invocation.getArgument(0);
+            Object result = invocation.callRealMethod();
+            if ("SELECT * FROM orders WHERE id = ?".equals(String.valueOf(sql))
+                    && result instanceof Map<?, ?> row
+                    && availableOrderId.equals(String.valueOf(row.get("id")))) {
+                bothRead.countDown();
+                release.await();
+            }
+            return result;
+        }).when(dbSpy).one(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Object[].class));
+
+        try {
+            java.util.concurrent.Future<Integer> first = pool.submit(() ->
+                    post("/v1/orders/" + availableOrderId + "/accept", Map.of(), token1, null).getStatusCode().value());
+            java.util.concurrent.Future<Integer> second = pool.submit(() ->
+                    post("/v1/orders/" + availableOrderId + "/accept", Map.of(), token2, null).getStatusCode().value());
+            assertTrue(bothRead.await(30, java.util.concurrent.TimeUnit.SECONDS), "both claimants read the available order");
+            release.countDown();
+            int status1 = first.get();
+            int status2 = second.get();
+            assertEquals(1, (status1 == 200 ? 1 : 0) + (status2 == 200 ? 1 : 0));
+            assertEquals(1, (status1 == 409 ? 1 : 0) + (status2 == 409 ? 1 : 0));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+
+        assertEquals("accepted", jdbc.queryForObject("SELECT status::text FROM orders WHERE id = ?::uuid", String.class, availableOrderId));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(DISTINCT partner_id) FROM orders WHERE id = ?::uuid AND partner_id IS NOT NULL", Long.class, availableOrderId));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM order_events WHERE order_id = ?::uuid AND status = 'accepted'", Long.class, availableOrderId));
+        ResponseEntity<Map> after = get("/v1/orders/available?limit=100", token1);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> remaining = (List<Map<String, Object>>) after.getBody().get("orders");
+        assertFalse(remaining.stream().anyMatch(row -> availableOrderId.equals(row.get("id"))));
     }
 }

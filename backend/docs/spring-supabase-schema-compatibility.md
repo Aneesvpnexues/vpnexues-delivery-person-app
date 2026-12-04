@@ -1,12 +1,12 @@
 # Spring Boot ↔ Supabase schema compatibility (static review)
 
-Status: **repository-only review**. No database was contacted, no migration was applied or baselined, no credentials were read, and no Supabase project identity was verified. This document compares the checked-in SQL only.
+Status: **local database history inspected read-only**. The isolated `vpnexues-e2e-postgres` database reports Flyway V1-V12 successful, including `V12__otp_ip_rate_limits.sql`. No Supabase database was contacted and no migration was applied or baselined.
 
-The Fastify-era SQL in `backend/migrations/0001_*.sql` … `0011_*.sql` is the historical, owner-applied migration lineage for the isolated Supabase project. The Java/Flyway copies in `backend/src/main/resources/db/migration/V1__*.sql` … `V11__*.sql` are a separate reconstruction for disposable local PostgreSQL. **They are not interchangeable.**
+The SQL in `backend/migrations/0001_*.sql` … `0014_*.sql` is the historical, owner-applied migration lineage for the isolated Supabase project. The Java/Flyway copies in `backend/src/main/resources/db/migration/V1__*.sql` … `V15__*.sql` are a separate reconstruction for disposable local PostgreSQL. **They are not interchangeable.** Java V12 is the already-applied local OTP IP rate-limit migration; seller-confirmed available orders therefore use Java V13. The historical SQL lineage has its own `0012_seller_confirmed_available_orders.sql`; its remote applied state remains unverified.
 
 ## Safety rule
 
-Never run Flyway `V1`–`V11` against Supabase, and never baseline or repair a Flyway history there. `application.yml` disables Flyway by default. `MigrationSafetyEnvironmentPostProcessor` additionally refuses to initialise Flyway unless both of these are true:
+Never run Flyway `V1`–`V15` against Supabase, and never baseline or repair a Flyway history there. `application.yml` disables Flyway by default. `MigrationSafetyEnvironmentPostProcessor` additionally refuses to initialise Flyway unless both of these are true:
 
 - `app.migration-target=local`
 - `spring.datasource.url` resolves to a loopback host (`localhost`, `127.0.0.1`, `::1`)
@@ -28,6 +28,10 @@ Never run Flyway `V1`–`V11` against Supabase, and never baseline or repair a F
 | `0009` / `V9` | Equivalent DDL | No semantic differences. |
 | `0010` / `V10` | **Semantic difference** | Flyway excludes `flyway_schema_history` from the RLS loop; historical SQL enables RLS on every `public` table. Role revocations are otherwise the same. |
 | `0011` / `V11` | **Semantic difference** | `admin_users.email` changes from `citext` to `text`; a `lower(email)` unique index is added. Comments changed. |
+| Java `V12` | Java-only | Creates `otp_ip_rate_limits`; applied successfully in the inspected isolated E2E database. No matching migration exists in the historical owner-applied SQL lineage. |
+| SQL `0012` / Java `V13` | Equivalent DDL, independent versions | Adds nullable `orders.seller_confirmed_at` and an available-orders partial index. SQL 0012 and Flyway V13 are separate histories; remote SQL 0012 application state is unverified. |
+| SQL `0013` / Java `V14` | Equivalent DDL, independent versions | Adds ISO country codes to the city directory for country-filtered signup suggestions. SQL 0013 is prepared only; remote application state is unverified. |
+| SQL `0014` / Java `V15` | Equivalent DML, independent versions | Adds Salem, Tamil Nadu, India to signup city suggestions. The SQL migration is prepared only; remote application state is unverified. |
 
 Because a migration's checksum covers its comments too, even the “comments only” pairs must not be substituted into an already-applied SQL migration history.
 
@@ -54,4 +58,16 @@ This review cannot determine the deployed database's actual state. Before any de
 4. RLS enablement, roles, grants and policies for the backend connection.
 5. Whether any later forward-only migrations exist outside this repository.
 
-If a schema change is needed, add a new forward-only SQL migration after `0011`; never edit a file that has already been applied.
+If a schema change is needed, add a new forward-only SQL migration after the latest owner-confirmed applied version; never edit a file that has already been applied.
+
+## Seller-confirmed orders migration numbering
+
+The isolated local E2E database was inspected read-only and already has successful Flyway versions 1 through 12. Version 12 is `otp_ip_rate_limits`; it is preserved without edits. Seller-confirmed available orders use Flyway `V13__seller_confirmed_available_orders.sql` in the Java migration tree.
+
+The historical `backend/migrations` SQL lineage is separate from Flyway and currently adds `0012_seller_confirmed_available_orders.sql`. Its remote applied state and checksum were not inspected; this SQL is prepared only and was not applied to Supabase. Confirm the owner-approved remote history before deployment.
+
+## Country-aware signup city suggestions
+
+`GET /v1/cities` returns `countryCode` (ISO 3166-1 alpha-2). Signup filters active service cities against the country selected in the phone field and clears a previously selected city when the country changes. Current reference data contains only India pilot cities, so other countries correctly show that partner service is not yet available until their service cities are added. `V14__country_aware_cities.sql` supplies `IN` for existing local rows; `0013_country_aware_cities.sql` is the equivalent historical SQL migration, prepared only and not applied remotely.
+
+Salem is added to the city suggestions by `V15__add_salem_service_city.sql` and the equivalent prepared historical SQL `0014_add_salem_service_city.sql`. No Salem hub is created by this migration; hub coverage and operational availability must be configured separately before assigning delivery orders there.
