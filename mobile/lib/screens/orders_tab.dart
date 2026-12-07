@@ -88,30 +88,7 @@ class _OrdersTabState extends State<OrdersTab> {
       return;
     }
 
-    // Real orders from the partner API win over the in-memory demo rows;
-    // demo rows still fill in when the API returns nothing.
-    final Map<String, Map<String, dynamic>> merged =
-        <String, Map<String, dynamic>>{};
-    for (final order in fetched) {
-      final id = asString(order['id']);
-      if (id.isNotEmpty) merged[id] = order;
-    }
-    for (final order in widget.state.demoOrders) {
-      final status = asString(order['status']);
-      final matchesTab = _tab == 'completed'
-          ? status == 'delivered' || status == 'cancelled'
-          : _tab == 'upcoming'
-          ? status == 'scheduled'
-          : status != 'delivered' &&
-                status != 'cancelled' &&
-                status != 'scheduled';
-      if (!matchesTab) continue;
-      final id = asString(order['id']);
-      if (id.isEmpty) continue;
-      merged.putIfAbsent(id, () => Map<String, dynamic>.from(order));
-    }
-
-    final items = merged.values.toList();
+    final items = List<Map<String, dynamic>>.from(fetched);
     final newIds = <String>{};
     if (_tab == 'active') {
       for (final order in items) {
@@ -237,7 +214,7 @@ class _OrdersTabState extends State<OrdersTab> {
               c: C.muted,
             ),
             if (!_loading && _items.isEmpty)
-              _empty(y: 250, title: 'No active orders right now', text: 'Stay online inside your zone. New orders appear here the moment the hub assigns them.', onDemo: _demo)
+              _empty(y: 250, title: 'No active orders right now', text: 'Stay online inside your zone. New orders appear here the moment the hub assigns them.')
             else
               Positioned(
                 left: 20,
@@ -545,7 +522,7 @@ class _OrdersTabState extends State<OrdersTab> {
     );
   }
 
-  Widget _empty({required double y, required String title, required String text, VoidCallback? onDemo}) {
+  Widget _empty({required double y, required String title, required String text}) {
     return Stack(
       children: [
         DBox(x: 20, y: y, w: 372, h: 293, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
@@ -553,12 +530,6 @@ class _OrdersTabState extends State<OrdersTab> {
         Pill(x: 149, y: y + 163, w: 114, label: 'All caught up', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
         DTxt(title, x: 20, y: y + 197, w: 372, s: 20, wt: FontWeight.w700, lh: 28, align: TextAlign.center),
         DTxt(text, x: 40, y: y + 228, w: 332, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
-        if (onDemo != null)
-          Positioned(
-            left: 56,
-            top: y + 305,
-            child: Btn(w: 300, h: 44, fs: 12, kind: BtnKind.yellow, icon: LucideIcons.packagePlus, label: 'CREATE A DEMO ORDER (TRIAL)', onTap: onDemo),
-          ),
       ],
     );
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
@@ -12,14 +14,10 @@ class DeliveredScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
-    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
-  final Map<String, dynamic>? demoOrder;
-
-  bool get isDemo => demoOrder != null;
 
   @override
   State<DeliveredScreen> createState() => _DeliveredScreenState();
@@ -35,34 +33,10 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _today = {
-        'deliveries': 2,
-        'netPaise': 17000,
-        'availableBalancePaise': 17000,
-      };
-      _loading = false;
-    } else {
-      _load();
-    }
+    _load();
   }
 
   Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _today = {
-          'deliveries': 2,
-          'netPaise': 17000,
-          'availableBalancePaise': 17000,
-        };
-        _loading = false;
-      });
-      return;
-    }
-
     try {
       final res = await Future.wait([
         widget.state.api.get('/v1/orders/${widget.orderId}'),
@@ -70,9 +44,14 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
         widget.state.api.get('/v1/orders', query: {'tab': 'active'}),
       ]);
       if (!mounted) return;
+      final todayMap = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
+      if (todayMap != null) {
+        widget.state.setEarningsSummary('today', todayMap);
+      }
+      unawaited(widget.state.refreshAllEarnings());
       setState(() {
         _order = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
-        _today = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
+        _today = todayMap;
         final active = mapList(res[2]);
         _next = active.isNotEmpty ? active.first : null;
         _loading = false;
@@ -86,10 +65,6 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
 
   Future<void> _feedback(String key) async {
     setState(() => _fb = key);
-    if (widget.isDemo) {
-      showToast(context, 'Thanks for the demo feedback');
-      return;
-    }
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/feedback', body: {'dropOffEase': key});
       if (mounted) showToast(context, 'Thanks for the feedback');
@@ -135,7 +110,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     final pAt = pickedAt.isEmpty ? null : parseDate(pickedAt.first['at']);
     final tripMin = (dAt != null && pAt != null)
         ? dAt.difference(pAt).inMinutes.clamp(1, 100000)
-        : (widget.isDemo ? 2 : null);
+        : null;
     final earning = asInt(o?['payBasePaise']) + asInt(o?['payDistancePaise']) + asInt(o?['tipPaise']);
     final today = _today;
     final tip = asInt(o?['tipPaise']);
@@ -149,7 +124,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             x: 121,
             y: 250,
             w: 170,
-            label: 'Delivered · ${deliveredAt.isEmpty ? (widget.isDemo ? _time(DateTime.now().toIso8601String()) : '') : _time(deliveredAt.first['at'])}',
+            label: 'Delivered · ${deliveredAt.isEmpty ? '' : _time(deliveredAt.first['at'])}',
             bg: pillOk.bg,
             fg: pillOk.fg,
             dot: pillOk.fg,

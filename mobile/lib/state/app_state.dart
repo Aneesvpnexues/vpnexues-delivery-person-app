@@ -11,6 +11,7 @@ class AppState extends ChangeNotifier {
       partner = null;
       settings = {};
       unread = 0;
+      earningsByRange.clear();
 
       if (!_disposed) {
         notifyListeners();
@@ -84,109 +85,62 @@ class AppState extends ChangeNotifier {
   // Shared bottom-navigation selection so deep screens can return to Home.
   int homeTabIndex = 0;
 
-  // Demo orders live in memory only; they do not require the backend.
-  final List<Map<String, dynamic>> demoOrders = [];
+  // Live earnings summaries keyed by range ('today', 'week', 'month', 'year').
+  final Map<String, Map<String, dynamic>> earningsByRange = {};
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
     if (!_disposed) notifyListeners();
   }
 
-  void upsertDemoOrder(Map<String, dynamic> order) {
-    final id = asString(order['id']);
-    final index = demoOrders.indexWhere((item) => asString(item['id']) == id);
-    final copy = Map<String, dynamic>.from(order);
-    if (index >= 0) {
-      demoOrders[index] = copy;
-    } else {
-      demoOrders.insert(0, copy);
+  Map<String, dynamic>? earningsFor(String range) => earningsByRange[range];
+
+  int get todayEarningsPaise => asInt(earningsByRange['today']?['netPaise']);
+
+  int get todayDeliveries => asInt(earningsByRange['today']?['deliveries']);
+
+  int get availableBalancePaise {
+    final today = earningsByRange['today'];
+    if (today != null && today.containsKey('availableBalancePaise')) {
+      return asInt(today['availableBalancePaise']);
     }
+    for (final entry in earningsByRange.values) {
+      if (entry.containsKey('availableBalancePaise')) {
+        return asInt(entry['availableBalancePaise']);
+      }
+    }
+    return 0;
+  }
+
+  void setEarningsSummary(String range, Map<String, dynamic> summary) {
+    earningsByRange[range] = Map<String, dynamic>.from(summary);
     if (!_disposed) notifyListeners();
   }
 
-  // Demo earnings are calculated from delivered demo orders only.
-  // The delivery timestamp is stored in the delivered timeline event.
-  DateTime? _demoDeliveredAt(Map<String, dynamic> order) {
-    final raw =
-        order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
-    if (raw is DateTime) return raw;
-    final parsed = DateTime.tryParse(asString(raw));
-    if (parsed != null) return parsed;
-
-    final timeline = mapList(order['timeline']);
-    for (final event in timeline.reversed) {
-      if (asString(event['status']).toLowerCase() == 'delivered') {
-        final at = event['at'];
-        if (at is DateTime) return at;
-        return DateTime.tryParse(asString(at));
-      }
-    }
-    return null;
-  }
-
-  List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final weekStart = today.subtract(Duration(days: today.weekday - 1));
-
-    return demoOrders.where((order) {
-      if (asString(order['status']).toLowerCase() != 'delivered') {
-        return false;
-      }
-
-      final deliveredAt = _demoDeliveredAt(order);
-      if (deliveredAt == null) return false;
-      final date = DateTime(
-        deliveredAt.year,
-        deliveredAt.month,
-        deliveredAt.day,
+  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) async {
+    if (!loggedIn || api.isLocalSession) return earningsByRange[range];
+    try {
+      final res = await api.get(
+        '/v1/earnings/summary',
+        query: {'range': range},
       );
-
-      switch (range) {
-        case 'today':
-          return date == today;
-        case 'week':
-          return !date.isBefore(weekStart) && !date.isAfter(today);
-        case 'month':
-          return date.year == now.year && date.month == now.month;
-        case 'year':
-          return date.year == now.year;
-        case 'all':
-          return true;
-        default:
-          return false;
+      if (res is Map) {
+        final map = Map<String, dynamic>.from(res);
+        earningsByRange[range] = map;
+        if (!_disposed) notifyListeners();
+        return map;
       }
-    }).toList();
+    } catch (_) {
+      // Keep last known earnings if offline or transient error.
+    }
+    return earningsByRange[range];
   }
 
-  int demoOrderEarning(Map<String, dynamic> order) {
-    final saved = asInt(order['earningPaise']);
-    return saved > 0
-        ? saved
-        : asInt(order['payBasePaise']) +
-              asInt(order['payDistancePaise']) +
-              asInt(order['tipPaise']);
+  Future<void> refreshAllEarnings() async {
+    if (!loggedIn || api.isLocalSession) return;
+    final ranges = <String>{'today', ...earningsByRange.keys};
+    await Future.wait(ranges.map((r) => refreshEarnings(range: r)));
   }
-
-  int demoEarningsFor(String range) {
-    return demoDeliveredOrdersFor(range)
-        .fold<int>(0, (total, order) => total + demoOrderEarning(order));
-  }
-
-  int demoBasePayFor(String range) =>
-      demoDeliveredOrdersFor(range)
-          .fold<int>(0, (total, order) => total + asInt(order['payBasePaise']));
-
-  int demoDistancePayFor(String range) => demoDeliveredOrdersFor(range)
-      .fold<int>(0, (total, order) => total + asInt(order['payDistancePaise']));
-
-  int demoExtrasFor(String range) =>
-      demoDeliveredOrdersFor(range)
-          .fold<int>(0, (total, order) => total + asInt(order['tipPaise']));
-
-  int get demoDeliveriesToday => demoDeliveredOrdersFor('today').length;
-  int get demoEarningsToday => demoEarningsFor('today');
-  int get demoAvailableEarnings => demoEarningsFor('all');
 
   bool _disposed = false;
   Future<void>? _bootFuture;

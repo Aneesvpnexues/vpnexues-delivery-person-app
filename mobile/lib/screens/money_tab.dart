@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -21,6 +23,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  Timer? _poll;
 
   static const _periods = [('Today', 'today'), ('Weekly', 'week'), ('Monthly', 'month'), ('Yearly', 'year')];
   static const _hours = [7, 9, 11, 13, 15, 17, 19];
@@ -31,6 +34,7 @@ class _MoneyTabState extends State<MoneyTab> {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
     _load();
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
   }
 
   @override
@@ -44,6 +48,7 @@ class _MoneyTabState extends State<MoneyTab> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     widget.state.removeListener(_onAppStateChanged);
     super.dispose();
   }
@@ -53,60 +58,11 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   Future<void> _load() async {
+    await widget.state.refreshEarnings(range: _range);
     if (mounted) setState(() => _loading = false);
   }
 
-  Map<String, dynamic>? get _summary {
-    // The local demo flow does not create backend transactions. Build the
-    // selected period directly from the same completed orders shown in Orders.
-    if (widget.state.demoOrders.isEmpty) return null;
-
-    final range = _range;
-    final orders = widget.state.demoDeliveredOrdersFor(range);
-    final base = widget.state.demoBasePayFor(range);
-    final distance = widget.state.demoDistancePayFor(range);
-    final extras = widget.state.demoExtrasFor(range);
-    final total = base + distance + extras;
-    final now = DateTime.now();
-    // This chart is intentionally a Today-by-hour chart. Keep it tied to
-    // today's delivered orders even when the earnings period selector changes.
-    final hourly = <int, int>{};
-    final todayOrders = widget.state.demoDeliveredOrdersFor('today');
-    for (final order in todayOrders) {
-      DateTime? deliveredAt;
-      final raw = order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
-      if (raw is DateTime) {
-        deliveredAt = raw;
-      } else {
-        deliveredAt = DateTime.tryParse(asString(raw));
-      }
-      if (deliveredAt == null) {
-        final timeline = mapList(order['timeline']);
-        for (final event in timeline.reversed) {
-          if (asString(event['status']).toLowerCase() == 'delivered') {
-            final at = event['at'];
-            deliveredAt = at is DateTime ? at : DateTime.tryParse(asString(at));
-            break;
-          }
-        }
-      }
-      if (deliveredAt != null) {
-        final hour = deliveredAt.hour;
-        hourly[hour] = (hourly[hour] ?? 0) + widget.state.demoOrderEarning(order);
-      }
-    }
-
-    return {
-      'basePaise': base,
-      'distancePaise': distance,
-      'extrasPaise': extras,
-      'netPaise': total,
-      'deliveries': orders.length,
-      'availableBalancePaise': widget.state.demoAvailableEarnings,
-      'byHour': hourly.entries.map((entry) => {'hour': entry.key, 'paise': entry.value}).toList(),
-      'nextWeeklyPayoutAt': null,
-    };
-  }
+  Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
 
   String get _tag {
     final now = DateTime.now();

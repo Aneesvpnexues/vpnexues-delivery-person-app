@@ -14,14 +14,10 @@ class TripScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
-    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
-  final Map<String, dynamic>? demoOrder;
-
-  bool get isDemo => demoOrder != null;
 
   @override
   State<TripScreen> createState() => _TripScreenState();
@@ -38,24 +34,10 @@ class _TripScreenState extends State<TripScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _loading = false;
-    } else {
-      _load();
-    }
+    _load();
   }
 
   Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _loading = false;
-      });
-      return;
-    }
-
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -71,31 +53,6 @@ class _TripScreenState extends State<TripScreen> {
   }
 
   Future<void> _arrive() async {
-    if (widget.isDemo) {
-      final demoHandoverOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
-      demoHandoverOrder['status'] = 'arrived';
-      final updatedTimeline = mapList(demoHandoverOrder['timeline'])
-          .map((event) => Map<String, dynamic>.from(event))
-          .toList();
-      updatedTimeline.add({
-        'status': 'arrived',
-        'at': DateTime.now().toIso8601String(),
-      });
-      demoHandoverOrder['timeline'] = updatedTimeline;
-
-      if (!mounted) return;
-      await Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => HandOverScreen(
-            state: widget.state,
-            orderId: widget.orderId,
-            demoOrder: demoHandoverOrder,
-          ),
-        ),
-      );
-      return;
-    }
-
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -114,11 +71,6 @@ class _TripScreenState extends State<TripScreen> {
   }
 
   Future<void> _openMaps(Map<String, dynamic> o) async {
-    if (widget.isDemo) {
-      showToast(context, 'Maps navigation is unavailable for demo orders.');
-      return;
-    }
-
     final uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${asDouble(o['dropLat'])},${asDouble(o['dropLng'])}&travelmode=two-wheeler');
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);

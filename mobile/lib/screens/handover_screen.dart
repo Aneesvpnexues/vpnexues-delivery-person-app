@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -13,14 +15,10 @@ class HandOverScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
-    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
-  final Map<String, dynamic>? demoOrder;
-
-  bool get isDemo => demoOrder != null;
 
   @override
   State<HandOverScreen> createState() => _HandOverScreenState();
@@ -43,12 +41,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
         if (_nodes[idx].hasFocus && mounted) setState(() => _focus = idx);
       });
     }
-    if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _loading = false;
-    } else {
-      _load();
-    }
+    _load();
   }
 
   @override
@@ -63,15 +56,6 @@ class _HandOverScreenState extends State<HandOverScreen> {
   }
 
   Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _loading = false;
-      });
-      return;
-    }
-
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -99,62 +83,10 @@ class _HandOverScreenState extends State<HandOverScreen> {
       showToast(context, 'Enter the 4-digit code from the customer');
       return;
     }
-    if (widget.isDemo) {
-      if (code != '1321') {
-        showToast(context, 'Demo delivery code is incorrect. Use 1321.');
-        for (final controller in _controllers) {
-          controller.clear();
-        }
-        _nodes[0].requestFocus();
-        return;
-      }
-      final deliveredOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
-      deliveredOrder['status'] = 'delivered';
-      deliveredOrder['deliveredAt'] = DateTime.now().toIso8601String();
-      deliveredOrder['payBasePaise'] = asInt(deliveredOrder['payBasePaise']) == 0
-          ? 6000
-          : asInt(deliveredOrder['payBasePaise']);
-      deliveredOrder['payDistancePaise'] = asInt(deliveredOrder['payDistancePaise']) == 0
-          ? 2500
-          : asInt(deliveredOrder['payDistancePaise']);
-      deliveredOrder['tipPaise'] = asInt(deliveredOrder['tipPaise']);
-      deliveredOrder['distanceKm'] = asDouble(deliveredOrder['distanceKm']) == 0
-          ? 3.2
-          : asDouble(deliveredOrder['distanceKm']);
-
-      final updatedTimeline = mapList(deliveredOrder['timeline'])
-          .map((event) => Map<String, dynamic>.from(event))
-          .toList();
-      updatedTimeline.add({
-        'status': 'delivered',
-        'at': DateTime.now().toIso8601String(),
-      });
-      deliveredOrder['timeline'] = updatedTimeline;
-      deliveredOrder['earningPaise'] =
-          asInt(deliveredOrder['payBasePaise']) +
-          asInt(deliveredOrder['payDistancePaise']) +
-          asInt(deliveredOrder['tipPaise']);
-
-      // Save the completed demo order in shared app state so Orders > Completed
-      // can display it after leaving the Delivered screen.
-      widget.state.upsertDemoOrder(deliveredOrder);
-
-      if (!mounted) return;
-      await Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => DeliveredScreen(
-            state: widget.state,
-            orderId: widget.orderId,
-            demoOrder: deliveredOrder,
-          ),
-        ),
-      );
-      return;
-    }
-
     setState(() => _busy = true);
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/deliver', body: {'code': code});
+      unawaited(widget.state.refreshAllEarnings());
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => DeliveredScreen(state: widget.state, orderId: widget.orderId),
@@ -180,7 +112,6 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final who = firstName(asString(o?['customerName'], 'Customer'));
     final masked = asString(o?['customerPhoneMasked']);
     final crates = mapList(o?['crates']).length;
-    final trial = mapList(o?['crates']).any((c) => asString(c['trialQr']).isNotEmpty);
 
     return DesignCanvas(
       child: Stack(
@@ -278,9 +209,6 @@ class _HandOverScreenState extends State<HandOverScreen> {
             ),
           const DTxt('The customer sees this code in their app and by SMS.',
               x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
-          if (trial)
-            const DTxt('Trial demo orders use code 1321',
-                x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
 
           DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           const DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),

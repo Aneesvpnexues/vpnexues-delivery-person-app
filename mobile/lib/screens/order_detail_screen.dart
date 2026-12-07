@@ -16,16 +16,10 @@ class OrderDetailScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
-    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
-
-  /// When supplied, the screen uses this local order and makes no order API calls.
-  final Map<String, dynamic>? demoOrder;
-
-  bool get isDemo => demoOrder != null;
 
   @override
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
@@ -48,26 +42,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   @override
   void initState() {
     super.initState();
-
-    if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _loading = false;
-    } else {
-      _load();
-    }
+    _load();
   }
 
   Future<void> _load() async {
-    if (widget.demoOrder != null) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _loading = false;
-        _error = null;
-      });
-      return;
-    }
-
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -99,40 +77,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Future<void> _primary(Map<String, dynamic> o) async {
     final status = asString(o['status']);
 
-    if (widget.isDemo) {
-      if (status == 'assigned') {
-        final updatedOrder = Map<String, dynamic>.from(o);
-        final updatedTimeline = List<Map<String, dynamic>>.from(
-          mapList(o['timeline']).map((event) => Map<String, dynamic>.from(event)),
-        );
-
-        updatedTimeline.add({
-          'status': 'accepted',
-          'at': DateTime.now().toIso8601String(),
-        });
-
-        updatedOrder['status'] = 'accepted';
-        updatedOrder['timeline'] = updatedTimeline;
-
-        if (!mounted) return;
-        setState(() {
-          _order = updatedOrder;
-        });
-        showToast(context, 'Demo order accepted.');
-      } else if (status == 'accepted' || status == 'at_pickup') {
-        await _open(
-          PickupQrScreen(
-            state: widget.state,
-            orderId: widget.orderId,
-            demoOrder: o,
-          ),
-        );
-      } else {
-        showToast(context, 'This action is not available for demo orders.');
-      }
-      return;
-    }
-
     if (status == 'assigned') {
       setState(() => _busy = true);
       try {
@@ -162,11 +106,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _navigate(Map<String, dynamic> o, bool toPickup) async {
-    if (widget.isDemo) {
-      showToast(context, 'Navigation is unavailable for demo orders.');
-      return;
-    }
-
     final lat = toPickup
         ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lat'] : null)
         : asDouble(o['dropLat']);
