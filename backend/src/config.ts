@@ -96,3 +96,9 @@ if (isProd) {
 if (isProd && config.TRIAL_MODE) {
   console.warn('TRIAL_MODE is on: OTP codes are returned in API responses. Do not use with real partners.')
 }
+
+if (isProd && !config.SELLER_INGEST_API_KEY) {
+  console.warn(
+    'SELLER_INGEST_API_KEY is not set: POST /v1/seller/orders will answer 503, so accepted seller orders will not reach delivery partners.',
+  )
+}

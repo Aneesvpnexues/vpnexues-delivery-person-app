@@ -52,3 +52,15 @@ services:
         sync: false
       - key: S3_DOCUMENTS_BUCKET
         value: partner-documents
+      # --- Seller app → partner order ingestion (POST /v1/seller/orders) ---
+      # Must match the Seller app backend's DELIVERY_PARTNER_API_KEY. Without
+      # this the route answers 503 SELLER_INGEST_NOT_CONFIGURED, so accepted
+      # seller orders never reach the delivery app.
+      - key: SELLER_INGEST_API_KEY
+        sync: false
+      # Hub that receives seller orders; leave blank to use the first active hub.
+      - key: SELLER_DEFAULT_HUB_ID
+        sync: false
+      # Broadcast each order to active partners within this radius (km).
+      - key: SELLER_BROADCAST_RADIUS_KM
+        value: "7"
