@@ -25,10 +25,54 @@ void main() {
     expect(InternationalPhoneField.parse('2025550123', 'ZZ').isValid, isFalse);
   });
 
-  test('temporarily allows the configured Firebase India test number', () {
-    final result = InternationalPhoneField.parse('3005557887', 'IN');
-    expect(result.isValid, isTrue);
-    expect(result.e164, '+913005557887');
+  test('allows only explicitly configured fictional numbers in debug mode', () {
+    final sriLankan = InternationalPhoneField.parseWithConfiguration(
+      '987654321',
+      'LK',
+      debugBuild: true,
+      explicitlyEnabled: true,
+      configuredNumbers: '+94987654321',
+    );
+    expect(sriLankan.isValid, isTrue);
+    expect(sriLankan.e164, '+94987654321');
+
+    final legacyIndia = InternationalPhoneField.parseWithConfiguration(
+      '3005557887',
+      'IN',
+      debugBuild: true,
+      explicitlyEnabled: true,
+      configuredNumbers: '+913005557887',
+    );
+    expect(legacyIndia.isValid, isTrue);
+    expect(legacyIndia.e164, '+913005557887');
+  });
+
+  test(
+    'rejects test-number exceptions in release or without exact allowlist',
+    () {
+      for (final options in <({bool debugBuild, bool enabled, String numbers})>[
+        (debugBuild: false, enabled: true, numbers: '+94987654321'),
+        (debugBuild: true, enabled: false, numbers: '+94987654321'),
+        (debugBuild: true, enabled: true, numbers: '+94987654322'),
+        (debugBuild: true, enabled: true, numbers: '94987654321'),
+      ]) {
+        final result = InternationalPhoneField.parseWithConfiguration(
+          '987654321',
+          'LK',
+          debugBuild: options.debugBuild,
+          explicitlyEnabled: options.enabled,
+          configuredNumbers: options.numbers,
+        );
+        expect(result.isValid, isFalse);
+        expect(result.e164, isNull);
+      }
+    },
+  );
+
+  test('regular Sri Lankan and Indian mobile validation remains enabled', () {
+    expect(InternationalPhoneField.parse('0771234567', 'LK').isValid, isTrue);
+    expect(InternationalPhoneField.parse('9876543210', 'IN').isValid, isTrue);
+    expect(InternationalPhoneField.parse('987654321', 'LK').isValid, isFalse);
   });
 
   test('explains Indian mobile number prefix requirements', () {

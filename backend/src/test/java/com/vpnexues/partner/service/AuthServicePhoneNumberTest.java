@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Set;
+
 class AuthServicePhoneNumberTest {
     @Test
     void canonicalizesSupportedInternationalNumbersToE164() {
@@ -22,10 +24,19 @@ class AuthServicePhoneNumberTest {
     }
 
     @Test
-    void temporarilyAcceptsConfiguredFirebaseTestNumber() {
+    void acceptsOnlyExplicitlyConfiguredFirebaseTestNumbers() {
         assertThrows(ApiException.class, () -> AuthService.normalizePhone("3005557887"));
         assertThrows(ApiException.class, () -> AuthService.normalizePhone("+91 300 555 7887"));
-        assertEquals("+913005557887", AuthService.normalizePhone("3005557887", true));
-        assertEquals("+913005557887", AuthService.normalizePhone("+91 300 555 7887", true));
+        assertThrows(ApiException.class, () -> AuthService.normalizePhone("3005557887", true));
+        assertEquals("+913005557887", AuthService.normalizePhone("3005557887", true,
+                Set.of("+913005557887")));
+        assertEquals("+913005557887", AuthService.normalizePhone("+91 300 555 7887", true,
+                Set.of("+913005557887")));
+        assertEquals("+94987654321", AuthService.normalizePhone("+94987654321", true,
+                Set.of("+94987654321")));
+        assertThrows(ApiException.class, () -> AuthService.normalizePhone("+94987654321", true,
+                Set.of("+94987654322")));
+        assertThrows(ApiException.class, () -> AuthService.normalizePhone("+94987654321", false,
+                Set.of("+94987654321")));
     }
 }

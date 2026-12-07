@@ -5,6 +5,7 @@ import com.vpnexues.partner.common.Crypto;
 import com.vpnexues.partner.common.Db;
 import com.vpnexues.partner.common.Json;
 import com.vpnexues.partner.config.AppProperties;
+import com.vpnexues.partner.config.FirebaseProperties;
 import com.vpnexues.partner.security.FirebaseExchangeLimiter;
 import com.vpnexues.partner.security.FirebaseIdentity;
 import com.vpnexues.partner.security.FirebaseTokenVerifier;
@@ -14,7 +15,6 @@ import com.vpnexues.partner.web.dto.Dtos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Value;
 
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -34,8 +34,6 @@ public class AuthService {
     private final AppProperties props;
     private final FirebaseTokenVerifier firebaseVerifier;
     private final FirebaseExchangeLimiter firebaseExchangeLimiter;
-    @Value("${app.firebase.allow-test-phone-normalization:false}")
-    private boolean allowTestPhoneNormalization;
 
     public AuthService(Db db, JwtService jwt, AppProperties props,
                        FirebaseTokenVerifier firebaseVerifier,
@@ -50,19 +48,29 @@ public class AuthService {
     // ---------------- helpers ----------------
 
     public static String normalizePhone(String raw) {
-        return normalizePhone(raw, false);
+        return normalizePhone(raw, false, Set.of());
     }
 
     public static String normalizePhone(String raw, boolean allowTestPhoneNormalization) {
+        return normalizePhone(raw, allowTestPhoneNormalization, Set.of());
+    }
+
+    public static String normalizePhone(String raw, boolean allowTestPhoneNormalization,
+                                        Set<String> configuredTestPhoneNumbers) {
         if (raw == null) throw ApiException.badRequest("INVALID_PHONE", "Enter a valid international phone number");
         String input = raw.trim().replaceAll("[\\s().-]", "");
-        input = input.replaceAll("[^+\\d]", "");
-        // Firebase Console test numbers are accepted only when explicitly
-        // enabled in a local/test Spring profile. Firebase still verifies the
-        // credential and the partner must already exist server-side.
-        if (allowTestPhoneNormalization && ("3005557887".equals(input) || "+913005557887".equals(input)
-                || "913005557887".equals(input))) {
-            return "+913005557887";
+        if (!input.matches("^\\+?[0-9]+$")) {
+            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid international phone number");
+        }
+        // Fictional Firebase test numbers bypass only public numbering-plan
+        // metadata, never Firebase token verification. Match a canonical E.164
+        // value from the explicit local allowlist; retain legacy Indian input.
+        if (allowTestPhoneNormalization && configuredTestPhoneNumbers != null) {
+            String testCandidate = input.startsWith("+") ? input : "+91" + input.replaceFirst("^0", "");
+            if (testCandidate.matches("^\\+[1-9]\\d{7,14}$")
+                    && configuredTestPhoneNumbers.contains(testCandidate)) {
+                return testCandidate;
+            }
         }
         // Keep the historical national-number contract as India while accepting
         // explicit international numbers in canonical E.164 form.
@@ -82,7 +90,25 @@ public class AuthService {
     }
 
     private String normalizePhoneInput(String raw) {
-        return normalizePhone(raw, allowTestPhoneNormalization);
+        FirebaseProperties firebase = props.firebase();
+        boolean enabled = firebase != null && firebase.allowTestPhoneNormalization();
+        Set<String> allowlist = enabled
+                ? parseTestPhoneAllowlist(firebase.testPhoneNumbers())
+                : Set.of();
+        return normalizePhone(raw, enabled, allowlist);
+    }
+
+    private static Set<String> parseTestPhoneAllowlist(String configured) {
+        if (configured == null || configured.isBlank()) return Set.of();
+        Set<String> numbers = new java.util.HashSet<>();
+        for (String value : configured.split(",")) {
+            String number = value.trim();
+            if (!number.matches("^\\+[1-9]\\d{7,14}$")) {
+                throw new IllegalStateException("Firebase test phone allowlist must contain canonical E.164 numbers");
+            }
+            numbers.add(number);
+        }
+        return Set.copyOf(numbers);
     }
 
     public Map<String, Object> issueTokens(String partnerId) {

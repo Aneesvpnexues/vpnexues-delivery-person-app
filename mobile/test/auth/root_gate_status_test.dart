@@ -40,6 +40,21 @@ Future<void> pumpGate(WidgetTester tester, AppState state) async {
 }
 
 void main() {
+  testWidgets('unauthenticated partner sees the redesigned welcome screen', (
+    tester,
+  ) async {
+    final state = await buildState();
+
+    await pumpGate(tester, state);
+
+    expect(find.byType(SplashScreen), findsOneWidget);
+    expect(find.text('DELIVERY PARTNER'), findsOneWidget);
+    expect(find.byKey(const Key('welcome-get-started')), findsOneWidget);
+    expect(find.byKey(const Key('welcome-sign-in')), findsOneWidget);
+    expect(find.byType(HomeShell), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'offline cached identity is informational and cannot open dashboard',
     (tester) async {

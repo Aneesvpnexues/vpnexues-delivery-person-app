@@ -59,6 +59,7 @@ app:
     enabled: ${APP_FIREBASE_ENABLED:false}
     project-id: ${APP_FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
     allow-test-phone-normalization: ${APP_FIREBASE_ALLOW_TEST_PHONE_NORMALIZATION:false}
+    test-phone-numbers: ${APP_FIREBASE_TEST_PHONE_NUMBERS:}
 
 logging:
   level:

@@ -25,6 +25,8 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
     public static final String CORS_ORIGINS = "app.cors-origins";
     public static final String FIREBASE_ENABLED = "app.firebase.enabled";
     public static final String FIREBASE_PROJECT_ID = "app.firebase.project-id";
+    public static final String FIREBASE_TEST_PHONE_NORMALIZATION =
+            MigrationSafetyEnvironmentPostProcessor.TEST_PHONE_NORMALIZATION;
 
     public static final String DEFAULT_JWT_SECRET =
             "dev-only-secret-change-me-dev-only-secret-32bytes";
@@ -47,9 +49,18 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
                     "Firebase project must be pinned to the approved project; refusing to start");
         }
 
-        boolean local = Arrays.asList(environment.getActiveProfiles()).contains("local")
-                && MigrationSafetyEnvironmentPostProcessor.isLoopback(
-                        environment.getProperty(DATASOURCE_URL, ""));
+        boolean localProfile = Arrays.asList(environment.getActiveProfiles()).contains("local");
+        boolean localOrTestProfile = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> "local".equalsIgnoreCase(profile) || "test".equalsIgnoreCase(profile));
+        boolean loopback = MigrationSafetyEnvironmentPostProcessor.isLoopback(
+                environment.getProperty(DATASOURCE_URL, ""));
+        if (environment.getProperty(FIREBASE_TEST_PHONE_NORMALIZATION, Boolean.class, Boolean.FALSE)
+                && (!localOrTestProfile || !loopback)) {
+            throw new IllegalStateException(
+                    "Firebase test phone normalization is permitted only with a local/test profile and loopback datasource");
+        }
+
+        boolean local = localProfile && loopback;
         if (local) {
             return;
         }

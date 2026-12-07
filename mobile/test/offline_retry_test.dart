@@ -39,8 +39,6 @@ void main() {
     state.booting = false;
     state.offline = true;
 
-    // The welcome hero intentionally repeats; disable motion here so this
-    // network-state test can settle deterministically.
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(

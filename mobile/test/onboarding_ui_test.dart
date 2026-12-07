@@ -19,17 +19,7 @@ Future<AppState> _state() async {
   return AppState(ApiClient(prefs));
 }
 
-Widget _app(Widget child, {bool reduceMotion = false}) => MaterialApp(
-  theme: buildTheme(),
-  home: Builder(
-    builder: (context) => reduceMotion
-        ? MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child,
-          )
-        : child,
-  ),
-);
+Widget _app(Widget child) => MaterialApp(theme: buildTheme(), home: child);
 
 Future<void> _pumpRoute(WidgetTester tester) async {
   await tester.pump();
@@ -61,29 +51,33 @@ void main() {
     }
   });
 
-  testWidgets('welcome screen shows the branded hero and both actions', (
+  testWidgets('welcome screen uses official branding and the produce hero', (
     tester,
   ) async {
     final state = await _state();
     await tester.pumpWidget(_app(SplashScreen(state: state)));
 
     expect(find.text('VP NEXUES'), findsOneWidget);
-    expect(find.text('Delivery Partner App'), findsOneWidget);
-    expect(find.text('DELIVER FRESH. DELIVER JOY.'), findsOneWidget);
-    expect(find.text('Fresh Deliveries'), findsOneWidget);
+    expect(find.text('DELIVERY PARTNER'), findsOneWidget);
+    expect(find.byKey(const Key('welcome-headline')), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('welcome-headline')))
+          .textSpan!
+          .toPlainText(),
+      'Fresh deliveries,\nmade easy',
+    );
     expect(
       find.text(
-        'Every journey brings something good.\n'
-        'Your next delivery starts here.',
+        'Deliver farm-fresh fruits and vegetables to every doorstep with speed, care, and confidence.',
       ),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('welcome-hero-card')), findsNothing);
     expect(find.byKey(const Key('welcome-hero-artwork')), findsOneWidget);
-    expect(find.byKey(const Key('welcome-title-accent')), findsOneWidget);
-    expect(find.byKey(const Key('delivery-rider-art')), findsOneWidget);
-    expect(find.text('GET STARTED'), findsOneWidget);
-    expect(find.text('I ALREADY HAVE AN ACCOUNT'), findsOneWidget);
+    expect(find.byKey(const Key('welcome-hero-asset')), findsOneWidget);
+    expect(find.text('Get Started'), findsOneWidget);
+    expect(find.text('Already a partner?'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
 
     Image logo() => tester.widget<Image>(
       find.descendant(
@@ -91,40 +85,17 @@ void main() {
         matching: find.byType(Image),
       ),
     );
-    Image rider() =>
-        tester.widget<Image>(find.byKey(const Key('delivery-rider-art')));
+    Image hero() =>
+        tester.widget<Image>(find.byKey(const Key('welcome-hero-asset')));
     expect(logo().image, isA<AssetImage>());
     expect(
       (logo().image as AssetImage).assetName,
       'assets/vpnexues_official_logo.png',
     );
     expect(
-      (rider().image as AssetImage).assetName,
-      'assets/vpnexues_delivery_hero.png',
+      (hero().image as AssetImage).assetName,
+      'assets/images/welcome_hero.png',
     );
-  });
-
-  testWidgets('welcome logo fades and scales in over 600ms', (tester) async {
-    final state = await _state();
-    await tester.pumpWidget(_app(SplashScreen(state: state)));
-
-    double logoScale() => tester
-        .widget<Transform>(find.byKey(const Key('welcome-logo-scale')))
-        .transform
-        .storage[0];
-    double logoOpacity() => tester
-        .widget<Opacity>(find.byKey(const Key('welcome-logo-fade')))
-        .opacity;
-
-    expect(logoOpacity(), 0);
-    expect(logoScale(), closeTo(.94, .001));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(logoOpacity(), greaterThan(0));
-    expect(logoOpacity(), lessThan(1));
-    expect(logoScale(), greaterThan(.94));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(logoOpacity(), 1);
-    expect(logoScale(), closeTo(1, .001));
   });
 
   testWidgets('welcome actions keep signup and login destinations', (
@@ -136,17 +107,17 @@ void main() {
     ];
 
     await tester.pumpWidget(_app(SplashScreen(state: state)));
-    await tester.ensureVisible(find.text('GET STARTED'));
+    await tester.ensureVisible(find.byKey(const Key('welcome-get-started')));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('GET STARTED'));
+    await tester.tap(find.byKey(const Key('welcome-get-started')));
     await _pumpRoute(tester);
     expect(find.byType(SignupScreen), findsOneWidget);
 
     await _reset(tester);
     await tester.pumpWidget(_app(SplashScreen(state: state)));
-    await tester.ensureVisible(find.text('I ALREADY HAVE AN ACCOUNT'));
+    await tester.ensureVisible(find.byKey(const Key('welcome-sign-in')));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('I ALREADY HAVE AN ACCOUNT'));
+    await tester.tap(find.byKey(const Key('welcome-sign-in')));
     await _pumpRoute(tester);
     expect(find.byType(LoginScreen), findsOneWidget);
   });
@@ -157,8 +128,8 @@ void main() {
     await tester.pumpWidget(_app(const SplashScreen(loading: true)));
 
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('GET STARTED'), findsNothing);
-    expect(find.text('I ALREADY HAVE AN ACCOUNT'), findsNothing);
+    expect(find.byKey(const Key('welcome-get-started')), findsNothing);
+    expect(find.byKey(const Key('welcome-sign-in')), findsNothing);
   });
 
   testWidgets('login screen exposes only OTP sign-in affordances', (
@@ -215,21 +186,14 @@ void main() {
   });
   testWidgets('welcome and login fit common phone sizes', (tester) async {
     final state = await _state();
-    final errors = <String>[];
-    final previous = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final message = details.exceptionAsString();
-      if (!message.contains('HTTP') && !message.contains('Request failed')) {
-        errors.add(message.split('\n').first);
-      }
-    };
-    addTearDown(() => FlutterError.onError = previous);
     addTearDown(tester.view.reset);
 
     for (final size in [
+      const Size(320, 620),
       const Size(360, 800),
       const Size(390, 844),
       const Size(412, 915),
+      const Size(480, 960),
     ]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -240,42 +204,43 @@ void main() {
       ]) {
         await tester.pumpWidget(_app(screen));
         await tester.pump(const Duration(milliseconds: 50));
-        expect(errors, isEmpty, reason: '$size ${screen.runtimeType}: $errors');
+        final exception = tester.takeException();
+        expect(
+          exception,
+          isNull,
+          reason: '$size ${screen.runtimeType}: $exception',
+        );
       }
     }
-
-    FlutterError.onError = previous;
   });
 
-  testWidgets('welcome hero floats subtly and respects reduced motion', (
-    tester,
-  ) async {
-    final state = await _state();
-    await tester.pumpWidget(_app(SplashScreen(state: state)));
-    await tester.pump(const Duration(milliseconds: 700));
+  testWidgets(
+    'welcome stays scrollable and overflow-free at large text scale',
+    (tester) async {
+      final state = await _state();
+      addTearDown(tester.view.reset);
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(1.5)),
+              child: SplashScreen(state: state),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
 
-    final rider = find.byKey(const Key('delivery-rider-art'));
-    expect(rider, findsOneWidget);
-    expect(find.byKey(const Key('delivery-pin')), findsNothing);
-
-    final floatBefore = tester.getRect(rider);
-    await tester.pump(const Duration(milliseconds: 1300));
-    final floatAfter = tester.getRect(rider);
-    expect(floatAfter.left, closeTo(floatBefore.left, 0.5));
-    expect((floatAfter.top - floatBefore.top).abs(), greaterThan(5));
-    expect((floatAfter.top - floatBefore.top).abs(), lessThan(9));
-
-    await _reset(tester);
-    await tester.pumpWidget(
-      _app(SplashScreen(state: state), reduceMotion: true),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    final staticBefore = tester.getRect(rider);
-    await tester.pump(const Duration(milliseconds: 1800));
-    final staticAfter = tester.getRect(rider);
-    expect(staticAfter.left, closeTo(staticBefore.left, 0.5));
-    expect(staticAfter.top, closeTo(staticBefore.top, 0.5));
-  });
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byKey(const Key('welcome-sign-in')));
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('welcome-sign-in')), findsOneWidget);
+    },
+  );
 
   testWidgets('invalid login phone is shown inline and clears on edit', (
     tester,

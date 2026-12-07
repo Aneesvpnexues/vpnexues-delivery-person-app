@@ -1,12 +1,26 @@
+
 package com.vpnexues.partner.config;
+
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Server-side Firebase configuration.
  *
- * <p>Credentials are deliberately not part of this record. The Admin SDK uses
- * Application Default Credentials ({@code GOOGLE_APPLICATION_CREDENTIALS} or a
- * workload identity), so no service-account JSON ever lives in the repository
- * or in the mobile app.
+ * Credentials are obtained through Application Default Credentials.
+ * Service-account credentials must remain outside the repository.
  */
-public record FirebaseProperties(boolean enabled, String projectId) {
+public record FirebaseProperties(
+        boolean enabled,
+        String projectId,
+        boolean allowTestPhoneNormalization,
+        String testPhoneNumbers
+) {
+
+    @ConstructorBinding
+    public FirebaseProperties {
+    }
+
+    public FirebaseProperties(boolean enabled, String projectId) {
+        this(enabled, projectId, false, "");
+    }
 }

@@ -24,6 +24,7 @@ public class MigrationSafetyEnvironmentPostProcessor implements EnvironmentPostP
     public static final String MIGRATION_TARGET = "app.migration-target";
     public static final String DATASOURCE_URL = "spring.datasource.url";
     public static final String TEST_PHONE_NORMALIZATION = "app.firebase.allow-test-phone-normalization";
+    public static final String TEST_PHONE_NUMBERS = "app.firebase.test-phone-numbers";
 
     @Override
     public int getOrder() {
@@ -40,6 +41,11 @@ public class MigrationSafetyEnvironmentPostProcessor implements EnvironmentPostP
         boolean localProfile = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> "local".equalsIgnoreCase(profile) || "test".equalsIgnoreCase(profile));
         boolean loopbackDatasource = isLoopback(environment.getProperty(DATASOURCE_URL, ""));
+        if (testPhoneNormalization && !hasCanonicalE164Allowlist(
+                environment.getProperty(TEST_PHONE_NUMBERS, ""))) {
+            throw new IllegalStateException(
+                    "Firebase test phone normalization requires an explicit canonical E.164 allowlist");
+        }
         if (testPhoneNormalization && (!localProfile || !loopbackDatasource)) {
             throw new IllegalStateException(
                     "Firebase test phone normalization requires a local/test profile and loopback datasource");
@@ -58,6 +64,14 @@ public class MigrationSafetyEnvironmentPostProcessor implements EnvironmentPostP
             throw new IllegalStateException(
                     "Flyway may only run against a loopback database; refusing to initialise migrations for a remote target");
         }
+    }
+
+    private static boolean hasCanonicalE164Allowlist(String configured) {
+        if (configured == null || configured.isBlank()) return false;
+        for (String value : configured.split(",")) {
+            if (!value.trim().matches("^\\+[1-9]\\d{7,14}$")) return false;
+        }
+        return true;
     }
 
     /** Returns true only for localhost/127.0.0.1/::1 JDBC URLs. Never logs the URL itself. */

@@ -1,4 +1,5 @@
 import 'package:country_picker/country_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 
@@ -32,19 +33,43 @@ class InternationalPhoneField extends StatefulWidget {
       _InternationalPhoneFieldState();
 
   static InternationalPhoneValue parse(String nationalNumber, String isoCode) {
+    return parseWithConfiguration(
+      nationalNumber,
+      isoCode,
+      debugBuild: kDebugMode,
+      explicitlyEnabled: const bool.fromEnvironment(
+        'ALLOW_FIREBASE_TEST_PHONE_NUMBERS',
+      ),
+      configuredNumbers: const String.fromEnvironment(
+        'FIREBASE_TEST_PHONE_NUMBERS',
+      ),
+    );
+  }
+
+  @visibleForTesting
+  static InternationalPhoneValue parseWithConfiguration(
+    String nationalNumber,
+    String isoCode, {
+    required bool debugBuild,
+    required bool explicitlyEnabled,
+    required String configuredNumbers,
+  }) {
     try {
-      final digits = nationalNumber.replaceAll(RegExp(r'\D'), '');
-      // Firebase test numbers use a reserved range and may fail Google's
-      // public metadata checks. Let Firebase validate the configured test ID.
-      if (isoCode.toUpperCase() == 'IN' && digits == '3005557887') {
-        return const InternationalPhoneValue(
-          e164: '+913005557887',
-          isValid: true,
-        );
+      final country = IsoCode.values.byName(isoCode.toUpperCase());
+      if (debugBuild && explicitlyEnabled) {
+        final allowed = configuredNumbers
+            .split(',')
+            .map((value) => value.trim())
+            .where((value) => RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(value))
+            .toSet();
+        final candidate = _testNumberCandidate(nationalNumber, country);
+        if (candidate != null && allowed.contains(candidate)) {
+          return InternationalPhoneValue(e164: candidate, isValid: true);
+        }
       }
       final number = PhoneNumber.parse(
         nationalNumber,
-        destinationCountry: IsoCode.values.byName(isoCode.toUpperCase()),
+        destinationCountry: country,
       );
       final valid = number.isValid(type: PhoneNumberType.mobile);
       return InternationalPhoneValue(
@@ -54,6 +79,22 @@ class InternationalPhoneField extends StatefulWidget {
     } on Object {
       return const InternationalPhoneValue(e164: null, isValid: false);
     }
+  }
+
+  static String? _testNumberCandidate(String input, IsoCode country) {
+    final strictE164 = RegExp(r'^\+[1-9]\d{7,14}$');
+    if (input.startsWith('+')) return strictE164.hasMatch(input) ? input : null;
+    if (!RegExp(r'^\d+$').hasMatch(input)) return null;
+    try {
+      final parsed = PhoneNumber.parse(input, destinationCountry: country);
+      final formatted = parsed.format(format: PhoneNumberFormat.e164);
+      if (strictE164.hasMatch(formatted)) return formatted;
+    } on Object {
+      // A fictional test number may not parse as a valid national number.
+    }
+    final countryCode = Country.parse(country.name).phoneCode;
+    final composed = '+$countryCode$input';
+    return strictE164.hasMatch(composed) ? composed : null;
   }
 }
 

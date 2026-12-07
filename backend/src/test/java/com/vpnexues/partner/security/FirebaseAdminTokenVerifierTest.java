@@ -65,6 +65,15 @@ class FirebaseAdminTokenVerifierTest {
     }
 
     @Test
+    void fictionalSriLankanTestPhoneStillRequiresVerifiedFirebaseToken() throws Exception {
+        stubValidToken(Map.of("phone_number", "+94987654321"));
+        FirebaseIdentity identity = verifier.verify(TOKEN);
+        assertEquals("firebase-uid", identity.uid());
+        assertEquals("+94987654321", identity.phone());
+        verify(auth).verifyIdToken(TOKEN, true);
+    }
+
+    @Test
     void stalePhoneAuthenticationIsRejected() throws Exception {
         stubValidToken(Map.of("auth_time", java.time.Instant.now().minusSeconds(301).getEpochSecond()));
         assertEquals(FirebaseVerificationException.Reason.STALE_AUTHENTICATION,

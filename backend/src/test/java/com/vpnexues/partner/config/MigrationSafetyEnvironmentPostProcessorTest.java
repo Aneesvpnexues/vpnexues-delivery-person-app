@@ -33,15 +33,33 @@ class MigrationSafetyEnvironmentPostProcessorTest {
     @Test
     void firebaseTestPhoneNormalizationIsAllowedOnlyForLocalLoopback() {
         MockEnvironment local = env("false", "none", "jdbc:postgresql://localhost:5432/vpnexues")
-                .withProperty("app.firebase.allow-test-phone-normalization", "true");
+                .withProperty("app.firebase.allow-test-phone-normalization", "true")
+                .withProperty("app.firebase.test-phone-numbers", "+94987654321,+913005557887");
         local.setActiveProfiles("local");
         assertDoesNotThrow(() -> guard.postProcessEnvironment(local, (SpringApplication) null));
 
         MockEnvironment remote = env("false", "none", "jdbc:postgresql://db.example.invalid:5432/app")
-                .withProperty("app.firebase.allow-test-phone-normalization", "true");
+                .withProperty("app.firebase.allow-test-phone-normalization", "true")
+                .withProperty("app.firebase.test-phone-numbers", "+94987654321");
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> guard.postProcessEnvironment(remote, (SpringApplication) null));
         assertTrue(error.getMessage().contains("local/test profile"));
+    }
+
+    @Test
+    void testPhoneNormalizationRequiresStrictExplicitE164Allowlist() {
+        MockEnvironment missing = env("false", "none", "jdbc:postgresql://localhost:5432/app")
+                .withProperty("app.firebase.allow-test-phone-normalization", "true");
+        missing.setActiveProfiles("local");
+        assertThrows(IllegalStateException.class,
+                () -> guard.postProcessEnvironment(missing, (SpringApplication) null));
+
+        MockEnvironment malformed = env("false", "none", "jdbc:postgresql://localhost:5432/app")
+                .withProperty("app.firebase.allow-test-phone-normalization", "true")
+                .withProperty("app.firebase.test-phone-numbers", "+94987654321,not-a-phone");
+        malformed.setActiveProfiles("local");
+        assertThrows(IllegalStateException.class,
+                () -> guard.postProcessEnvironment(malformed, (SpringApplication) null));
     }
 
     @Test
