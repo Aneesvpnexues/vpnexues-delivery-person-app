@@ -698,18 +698,16 @@ class _DashedRRectPainter extends CustomPainter {
     required this.color,
     required this.radius,
     this.strokeWidth = 1.1,
-    this.dashWidth = 5.0,
-    this.dashGap = 4.0,
   });
 
   final Color color;
   final double radius;
   final double strokeWidth;
-  final double dashWidth;
-  final double dashGap;
 
   @override
   void paint(Canvas canvas, Size size) {
+    const dashWidth = 5.0;
+    const dashGap = 4.0;
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -291,10 +292,18 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
     }
   }
 
-  // 2. Ink outside the design canvas (gets clipped).
+  // 2. Ink outside the design canvas (gets clipped). Content inside a
+  // scrollable is only a defect when it falls outside the scrollable's full
+  // reachable extent, not merely below the first viewport.
   for (final t in live) {
     final r = inks[t]!;
-    if (r.left < -0.5 || r.top < -0.5 || r.right > _w + 0.5 || r.bottom > _h + 0.5) {
+    final reach = reachableBounds(tester, t, origin);
+    final bottomLimit = reach?.bottom ?? _h;
+    final topLimit = reach?.top ?? 0.0;
+    if (r.left < -0.5 ||
+        r.top < topLimit - 0.5 ||
+        r.right > _w + 0.5 ||
+        r.bottom > bottomLimit + 0.5) {
       findings.add('[OFF-CANVAS] $screen: "${_t(t)}" ink=$r');
     }
   }
@@ -321,6 +330,27 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
       }
     }
   }
+}
+
+/// Bounds of the nearest scrollable's reachable content, in canvas-local
+/// coordinates. Returns null when the text is not inside a scroll view.
+Rect? reachableBounds(WidgetTester tester, Text t, Offset origin) {
+  final f = find.byWidget(t);
+  if (f.evaluate().isEmpty) return null;
+  final ctx = tester.element(f);
+  final scrollable = Scrollable.maybeOf(ctx);
+  if (scrollable == null) return null;
+  final ro = scrollable.context.findRenderObject();
+  if (ro is! RenderBox || !ro.hasSize) return null;
+  final topLeft = ro.localToGlobal(Offset.zero);
+  final bottom =
+      topLeft.dy + ro.size.height + scrollable.position.maxScrollExtent;
+  return Rect.fromLTRB(
+    topLeft.dx - origin.dx,
+    topLeft.dy - origin.dy,
+    topLeft.dx - origin.dx + ro.size.width,
+    bottom - origin.dy,
+  );
 }
 
 String _t(Text t) {

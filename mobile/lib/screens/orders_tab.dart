@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
+import 'notifications_screen.dart';
 import 'zone_screen.dart';
 
 class OrdersTab extends StatefulWidget {
@@ -137,22 +138,6 @@ class _OrdersTabState extends State<OrdersTab> {
     }
   }
 
-  Future<void> _demo() async {
-    try {
-      final res = await widget.state.api.post('/v1/demo-order');
-      final map = res is Map ? Map<String, dynamic>.from(res) : null;
-      if (!mounted || map == null) return;
-      await _load();
-      if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(map['orderId'])),
-      ));
-      await _load();
-    } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not create a demo order');
-    }
-  }
-
   Future<void> _open(Map<String, dynamic> o) async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(o['id'])),
@@ -178,11 +163,23 @@ class _OrdersTabState extends State<OrdersTab> {
           const DTxt('Orders', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: _tab == 'completed' ? LucideIcons.search : LucideIcons.bell,
-            dot: false,
-            onTap: () => setState(() {
-              _searchOpen = !_searchOpen;
-              if (!_searchOpen) _search.clear();
-            }),
+            dot: _tab != 'completed' && widget.state.unread > 0,
+            onTap: () {
+              if (_tab == 'completed') {
+                setState(() {
+                  _searchOpen = !_searchOpen;
+                  if (!_searchOpen) _search.clear();
+                });
+                return;
+              }
+              // On Active/Upcoming the bell opens notifications; the search
+              // field only exists on the Completed tab.
+              Navigator.of(context)
+                  .push(MaterialPageRoute(
+                    builder: (_) => NotificationsScreen(state: widget.state),
+                  ))
+                  .then((_) => widget.state.refreshUnread());
+            },
           ),
           _segmented(y: _tab == 'completed' ? 102 : 104),
 

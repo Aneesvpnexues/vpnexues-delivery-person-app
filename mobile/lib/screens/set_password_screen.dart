@@ -274,7 +274,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVINGΓÇª'
+                              ? 'SAVING…'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -328,7 +328,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'YouΓÇÖll use it with your mobile number to log in.',
+                'You’ll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
@@ -630,16 +630,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
-    super.key,
     required this.width,
     required this.height,
-    this.opacity = 1,
   });
 
   final String asset;
   final double width;
   final double height;
-  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -649,7 +646,7 @@ class _DesignAsset extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height, opacity: opacity),
+          DSvg(asset, x: 0, y: 0, w: width, h: height),
         ],
       ),
     );

@@ -63,7 +63,7 @@ class AppState extends ChangeNotifier {
       'fileName': fileName,
       'numberMasked': number == null || number.trim().isEmpty
           ? ''
-          : 'ΓÇóΓÇóΓÇóΓÇó ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
+          : '•••• ${number.trim().length > 4 ? number.trim().substring(number.trim().length - 4) : number.trim()}',
       'validUntil': validUntil?.toIso8601String(),
       'consent': consent,
       'submittedAt': DateTime.now().toIso8601String(),
@@ -426,6 +426,7 @@ class AppState extends ChangeNotifier {
     final res = await api.get('/v1/me');
 
     partner = Map<String, dynamic>.from(res as Map);
+    await api.saveLocalPartner(partner!);
 
     // Notify immediately after authentication succeeds.
     if (!_disposed) {
@@ -489,6 +490,7 @@ class AppState extends ChangeNotifier {
     );
 
     await api.setTokens(Map<String, dynamic>.from(res as Map));
+    await api.saveLoginPhone(phone);
 
     await loadMe();
   }
@@ -497,13 +499,28 @@ class AppState extends ChangeNotifier {
   /// the app can be used fully offline.
   Future<void> loginLocally(String phone) async {
     await api.setTokens({'accessToken': 'dev-$phone', 'refreshToken': 'dev'});
+    await api.saveLoginPhone(phone);
+
+    final saved = api.getLocalPartner();
+    final draftName = asString(signupDraft['fullName']).trim();
+    final savedName = (saved != null && asString(saved['phone']) == phone)
+        ? asString(saved['fullName']).trim()
+        : '';
+    final rememberedName = savedName.isNotEmpty
+        ? savedName
+        : (draftName.isNotEmpty ? draftName : phone);
 
     partner = <String, dynamic>{
-      'id': 'dev',
-      'fullName': phone,
+      if (saved != null && asString(saved['phone']) == phone) ...saved,
+      'id': (saved != null && asString(saved['id']).isNotEmpty)
+          ? saved['id']
+          : 'dev',
+      'fullName': rememberedName,
       'phone': phone,
-      'isOnline': true,
-      'kycStatus': 'not_started',
+      'isOnline': saved != null ? asBool(saved['isOnline']) : true,
+      'kycStatus': saved != null
+          ? asString(saved['kycStatus'], 'not_started')
+          : 'not_started',
     };
     await api.saveLocalPartner(partner!);
     offline = true;
@@ -558,9 +575,9 @@ class AppState extends ChangeNotifier {
       await loadMe();
       return;
     } on ApiException catch (e) {
-      // The server answered (wrong/expired code, rate limit, ΓÇª): surface it.
+      // The server answered (wrong/expired code, rate limit, …): surface it.
       if (e.status != 0) rethrow;
-      // status 0 = unreachable network ΓåÆ fall through to the dev bypass.
+      // status 0 = unreachable network → fall through to the dev bypass.
     }
 
     // Temporary dev bypass: accept the code and set a local session without

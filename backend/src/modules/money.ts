@@ -79,9 +79,14 @@ export default async function moneyRoutes(app: FastifyInstance) {
   // ---------- Earnings (Earnings tab) ----------
 
   app.get('/earnings/summary', async (req) => {
-    const { range } = parse(z.object({ range: z.enum(['today', 'week', 'month', 'year']).default('today') }), req.query)
-    const trunc = { today: 'day', week: 'week', month: 'month', year: 'year' }[range]
+    const { range } = parse(z.object({ range: z.enum(['today', 'yesterday', 'week', 'month', 'year']).default('today') }), req.query)
     const pid = partnerId(req)
+    const whereRange = range === 'yesterday'
+      ? `created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata'
+         AND created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`
+      : `created_at >= date_trunc($2, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`
+    const trunc = { today: 'day', yesterday: 'day', week: 'week', month: 'month', year: 'year' }[range]
+    const rangeParams = range === 'yesterday' ? [pid] : [pid, trunc]
     const [totals, byHour, balance, nextPayout] = await Promise.all([
       one(
         `SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise,
@@ -89,13 +94,13 @@ export default async function moneyRoutes(app: FastifyInstance) {
                 COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise,
                 COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise,
                 count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries
-         FROM wallet_ledger WHERE partner_id = $1 AND created_at >= date_trunc($2, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-        [pid, trunc]),
+         FROM wallet_ledger WHERE partner_id = $1 AND ${whereRange}`,
+        rangeParams),
       query(
         `SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise
          FROM wallet_ledger WHERE partner_id = $1 AND type IN ('delivery_base','delivery_distance','tip')
-           AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
-         GROUP BY 1 ORDER BY 1`, [pid]),
+           AND ${whereRange}
+         GROUP BY 1 ORDER BY 1`, rangeParams),
       one(`SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = $1`, [pid]),
       one(`SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at`),
     ])

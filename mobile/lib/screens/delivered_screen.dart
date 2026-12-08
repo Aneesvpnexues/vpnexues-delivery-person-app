@@ -6,7 +6,6 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'order_detail_screen.dart';
 import 'home_shell.dart';
 
 class DeliveredScreen extends StatefulWidget {
@@ -26,7 +25,6 @@ class DeliveredScreen extends StatefulWidget {
 class _DeliveredScreenState extends State<DeliveredScreen> {
   Map<String, dynamic>? _order;
   Map<String, dynamic>? _today;
-  Map<String, dynamic>? _next;
   bool _loading = true;
   String? _fb;
 
@@ -41,7 +39,6 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
       final res = await Future.wait([
         widget.state.api.get('/v1/orders/${widget.orderId}'),
         widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'}),
-        widget.state.api.get('/v1/orders', query: {'tab': 'active'}),
       ]);
       if (!mounted) return;
       final todayMap = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
@@ -52,8 +49,6 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
       setState(() {
         _order = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
         _today = todayMap;
-        final active = mapList(res[2]);
-        _next = active.isNotEmpty ? active.first : null;
         _loading = false;
       });
     } catch (e) {

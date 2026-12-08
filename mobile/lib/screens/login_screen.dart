@@ -285,7 +285,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAITΓÇª'
+                                  ? 'PLEASE WAIT…'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),

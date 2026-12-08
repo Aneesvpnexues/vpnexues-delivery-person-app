@@ -349,7 +349,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               focusedErrorBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'VPN-CRATE-�?�',
+                              hintText: 'VPN-CRATE-1234',
                               hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.muted),
                             ),
                           ),

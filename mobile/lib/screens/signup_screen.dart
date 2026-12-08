@@ -545,7 +545,7 @@ class _SignupScreenState extends State<SignupScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _SignupPrimaryButton(
-                              label: _busy ? 'SENDINGΓÇª' : 'SEND OTP',
+                              label: _busy ? 'SENDING…' : 'SEND OTP',
                               busy: _busy,
                               onTap: _busy ? null : _sendOtp,
                             ),
@@ -938,7 +938,7 @@ class _SignupScreenState extends State<SignupScreen> {
         if (hasError) ...[
           const SizedBox(height: 4),
           const Text(
-            'Enter a valid mobile number with 8ΓÇô15 digits including the country code.',
+            'Enter a valid mobile number with 8–15 digits including the country code.',
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 11,
@@ -1085,7 +1085,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 children: [
                   const Expanded(
                     child: Text(
-                      "Couldn't refresh cities ΓÇö using the saved list.",
+                      "Couldn't refresh cities — using the saved list.",
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
@@ -1114,7 +1114,7 @@ class _SignupScreenState extends State<SignupScreen> {
             const Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'Loading citiesΓÇª',
+                'Loading cities…',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,

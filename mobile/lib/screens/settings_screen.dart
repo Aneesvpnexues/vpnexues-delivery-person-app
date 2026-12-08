@@ -216,7 +216,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         physics: const BouncingScrollPhysics(),
         child: SizedBox(
           width: 412,
-          height: 960,
+          height: 1000,
           child: Stack(
             children: [
               const Backdrop(),
