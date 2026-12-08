@@ -1,0 +1,58 @@
+# Select this file explicitly in Render's Blueprint Path field.
+services:
+  - type: web
+    name: vpnexues-partner-staging
+    runtime: docker
+    branch: rashi
+    region: singapore
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.spring
+    dockerContext: .
+    healthCheckPath: /health/ready
+    autoDeployTrigger: "off"
+    disk:
+      name: vpnexues-partner-staging-uploads
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: SPRING_AUTOCONFIGURE_EXCLUDE
+        value: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+      - key: PORT
+        value: "10000"
+      - key: SPRING_FLYWAY_ENABLED
+        value: "false"
+      - key: APP_MIGRATION_TARGET
+        value: none
+      - key: APP_DEMO_SEED
+        value: "false"
+      - key: APP_TRIAL_MODE
+        value: "false"
+      - key: APP_OTP_DEV_ECHO
+        value: "false"
+      - key: APP_SMS_PROVIDER
+        value: disabled
+      - key: APP_FIREBASE_ALLOW_TEST_PHONE_NORMALIZATION
+        value: "false"
+      - key: APP_FIREBASE_ENABLED
+        value: "true"
+      - key: APP_FIREBASE_PROJECT_ID
+        value: vpnexues-otp-and-img-s
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-service-account.json
+      - key: APP_UPLOAD_DIR
+        value: /var/data/uploads
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: APP_JWT_SECRET
+        generateValue: true
+      - key: APP_PUBLIC_BASE_URL
+        sync: false
+      - key: APP_CORS_ORIGINS
+        sync: false

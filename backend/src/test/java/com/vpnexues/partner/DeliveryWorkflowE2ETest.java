@@ -153,10 +153,10 @@ class DeliveryWorkflowE2ETest {
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
             record("HEALTH_READY", "GET", "/health/ready", 200, ready,
-                    "status=" + ready.getBody().get("status") + ",database=" + ready.getBody().get("database")
-                            + ",trial=" + ready.getBody().get("trial"));
+                    "status=" + ready.getBody().get("status"));
             check("HEALTH_STATUS", "ready".equals(String.valueOf(ready.getBody().get("status"))), "local status ready");
-            check("HEALTH_DATABASE", "up".equals(String.valueOf(ready.getBody().get("database"))), "local database up");
+            check("HEALTH_RESPONSE_MINIMAL", ready.getBody().keySet().equals(Set.of("status")),
+                    "readiness response does not expose database or trial configuration");
 
             ResponseEntity<Map> adminLogin = post("/v1/admin/auth/login",
                     Map.of("email", "owner@vpnexues.local", "password", "Owner@12345"), null);
