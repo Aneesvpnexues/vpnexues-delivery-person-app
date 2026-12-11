@@ -503,7 +503,7 @@ class Tile extends StatelessWidget {
   }
 }
 
-class ToggleSwitch extends StatelessWidget {
+class ToggleSwitch extends StatefulWidget {
   const ToggleSwitch({super.key, this.x, this.y, required this.on, required this.onChanged, this.onColor = C.accent});
 
   final double? x;
@@ -513,35 +513,94 @@ class ToggleSwitch extends StatelessWidget {
   final Color onColor;
 
   @override
+  State<ToggleSwitch> createState() => _ToggleSwitchState();
+}
+
+class _ToggleSwitchState extends State<ToggleSwitch> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
+    final on = widget.on;
+    final onColor = widget.onColor;
     final body = GestureDetector(
-      onTap: () => onChanged(!on),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 50,
-        height: 30,
-        decoration: BoxDecoration(
-          color: on ? onColor : const Color(0xFFC9D3CB),
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 200),
-          alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            margin: const EdgeInsets.all(3),
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), offset: const Offset(0, 2), blurRadius: 4)],
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: () => widget.onChanged(!on),
+      child: AnimatedScale(
+        scale: _pressed ? 0.93 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          width: 50,
+          height: 30,
+          decoration: BoxDecoration(
+            gradient: on
+                ? LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [onColor, Color.lerp(onColor, C.lime, 0.35)!],
+                  )
+                : const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFD5DDD7), Color(0xFFC6D0C8)],
+                  ),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: on ? onColor.withValues(alpha: 0.45) : const Color(0xFFB9C4BC),
+              width: 1,
+            ),
+            boxShadow: on
+                ? [
+                    BoxShadow(
+                      color: onColor.withValues(alpha: 0.28),
+                      offset: const Offset(0, 3),
+                      blurRadius: 8,
+                    ),
+                  ]
+                : null,
+          ),
+          child: AnimatedAlign(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutBack,
+            alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              margin: const EdgeInsets.all(2.5),
+              width: 23,
+              height: 23,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.16),
+                    offset: const Offset(0, 2),
+                    blurRadius: 4,
+                  ),
+                ],
+              ),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: on ? onColor : const Color(0xFFAEB9B1),
+                  shape: BoxShape.circle,
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
-    if (x == null) return body;
-    return Positioned(left: x, top: y ?? 0, child: body);
+    if (widget.x == null) return body;
+    return Positioned(left: widget.x, top: widget.y ?? 0, child: body);
   }
 }
 
@@ -825,7 +884,9 @@ class BottomNav extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => onTap(tabs[i].$1),
-                    child: Container(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
                       decoration: BoxDecoration(
                         color: tabs[i].$1 == active
                             ? const Color(0xFF246849)
@@ -835,12 +896,17 @@ class BottomNav extends StatelessWidget {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            tabs[i].$3,
-                            size: 20,
-                            color: tabs[i].$1 == active
-                                ? C.yellow
-                                : const Color(0xFFCEE3D0),
+                          AnimatedScale(
+                            scale: tabs[i].$1 == active ? 1.06 : 1.0,
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutBack,
+                            child: Icon(
+                              tabs[i].$3,
+                              size: 20,
+                              color: tabs[i].$1 == active
+                                  ? C.yellow
+                                  : const Color(0xFFCEE3D0),
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -968,6 +1034,72 @@ class GradientText extends StatelessWidget {
       blendMode: BlendMode.srcIn,
       shaderCallback: (bounds) => gradient.createShader(Rect.fromLTWH(0, 0, bounds.width, bounds.height)),
       child: Text(text, textAlign: align, style: style),
+    );
+  }
+}
+
+/// Tactile press-scale wrapper shared across interactive cards and buttons.
+class BouncyTap extends StatefulWidget {
+  const BouncyTap({super.key, required this.child, this.onTap, this.pressedScale = 0.965});
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final double pressedScale;
+
+  @override
+  State<BouncyTap> createState() => _BouncyTapState();
+}
+
+class _BouncyTapState extends State<BouncyTap> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
+      onTapUp: widget.onTap == null ? null : (_) => setState(() => _down = false),
+      onTapCancel: widget.onTap == null ? null : () => setState(() => _down = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _down ? widget.pressedScale : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Staggered fade + subtle upward slide entrance tied to a parent controller.
+class StaggerFadeSlide extends StatelessWidget {
+  const StaggerFadeSlide({
+    super.key,
+    required this.animation,
+    required this.tier,
+    required this.child,
+    this.step = 0.12,
+  });
+
+  final Animation<double> animation;
+  final int tier;
+  final Widget child;
+  final double step;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = (tier * step).clamp(0.0, 0.58);
+    final end = (start + 0.42).clamp(0.0, 1.0);
+    final curve = CurvedAnimation(
+      parent: animation,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+    return FadeTransition(
+      opacity: curve,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero).animate(curve),
+        child: child,
+      ),
     );
   }
 }
