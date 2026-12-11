@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,6 +8,8 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
+import 'notifications_screen.dart';
+import 'zone_screen.dart';
 
 class OrdersTab extends StatefulWidget {
   const OrdersTab({super.key, required this.state, required this.onOpenTab});
@@ -32,17 +36,99 @@ class _OrdersTabState extends State<OrdersTab> {
   void initState() {
     super.initState();
     _load();
+    // Keep the list live: the seller can create an order at any moment, and
+    // the browser app must show it without a manual refresh.
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _pollOrders());
+  }
+
+  Timer? _poll;
+  bool _fetching = false;
+  bool _firstLoad = true;
+  Set<String> _knownOrderIds = <String>{};
+
+  Future<void> _pollOrders() async {
+    if (!mounted || _fetching) return;
+    await _load();
+    if (mounted && widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      await widget.state.refreshUnread();
+    }
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    // Temporary dev mode: no server calls from splash to home screen.
-    setState(() => _loading = false);
+    if (!mounted || _fetching) return;
+    _fetching = true;
+
+    final List<Map<String, dynamic>> fetched = <Map<String, dynamic>>[];
+    try {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        final res = await widget.state.api.get(
+          '/v1/orders',
+          query: {'tab': _tab, 'range': _range, 'limit': '50'},
+        );
+        if (res is List) {
+          for (final item in res) {
+            if (item is Map) {
+              fetched.add(Map<String, dynamic>.from(item));
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Keep the local demo list when the API is unreachable.
+    }
+
+    if (!mounted) {
+      _fetching = false;
+      return;
+    }
+
+    final items = List<Map<String, dynamic>>.from(fetched)
+        .where((o) => !widget.state.declinedOrderIds.contains(asString(o['id'])))
+        .toList();
+    final newIds = <String>{};
+    if (_tab == 'active') {
+      for (final order in items) {
+        final id = asString(order['id']);
+        if (id.isNotEmpty &&
+            !_knownOrderIds.contains(id) &&
+            asString(order['status']) == 'assigned') {
+          newIds.add(id);
+        }
+      }
+    }
+    _knownOrderIds = <String>{
+      for (final order in items) asString(order['id']),
+    }..remove('');
+
+    if (!mounted) {
+      _fetching = false;
+      return;
+    }
+    setState(() {
+      _items
+        ..clear()
+        ..addAll(items);
+      _loading = false;
+    });
+    if (!_firstLoad && newIds.isNotEmpty && mounted) {
+      final first = items.firstWhere(
+        (order) => asString(order['id']) == newIds.first,
+        orElse: () => const <String, dynamic>{},
+      );
+      showToast(
+        context,
+        'New order nearby: #${asString(first['orderCode'])}',
+      );
+    }
+    _firstLoad = false;
+    _fetching = false;
   }
 
   Future<void> _setOnline() async {
@@ -51,22 +137,6 @@ class _OrdersTabState extends State<OrdersTab> {
       await _load();
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not go online');
-    }
-  }
-
-  Future<void> _demo() async {
-    try {
-      final res = await widget.state.api.post('/v1/demo-order');
-      final map = res is Map ? Map<String, dynamic>.from(res) : null;
-      if (!mounted || map == null) return;
-      await _load();
-      if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(map['orderId'])),
-      ));
-      await _load();
-    } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not create a demo order');
     }
   }
 
@@ -95,11 +165,23 @@ class _OrdersTabState extends State<OrdersTab> {
           const DTxt('Orders', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: _tab == 'completed' ? LucideIcons.search : LucideIcons.bell,
-            dot: false,
-            onTap: () => setState(() {
-              _searchOpen = !_searchOpen;
-              if (!_searchOpen) _search.clear();
-            }),
+            dot: _tab != 'completed' && widget.state.unread > 0,
+            onTap: () {
+              if (_tab == 'completed') {
+                setState(() {
+                  _searchOpen = !_searchOpen;
+                  if (!_searchOpen) _search.clear();
+                });
+                return;
+              }
+              // On Active/Upcoming the bell opens notifications; the search
+              // field only exists on the Completed tab.
+              Navigator.of(context)
+                  .push(MaterialPageRoute(
+                    builder: (_) => NotificationsScreen(state: widget.state),
+                  ))
+                  .then((_) => widget.state.refreshUnread());
+            },
           ),
           _segmented(y: _tab == 'completed' ? 102 : 104),
 
@@ -130,8 +212,10 @@ class _OrdersTabState extends State<OrdersTab> {
               lh: 18.2,
               c: C.muted,
             ),
-            if (!_loading && _items.isEmpty)
-              _empty(y: 250, title: 'No active orders right now', text: 'Stay online inside your zone. New orders appear here the moment the hub assigns them.', onDemo: _demo)
+            if (_loading && _items.isEmpty)
+              const Positioned(left: 20, top: 320, width: 372, child: Center(child: CircularProgressIndicator(color: C.green)))
+            else if (!_loading && _items.isEmpty)
+              _empty(y: 250, title: 'No active orders right now', text: 'Stay online inside your zone. New orders appear here the moment the hub assigns them.')
             else
               Positioned(
                 left: 20,
@@ -172,19 +256,32 @@ class _OrdersTabState extends State<OrdersTab> {
             Positioned(
               left: 229,
               top: 735,
-              child: Btn(w: 163, kind: BtnKind.outline, label: 'MY ZONE', onTap: () => widget.onOpenTab(3)),
+              child: Btn(
+                w: 163,
+                kind: BtnKind.outline,
+                label: 'MY ZONE',
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ZoneScreen(state: widget.state),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
 
           if (_tab == 'upcoming') ...[
-            const DTxt('Next in your queue', x: 20, y: 176, w: 374, s: 29, wt: FontWeight.w700, lh: 40.6),
-            const DTxt('Scheduled orders show up here before they start.', x: 20, y: 215, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-            if (!_loading && _items.isEmpty)
-              _empty(y: 250, title: 'Nothing scheduled yet', text: 'Orders booked for later in the day will appear here.')
+            const DTxt('Next in your queue', x: 20, y: 176, w: 372, s: 28, wt: FontWeight.w700, lh: 38, maxLines: 1),
+            const DTxt('Scheduled orders show up here before they start.', x: 20, y: 216, w: 372, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted, maxLines: 2),
+            if (_loading && _items.isEmpty)
+              const Positioned(left: 20, top: 320, width: 372, child: Center(child: CircularProgressIndicator(color: C.green)))
+            else if (!_loading && _items.isEmpty)
+              _empty(y: 260, title: 'Nothing scheduled yet', text: 'Orders booked for later in the day will appear here.')
             else
               Positioned(
                 left: 20,
-                top: 250,
+                top: 260,
                 width: 372,
                 height: 556,
                 child: ListView.separated(
@@ -235,7 +332,7 @@ class _OrdersTabState extends State<OrdersTab> {
                         },
                         child: Container(
                           height: 40,
-                          padding: const EdgeInsets.symmetric(horizontal: 15),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
                             color: _range == r.$2 ? C.green : Colors.white,
                             borderRadius: BorderRadius.circular(20),
@@ -412,13 +509,20 @@ class _OrdersTabState extends State<OrdersTab> {
                 _load();
               },
               child: Center(
-                child: Text(
-                  tabs[j].$2,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: tabs[j].$1 == _tab ? Colors.white : C.muted,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      tabs[j].$2,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: tabs[j].$1 == _tab ? Colors.white : C.muted,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -428,20 +532,14 @@ class _OrdersTabState extends State<OrdersTab> {
     );
   }
 
-  Widget _empty({required double y, required String title, required String text, VoidCallback? onDemo}) {
+  Widget _empty({required double y, required String title, required String text}) {
     return Stack(
       children: [
-        DBox(x: 20, y: y, w: 372, h: 293, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-        DImg('assets/art/basket.png', x: 120, y: y + 31, w: 180, h: 130),
-        Pill(x: 149, y: y + 163, w: 114, label: 'All caught up', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
-        DTxt(title, x: 20, y: y + 197, w: 372, s: 20, wt: FontWeight.w700, lh: 28, align: TextAlign.center),
-        DTxt(text, x: 40, y: y + 228, w: 332, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
-        if (onDemo != null)
-          Positioned(
-            left: 56,
-            top: y + 305,
-            child: Btn(w: 300, h: 44, fs: 12, kind: BtnKind.yellow, icon: LucideIcons.packagePlus, label: 'CREATE A DEMO ORDER (TRIAL)', onTap: onDemo),
-          ),
+        DBox(x: 20, y: y, w: 372, h: 320, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+        DImg('assets/art/basket.png', x: 120, y: y + 20, w: 180, h: 130),
+        Pill(x: 129, y: y + 156, w: 154, label: 'All caught up', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
+        DTxt(title, x: 36, y: y + 194, w: 340, s: 20, wt: FontWeight.w700, lh: 28, align: TextAlign.center, maxLines: 2),
+        DTxt(text, x: 36, y: y + 228, w: 340, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center, maxLines: 4),
       ],
     );
   }

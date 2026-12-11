@@ -1,13 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'order_detail_screen.dart';
+import 'home_shell.dart';
 
 class DeliveredScreen extends StatefulWidget {
-  const DeliveredScreen({super.key, required this.state, required this.orderId});
+  const DeliveredScreen({
+    super.key,
+    required this.state,
+    required this.orderId,
+  });
 
   final AppState state;
   final String orderId;
@@ -19,7 +25,6 @@ class DeliveredScreen extends StatefulWidget {
 class _DeliveredScreenState extends State<DeliveredScreen> {
   Map<String, dynamic>? _order;
   Map<String, dynamic>? _today;
-  Map<String, dynamic>? _next;
   bool _loading = true;
   String? _fb;
 
@@ -34,14 +39,16 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
       final res = await Future.wait([
         widget.state.api.get('/v1/orders/${widget.orderId}'),
         widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'}),
-        widget.state.api.get('/v1/orders', query: {'tab': 'active'}),
       ]);
       if (!mounted) return;
+      final todayMap = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
+      if (todayMap != null) {
+        widget.state.setEarningsSummary('today', todayMap);
+      }
+      unawaited(widget.state.refreshAllEarnings());
       setState(() {
         _order = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
-        _today = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
-        final active = mapList(res[2]);
-        _next = active.isNotEmpty ? active.first : null;
+        _today = todayMap;
         _loading = false;
       });
     } catch (e) {
@@ -61,7 +68,29 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     }
   }
 
-  void _done() => Navigator.of(context).popUntil((r) => r.isFirst);
+  void _backToOrders() {
+    // Return to the Orders tab after completing a delivery.
+    widget.state.setHomeTabIndex(1);
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => HomeShell(state: widget.state),
+      ),
+      (route) => false,
+    );
+  }
+
+  void _done() {
+    // Return to the Home tab.
+    widget.state.setHomeTabIndex(0);
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => HomeShell(state: widget.state),
+      ),
+      (route) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,11 +98,14 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     if (_loading && o == null) {
       return const DesignCanvas(child: Center(child: CircularProgressIndicator(color: C.green)));
     }
+
     final deliveredAt = mapList(o?['timeline']).where((e) => asString(e['status']) == 'delivered').toList();
     final pickedAt = mapList(o?['timeline']).where((e) => asString(e['status']) == 'picked_up').toList();
     final dAt = deliveredAt.isEmpty ? null : parseDate(deliveredAt.first['at']);
     final pAt = pickedAt.isEmpty ? null : parseDate(pickedAt.first['at']);
-    final tripMin = (dAt != null && pAt != null) ? (dAt.difference(pAt).inMinutes).clamp(1, 100000) : null;
+    final tripMin = (dAt != null && pAt != null)
+        ? dAt.difference(pAt).inMinutes.clamp(1, 100000)
+        : null;
     final earning = asInt(o?['payBasePaise']) + asInt(o?['payDistancePaise']) + asInt(o?['tipPaise']);
     final today = _today;
     final tip = asInt(o?['tipPaise']);
@@ -103,13 +135,21 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
                   text: 'right on time',
                   style: TextStyle(
                     foreground: Paint()
-                      ..shader = const LinearGradient(colors: [Color(0xFF4F8A25), Color(0xFF8C7E0C)]).createShader(const Rect.fromLTWH(0, 0, 200, 40)),
+                      ..shader = const LinearGradient(
+                        colors: [Color(0xFF4F8A25), Color(0xFF8C7E0C)],
+                      ).createShader(const Rect.fromLTWH(0, 0, 200, 40)),
                   ),
                 ),
                 const TextSpan(text: '.'),
               ]),
               textAlign: TextAlign.center,
-              style: const TextStyle(fontFamily: 'Inter', fontSize: 29, fontWeight: FontWeight.w700, height: 40.6 / 29, color: C.ink),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 29,
+                fontWeight: FontWeight.w700,
+                height: 40.6 / 29,
+                color: C.ink,
+              ),
             ),
           ),
           DTxt(
@@ -123,7 +163,6 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             c: C.muted,
             align: TextAlign.center,
           ),
-
           DBox(x: 20, y: 372, w: 372, h: 187, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           DBox(
             x: 39,
@@ -141,11 +180,12 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             'Distance pay · ${asDouble(o?['distanceKm'])} km${tip > 0 ? ' · tip ${money(tip)}' : ''}',
             x: 37,
             y: 481,
-            w: 130,
+            w: 200,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
             c: C.muted,
+            maxLines: 1,
           ),
           DTxt(money(asInt(o?['payDistancePaise']) + tip), x: 175, y: 480, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
           DBox(x: 37, y: 511, w: 338, h: 1, bg: C.tint5),
@@ -163,16 +203,14 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             c: const Color(0xFF222222),
             align: TextAlign.right,
           ),
-
           DBox(x: 20, y: 578, w: 372, h: 69, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDFEBC3))),
           const DTxt('Available to withdraw', x: 37, y: 594, s: 14, wt: FontWeight.w700, lh: 20),
           DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
           const DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617, w: 338, s: 12, lh: 17, c: C.muted),
-
           const DTxt('How was the drop-off?', x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2),
           for (var i = 0; i < 3; i++)
             Positioned(
-              left: [20, 132, 240][i].toDouble(),
+              left: [20, 118, 246][i].toDouble(),
               top: 689,
               child: GestureDetector(
                 onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
@@ -199,19 +237,8 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
                 ),
               ),
             ),
-          if (_next != null)
-            Btn(
-              y: 781,
-              label: 'NEXT ORDER · #${asString(_next!['orderCode'])}',
-              onTap: () async {
-                await Navigator.of(context).pushReplacement(MaterialPageRoute(
-                  builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(_next!['id'])),
-                ));
-              },
-            )
-          else
-            Btn(y: 781, label: 'BACK TO ORDERS', onTap: _done),
-          DTxt('Back to home', x: 20, y: 862, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
+          Btn(y: 781, label: 'BACK TO ORDERS', onTap: _backToOrders),
+          DTxt('Back to home', x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
         ],
       ),
     );
@@ -225,3 +252,4 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     return '$h:$m ${d.hour < 12 ? 'am' : 'pm'}';
   }
 }
+

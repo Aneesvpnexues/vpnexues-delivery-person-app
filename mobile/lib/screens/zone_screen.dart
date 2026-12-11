@@ -147,15 +147,15 @@ class _ZoneScreenState extends State<ZoneScreen> {
             ),
           ),
 
-          DBox(x: 20, y: 519, w: 372, h: 177, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Delivery radius', x: 36, y: 538, s: 15, wt: FontWeight.w700, lh: 21),
+          DBox(x: 20, y: 509, w: 372, h: 172, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Delivery radius', x: 36, y: 526, s: 15, wt: FontWeight.w700, lh: 21),
           DTxt('$_km km', x: 275, y: 534, w: 100, s: 20, wt: FontWeight.w700, lh: 28, c: C.accent, align: TextAlign.right),
-          DBox(x: 36, y: 577, w: 339, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
+          DBox(x: 36, y: 562, w: 339, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
           if (opts.contains(_km))
             AnimatedPositioned(
               duration: const Duration(milliseconds: 200),
               left: 40 + opts.indexOf(_km) * w,
-              top: 581,
+              top: 566,
               width: w,
               height: 48,
               child: Container(
@@ -165,7 +165,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
           for (var i = 0; i < opts.length; i++)
             Positioned(
               left: 40 + i * w,
-              top: 581,
+              top: 566,
               width: w,
               height: 48,
               child: GestureDetector(
@@ -194,11 +194,11 @@ class _ZoneScreenState extends State<ZoneScreen> {
             c: C.muted,
           ),
 
-          DBox(x: 20, y: 710, w: 372, h: 80, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Areas covered', x: 36, y: 721, s: 15, wt: FontWeight.w700, lh: 21),
+          DBox(x: 20, y: 694, w: 372, h: 80, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Areas covered', x: 36, y: 705, s: 15, wt: FontWeight.w700, lh: 21),
           Positioned(
             left: 36,
-            top: 747,
+            top: 731,
             width: 340,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -228,11 +228,11 @@ class _ZoneScreenState extends State<ZoneScreen> {
               ),
             ),
           ),
-          Btn(y: 806, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
+          Btn(y: 798, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
           DTxt(
             'Change city or request a different hub',
             x: 20,
-            y: 876,
+            y: 858,
             w: 372,
             s: 13,
             wt: FontWeight.w600,
@@ -405,7 +405,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
           DTxt(
             'Keep my current location',
             x: 20,
-            y: 860,
+            y: 840,
             w: 372,
             s: 14,
             wt: FontWeight.w700,

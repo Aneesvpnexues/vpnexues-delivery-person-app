@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -23,9 +23,9 @@ class _SupportScreenState extends State<SupportScreen> {
     (LucideIcons.wallet, 'When do I get paid?',
         'Earnings from Monday to Sunday are paid every Monday by 6 PM. Need it sooner? Use Instant payout from the Earnings tab.'),
     (LucideIcons.fileText, 'Why is my document still in review?',
-        'Reviews take 2–24 hours. You’ll get a notification as each document is approved.'),
+        "Reviews take 2-24 hours. You'll get a notification as each document is approved."),
     (LucideIcons.lock, 'Customer has no delivery code',
-        'Ask them to open the order in their app or check SMS. If it still fails, tap “Contact support” on the hand-over screen.'),
+        'Ask them to open the order in their app or check SMS. If it still fails, tap "Contact support" on the hand-over screen.'),
     (LucideIcons.mapPin, 'Changing my delivery zone',
         'Open Settings → City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.'),
     (LucideIcons.shield, 'What does accident cover include?',
@@ -151,7 +151,7 @@ class _SupportScreenState extends State<SupportScreen> {
                       focusedErrorBorder: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
-                      hintText: 'Search: payout, OTP, insurance�?�',
+                      hintText: 'Search: payout, OTP, insurance',
                       hintStyle: TextStyle(color: C.muted, fontSize: 15, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -165,7 +165,7 @@ class _SupportScreenState extends State<SupportScreen> {
               left: 20 + i * 127.5,
               top: 248,
               width: 117,
-              height: 142,
+              height: 150,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -173,13 +173,13 @@ class _SupportScreenState extends State<SupportScreen> {
                     case 0:
                       _chat();
                     case 1:
-                      showToast(context, 'The partner helpline number will appear here once it’s set up');
+                      showToast(context, "The partner helpline number will appear here once it's set up");
                     case 2:
                       Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: widget.state)));
                   }
                 },
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 15, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
                   decoration: BoxDecoration(
                     color: i == 2 ? const Color(0xFFFFF5F3) : Colors.white,
                     borderRadius: BorderRadius.circular(22),
@@ -199,27 +199,28 @@ class _SupportScreenState extends State<SupportScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 9),
+                      const SizedBox(height: 8),
                       Text(['Chat', 'Call', 'SOS'][i],
                           style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: i == 2 ? const Color(0xFFC92526) : C.ink)),
                       const SizedBox(height: 4),
-                      Text(['Reply in ~2 min', '24 × 7 partner line', 'Emergency'][i],
-                          style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted, height: 17 / 12)),
+                      Text(['Reply in ~2 min', '24 x 7 partner line', 'Emergency'][i],
+                          maxLines: 2,
+                          style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted, height: 16 / 12)),
                     ],
                   ),
                 ),
               ),
             ),
 
-          DBox(x: 20, y: 405, w: 372, h: 150, r: 24, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
+          DBox(x: 20, y: 409, w: 372, h: 168, r: 24, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
           if (_loading)
-            const DTxt('Checking your orders…', x: 36, y: 422, s: 13, c: C.muted)
+            const DTxt('Checking your orders…', x: 36, y: 426, w: 340, s: 13, c: C.muted)
           else if (order != null) ...[
-            DTxt('Problem with #${asString(order['orderCode'])}?', x: 36, y: 422, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt('Problem with #${asString(order['orderCode'])}?', x: 36, y: 426, w: 334, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
             Positioned(
               left: 37,
-              top: 451,
-              width: 340,
+              top: 454,
+              width: 338,
               child: Wrap(
                 spacing: 9,
                 runSpacing: 8,
@@ -253,32 +254,49 @@ class _SupportScreenState extends State<SupportScreen> {
               ),
             ),
           ] else ...[
-            const DTxt('No active order', x: 36, y: 422, s: 15, wt: FontWeight.w700, lh: 21),
+            const DTxt('No active order', x: 36, y: 426, s: 15, wt: FontWeight.w700, lh: 21),
             const DTxt('Problems with a delivery can be reported from the order itself. For anything else, start a chat.',
-                x: 36, y: 448, w: 330, s: 13, lh: 19, c: C.muted),
-            Btn(x: 36, y: 500, w: 160, h: 40, fs: 12, label: 'START A CHAT', onTap: _chat),
+                x: 36, y: 452, w: 330, s: 13, lh: 19, c: C.muted),
+            Btn(x: 36, y: 504, w: 160, h: 40, fs: 12, label: 'START A CHAT', onTap: _chat),
           ],
 
-          const DTxt('POPULAR TOPICS', x: 20, y: 570, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          const DTxt('POPULAR TOPICS', x: 20, y: 592, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
           Positioned(
             left: 20,
-            top: 596,
+            top: 614,
             width: 372,
-            height: 319,
+            height: 301,
             child: list.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: Text(
-                      'No topics match “${_search.text.trim()}”.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted, height: 20 / 13),
+                ? SizedBox(
+                    width: double.infinity,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 24),
+                      child: Text(
+                        'No topics match "${_search.text.trim()}".',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: C.muted,
+                          height: 20 / 13,
+                        ),
+                      ),
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 16),
+                    scrollDirection: Axis.vertical,
+                    padding: EdgeInsets.zero,
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: ClampingScrollPhysics(),
+                    ),
                     itemCount: list.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _faq(list[i], _faqs.indexOf(list[i])),
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: 10),
+                    itemBuilder: (_, i) => _faq(
+                      list[i],
+                      _faqs.indexOf(list[i]),
+                    ),
                   ),
           ),
         ],
@@ -288,37 +306,91 @@ class _SupportScreenState extends State<SupportScreen> {
 
   Widget _faq((IconData, String, String) f, int index) {
     final open = _open == index;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _open = open ? -1 : index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: C.line, width: 1),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => setState(() => _open = open ? -1 : index),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: Center(child: Icon(f.$1, size: 18, color: C.green)),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Center(
+                        child: Icon(f.$1, size: 19, color: C.green),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        f.$2,
+                        textAlign: TextAlign.left,
+                        softWrap: true,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: C.ink,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 24,
+                      height: 40,
+                      child: Center(
+                        child: Icon(
+                          open
+                              ? LucideIcons.chevronUp
+                              : LucideIcons.chevronDown,
+                          size: 17,
+                          color: const Color(0xFF8A988F),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(f.$2,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink, height: 20 / 15)),
-                ),
-                Icon(open ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 16, color: const Color(0xFF8A988F)),
+                if (open) ...[
+                  const SizedBox(height: 8),
+                  Padding(
+                    // Start the answer exactly below the question text.
+                    padding: const EdgeInsets.only(left: 50, right: 32),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        f.$3,
+                        textAlign: TextAlign.left,
+                        softWrap: true,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12.5,
+                          color: C.muted,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
-            if (open)
-              Padding(
-                padding: const EdgeInsets.only(left: 12, top: 6),
-                child: Text(f.$3,
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: C.muted, height: 18 / 12.5)),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -448,7 +520,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
             child: ListView.separated(
               reverse: false,
               itemCount: all.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final m = all[i];
                 final mine = asString(m['sender']) == 'partner';
@@ -552,3 +624,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     );
   }
 }
+
+
+
+

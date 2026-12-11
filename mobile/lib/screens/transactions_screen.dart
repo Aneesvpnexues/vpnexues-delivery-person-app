@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -134,38 +134,46 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           Positioned(
             left: 20,
             top: 173,
-            child: Row(
-              children: [
-                for (final c in _cats)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() => _cat = c.$2);
-                        _load();
-                      },
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 12.5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _cat == c.$2 ? C.green : Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: _cat == c.$2 ? null : Border.all(color: C.line),
-                        ),
-                        child: Text(
-                          c.$1,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _cat == c.$2 ? Colors.white : C.ink,
+            width: 372,
+            height: 40,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final c in _cats)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _cat = c.$2);
+                          _load();
+                        },
+                        child: Container(
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 12.5),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _cat == c.$2 ? C.green : Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: _cat == c.$2 ? null : Border.all(color: C.line),
+                          ),
+                          child: Text(
+                            c.$1,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.visible,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: _cat == c.$2 ? Colors.white : C.ink,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           for (var i = 0; i < 2; i++)
@@ -183,17 +191,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ['In · $monthName', 'Paid out · $monthName'][i],
+                      ['In • $monthName', 'Paid out • $monthName'][i],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      [money(_monthNet), money(_paidOut)][i],
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: i == 0 ? C.accent : C.ink,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        [money(_monthNet), money(_paidOut)][i],
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: i == 0 ? C.accent : C.ink,
+                        ),
                       ),
                     ),
                   ],
@@ -298,7 +312,7 @@ class _TxnRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            '${amount >= 0 ? '+' : '−'}${money(amount.abs())}',
+            '${amount >= 0 ? '+' : '-'}${money(amount.abs())}',
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 15,
@@ -319,3 +333,4 @@ class _TxnRow extends StatelessWidget {
     return '$h:$m ${d.hour < 12 ? 'am' : 'pm'}';
   }
 }
+

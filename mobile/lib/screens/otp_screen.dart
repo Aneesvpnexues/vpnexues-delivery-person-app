@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'upload_docs.dart';
+import 'set_password_screen.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -18,13 +18,19 @@ class OtpScreen extends StatefulWidget {
     required this.purpose,
     this.devCode,
     this.onResend,
+    this.useBackendOtp = false,
+    this.verificationId,
+    this.resendToken,
   });
 
   final AppState state;
   final String phone;
   final String purpose;
   final String? devCode;
-  final Future Function()? onResend;
+  final Future<String?> Function()? onResend;
+  final bool useBackendOtp;
+  final String? verificationId;
+  final int? resendToken;
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -39,6 +45,8 @@ class _OtpScreenState extends State<OtpScreen> {
   late final TapGestureRecognizer _editTapRecognizer;
 
   bool _busy = false;
+  String? _verificationId;
+  int? _resendToken;
   int _wait = 30;
   Timer? _timer;
 
@@ -49,6 +57,9 @@ class _OtpScreenState extends State<OtpScreen> {
     super.initState();
     _editTapRecognizer = TapGestureRecognizer()
       ..onTap = () => Navigator.of(context).maybePop();
+
+    _verificationId = widget.verificationId;
+    _resendToken = widget.resendToken;
 
     final dev = widget.devCode ?? '';
     for (var i = 0; i < 6 && i < dev.length; i++) {
@@ -152,87 +163,167 @@ class _OtpScreenState extends State<OtpScreen> {
 
     try {
       if (_isSignup) {
-        // Temporary local OTP verification for signup.
-        if (_code != '123456') {
-          HapticFeedback.lightImpact();
-          showToast(context, 'Invalid OTP. Use 123456');
-          return;
+        if (widget.useBackendOtp) {
+          // Web/local flow: the backend issued and validates the OTP.
+          await widget.state.signupVerify(widget.phone, _code);
+          if (!mounted) return;
+
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => SetPasswordScreen(state: widget.state),
+            ),
+          );
+        } else {
+          final verificationId = _verificationId;
+          if (verificationId == null || verificationId.isEmpty) {
+            showToast(context, 'Verification session expired. Please request a new code.');
+            return;
+          }
+
+          final credential = PhoneAuthProvider.credential(
+            verificationId: verificationId,
+            smsCode: _code,
+          );
+          final userCredential = await FirebaseAuth.instance
+              .signInWithCredential(credential);
+          final idToken = await userCredential.user?.getIdToken(true);
+          if (idToken == null || idToken.isEmpty) {
+            throw Exception('Firebase did not return an ID token.');
+          }
+
+          await widget.state.firebaseSignup(idToken: idToken);
+          if (!mounted) return;
+
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => SetPasswordScreen(state: widget.state),
+            ),
+          );
         }
-
-        if (!mounted) return;
-
-        // No password step any more: after the mobile is verified the
-        // partner goes straight to document upload.
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => UploadDocsScreen(state: widget.state),
-          ),
-        );
-      } else {
-        // Login is by one-time code only.
+      } else if (widget.useBackendOtp) {
+        // Web/local flow: the backend issued and validates the login OTP and
+        // returns a real partner session.
         await widget.state.loginOtpVerify(widget.phone, _code);
         if (!mounted) return;
         Navigator.of(context).popUntil((route) => route.isFirst);
+      } else {
+        // Legacy offline login: the fixed demo code unlocks the app without a
+        // backend session.
+        if (_code != AppState.devOtpCode) {
+          HapticFeedback.lightImpact();
+          showToast(context, 'Invalid OTP. Use ${AppState.devOtpCode}');
+          return;
+        }
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      debugPrint('Firebase OTP verification failed: ${e.code} ${e.message}');
+      final message = e.code == 'invalid-verification-code'
+          ? 'The verification code is incorrect.'
+          : e.code == 'session-expired'
+              ? 'The verification code has expired. Please request a new one.'
+              : (e.message ?? 'Phone verification failed.');
+      showToast(context, message);
     } catch (e) {
-      HapticFeedback.lightImpact();
-      if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not verify the code. Try again.',
-        );
-      }
+      if (!mounted) return;
+      debugPrint('OTP verification/signup failed: $e');
+      showToast(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _resend() async {
-    if (_wait > 0) return;
+    if (_wait > 0 || _busy) return;
 
     HapticFeedback.selectionClick();
+    if (!_isSignup && !widget.useBackendOtp) {
+      // Keep the legacy offline login resend behaviour unchanged.
+      for (var i = 0; i < 6; i++) {
+        _controllers[i].text = AppState.devOtpCode[i];
+      }
+      setState(() {});
+      _startTimer();
+      showToast(context, 'Your demo OTP is ${AppState.devOtpCode}');
+      return;
+    }
 
-    if (!_isSignup && widget.onResend != null) {
-      // Login: ask the server for a fresh code.
+    if (widget.useBackendOtp) {
+      setState(() => _busy = true);
       try {
-        final res = await widget.onResend!();
-        final dev = res is Map ? (res['devCode']?.toString() ?? '') : '';
-        for (var i = 0; i < 6; i++) {
-          _controllers[i].text = i < dev.length ? dev[i] : '';
-        }
+        final code = await widget.onResend?.call();
         if (!mounted) return;
+        for (final controller in _controllers) {
+          controller.clear();
+        }
+        if (code != null && code.length == 6) {
+          for (var i = 0; i < 6; i++) {
+            _controllers[i].text = code[i];
+          }
+        }
         setState(() {});
         _startTimer();
-        showToast(context, 'A new code has been sent');
+        showToast(
+          context,
+          code != null && code.isNotEmpty
+              ? 'A new code was created: $code'
+              : 'A new verification code has been sent.',
+        );
       } catch (e) {
         if (mounted) {
-          showToast(
-            context,
-            e is ApiException ? e.message : 'Could not resend the code',
-          );
+          showToast(context, e.toString().replaceFirst('Exception: ', ''));
         }
+      } finally {
+        if (mounted) setState(() => _busy = false);
       }
       return;
     }
 
-    // Signup: local resend — no backend request.
-    for (var i = 0; i < 6; i++) {
-      _controllers[i].text = '123456'[i];
+    setState(() => _busy = true);
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: widget.phone,
+        timeout: const Duration(seconds: 60),
+        forceResendingToken: _resendToken,
+        verificationCompleted: (PhoneAuthCredential credential) {},
+        verificationFailed: (FirebaseAuthException error) {
+          if (mounted) showToast(context, error.message ?? 'Could not resend the code.');
+        },
+        codeSent: (String verificationId, int? resendToken) {
+          _verificationId = verificationId;
+          _resendToken = resendToken;
+          for (final controller in _controllers) {
+            controller.clear();
+          }
+          if (mounted) {
+            setState(() {});
+            _startTimer();
+            showToast(context, 'A new verification code has been sent.');
+          }
+        },
+        codeAutoRetrievalTimeout: (String verificationId) {
+          _verificationId = verificationId;
+        },
+      );
+    } on FirebaseAuthException catch (e) {
+      if (mounted) showToast(context, e.message ?? 'Could not resend the code.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-
-    setState(() {});
-    _startTimer();
-    showToast(context, 'Your demo OTP is 123456');
   }
 
   String get _masked {
     final digits = widget.phone.replaceAll(RegExp(r'\D'), '');
-    final last10 =
-        digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
-    if (last10.length < 10) return '+91 $last10';
-    return '+91 ${last10.substring(0, 2)}••• ••${last10.substring(8)}';
+    if (digits.length < 8) return widget.phone;
+    final visible = digits.substring(digits.length - 4);
+    final prefix = widget.phone.startsWith('+')
+        ? widget.phone.replaceAll(RegExp(r'\d'), '').isEmpty
+            ? ''
+            : widget.phone.substring(0, widget.phone.length - digits.length)
+        : '+';
+    return '$prefix••••••$visible';
   }
 
   @override
@@ -281,14 +372,14 @@ class _OtpScreenState extends State<OtpScreen> {
                 children: [
                   _OtpTopBar(
                     title: 'Verify mobile',
-                    stepLabel: _isSignup ? 'Step 2 of 4' : null,
+                    stepLabel: _isSignup ? 'Step 2 of 5' : null,
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   if (_isSignup)
                     const Padding(
                       padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                       child: _OtpStepProgressBar(
-                        totalSteps: 4,
+                        totalSteps: 5,
                         currentIndex: 1,
                       ),
                     ),
@@ -348,15 +439,18 @@ class _OtpScreenState extends State<OtpScreen> {
                               const SizedBox(height: 28),
                               _buildOtpRow(),
                               const SizedBox(height: 18),
-                              _buildDemoBanner(),
-                              const SizedBox(height: 16),
+                              if (widget.devCode != null &&
+                                  widget.devCode!.isNotEmpty) ...[
+                                _buildDemoBanner(widget.devCode!),
+                                const SizedBox(height: 16),
+                              ],
                               _buildResendCard(),
                               const SizedBox(height: 14),
                               InkWell(
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () => showToast(
                                   context,
-                                  'Call-based codes are coming soon. Use Resend for now.',
+                                  _isSignup ? 'Phone call verification is not available yet.' : 'Call-based codes are coming soon. Use Resend for now.',
                                 ),
                                 child: const Padding(
                                   padding: EdgeInsets.symmetric(
@@ -576,7 +670,7 @@ class _OtpScreenState extends State<OtpScreen> {
     );
   }
 
-  Widget _buildDemoBanner() {
+  Widget _buildDemoBanner(String code) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -584,18 +678,18 @@ class _OtpScreenState extends State<OtpScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFC4E7CE)),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          _OtpDesignAsset(
+          const _OtpDesignAsset(
             'assets/ui/check-green.svg',
             width: 16,
             height: 16,
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Demo OTP: 123456 · filled in for you',
-              style: TextStyle(
+              'Development OTP: $code · filled in for you',
+              style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
                 fontWeight: FontWeight.w500,

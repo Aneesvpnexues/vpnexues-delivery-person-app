@@ -131,14 +131,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           const BackBar(title: 'Notifications'),
           DTxt(
             'Mark all read',
-            x: 262,
-            y: 55,
+            x: 210,
+            y: 58,
             w: 130,
-            s: 13,
+            s: 12,
             wt: FontWeight.w700,
             lh: 18.2,
             c: _unread > 0 ? C.green : C.muted,
             align: TextAlign.right,
+            maxLines: 1,
             onTap: _unread > 0 ? _readAll : null,
           ),
           Positioned(

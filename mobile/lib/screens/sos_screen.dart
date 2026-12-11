@@ -1,11 +1,10 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
-import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -28,23 +27,84 @@ class _SosScreenState extends State<SosScreen> {
     ('Medical', 'medical'),
     ('Unsafe area', 'other'),
   ];
-  static const _relationships = ['parent', 'spouse', 'sibling', 'friend', 'relative', 'other'];
+  static const _relationships = [
+    'parent',
+    'spouse',
+    'sibling',
+    'friend',
+    'relative',
+    'other',
+  ];
 
   Timer? _holdTimer;
   double _hold = 0;
   String _incident = 'road_accident';
   List<Map<String, dynamic>> _contacts = [];
-  bool _loading = true;
-  bool _add = false;
   final _name = TextEditingController();
   final _phone = TextEditingController();
   String _relationship = 'parent';
   bool _saving = false;
+  String? _nameError;
+  String? _phoneError;
+
+  bool get _localMode =>
+      widget.state.isLocalizationTestMode || widget.state.api.isLocalSession;
 
   @override
   void initState() {
     super.initState();
     _loadContacts();
+  }
+
+  Future<void> _loadContacts() async {
+    if (_localMode) {
+      _contacts = widget.state.api.getLocalContacts();
+      return;
+    }
+    try {
+      final res = await widget.state.api.get('/v1/emergency-contacts');
+      if (!mounted) return;
+      setState(() => _contacts = mapList(res));
+    } catch (e) {
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not load emergency contacts',
+        );
+      }
+    }
+  }
+
+  static final _namePattern = RegExp(r"^[\p{L}\p{M} .'-]+$", unicode: true);
+  static final _letterPattern = RegExp(r'\p{L}', unicode: true);
+
+  String? _validateName(String value) {
+    final name = value.trim();
+    if (name.isEmpty) return 'Enter the contact name';
+    if (name.length < 2) return 'Name must be at least 2 characters';
+    if (!_namePattern.hasMatch(name) || !_letterPattern.hasMatch(name)) {
+      return 'Full name cannot contain numbers or special characters';
+    }
+    return null;
+  }
+
+  String _normalisePhone(String value) {
+    var digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 12 && digits.startsWith('91')) {
+      digits = digits.substring(2);
+    }
+    if (digits.length == 11 && digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    return digits;
+  }
+
+  String? _validatePhone(String value) {
+    final digits = _normalisePhone(value);
+    if (digits.length < 10 || digits.length > 15) {
+      return 'Enter a valid mobile number (10-15 digits)';
+    }
+    return null;
   }
 
   @override
@@ -53,19 +113,6 @@ class _SosScreenState extends State<SosScreen> {
     _name.dispose();
     _phone.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadContacts() async {
-    try {
-      final res = await widget.state.api.get('/v1/emergency-contacts');
-      if (!mounted) return;
-      setState(() {
-        _contacts = mapList(res);
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   void _holdStart() {
@@ -90,52 +137,233 @@ class _SosScreenState extends State<SosScreen> {
 
   Future<void> _raise(String kind, [String? details]) async {
     try {
-      await widget.state.api.post('/v1/sos', body: {'kind': kind, if (details != null) 'details': details});
+      final body = <String, dynamic>{'kind': kind};
+      if (details != null) body['details'] = details;
+      await widget.state.api.post('/v1/sos', body: body);
       if (!mounted) return;
       showToast(
         context,
-        kind == 'sos' ? 'SOS sent to the safety team. Stay where you are if it’s safe.' : 'Incident reported. The safety team will contact you.',
+        kind == 'sos'
+            ? 'SOS sent to the safety team. Stay where you are if it\'s safe.'
+            : 'Incident reported. The safety team will contact you.',
       );
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not send the alert');
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not send the alert',
+        );
+      }
     }
   }
 
-  Future<void> _saveContact() async {
-    final bad = Validators.name(_name.text, what: 'the contact’s name') ??
-        Validators.mobile(_phone.text);
-    if (bad != null) {
-      showToast(context, bad);
+  Future<void> _openAddContact() async {
+    if (_saving || _contacts.length >= 2) return;
+
+    _name.clear();
+    _phone.clear();
+    _relationship = 'parent';
+    _nameError = null;
+    _phoneError = null;
+    FocusScope.of(context).unfocus();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !_saving,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              title: const Text('Add emergency contact'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) {
+                        if (_nameError != null) {
+                          setDialogState(() => _nameError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Full name',
+                        hintText: 'Enter contact name',
+                        errorText: _nameError,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Relationship'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final relationship in _relationships)
+                          ChoiceChip(
+                            label: Text(
+                              relationship[0].toUpperCase() +
+                                  relationship.substring(1),
+                            ),
+                            selected: _relationship == relationship,
+                            onSelected: _saving
+                                ? null
+                                : (_) {
+                                    setDialogState(() {
+                                      _relationship = relationship;
+                                    });
+                                  },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      onChanged: (_) {
+                        if (_phoneError != null) {
+                          setDialogState(() => _phoneError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Mobile number',
+                        hintText: 'Enter phone number',
+                        errorText: _phoneError,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: _saving
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('CANCEL'),
+                ),
+                FilledButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _saveContact(dialogContext, setDialogState),
+                  child: Text(_saving ? 'SAVING…' : 'SAVE CONTACT'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _saveContact(
+    BuildContext dialogContext,
+    StateSetter setDialogState,
+  ) async {
+    if (_saving) return;
+
+    final name = _name.text.trim();
+    final nameError = _validateName(name);
+    final phoneError = _validatePhone(_phone.text);
+    final digits = _normalisePhone(_phone.text);
+
+    if (nameError != null || phoneError != null) {
+      setDialogState(() {
+        _nameError = nameError;
+        _phoneError = phoneError;
+      });
       return;
     }
-    setState(() => _saving = true);
+
+    setDialogState(() => _saving = true);
+
     try {
-      await widget.state.api.post('/v1/emergency-contacts', body: {
-        'name': _name.text.trim(),
-        'relationship': _relationship,
-        'phone': Validators.normalizeMobile(_phone.text),
-      });
+      Map<String, dynamic> saved;
+
+      if (_localMode) {
+        // Offline/test sessions keep the contact in memory only.
+        saved = {
+          'id':
+              'local-emergency-contact-${DateTime.now().microsecondsSinceEpoch}',
+          'name': name,
+          'relationship': _relationship,
+          'phone': digits,
+          'isPrimary': _contacts.isEmpty,
+        };
+      } else {
+        final res = await widget.state.api.post(
+          '/v1/emergency-contacts',
+          body: {
+            'name': name,
+            'relationship': _relationship,
+            'phone': digits,
+            'isPrimary': _contacts.isEmpty,
+          },
+        );
+        saved = res is Map
+            ? Map<String, dynamic>.from(res)
+            : {
+                'id':
+                    'emergency-contact-${DateTime.now().microsecondsSinceEpoch}',
+                'name': name,
+                'relationship': _relationship,
+                'phone': digits,
+                'isPrimary': _contacts.isEmpty,
+              };
+      }
+
       if (!mounted) return;
+      setState(() => _contacts = [..._contacts, saved]);
+      if (_localMode) {
+        await widget.state.api.saveLocalContacts(_contacts);
+        if (!mounted) return;
+      }
+
+      if (dialogContext.mounted) {
+        Navigator.of(dialogContext).pop();
+      }
+      _name.clear();
+      _phone.clear();
       showToast(context, 'Emergency contact saved');
-      setState(() {
-        _add = false;
-        _name.clear();
-        _phone.clear();
-      });
-      await _loadContacts();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save the contact');
+      if (!mounted) return;
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not save the emergency contact',
+      );
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (dialogContext.mounted) {
+        setDialogState(() => _saving = false);
+      } else {
+        _saving = false;
+      }
     }
   }
 
-  Future<void> _removeContact(Map<String, dynamic> c) async {
+  Future<void> _removeContact(Map<String, dynamic> contact) async {
+    final id = asString(contact['id']);
     try {
-      await widget.state.api.delete('/v1/emergency-contacts/${asString(c['id'])}');
-      await _loadContacts();
+      if (!_localMode && id.isNotEmpty) {
+        await widget.state.api.delete('/v1/emergency-contacts/$id');
+      }
+      if (!mounted) return;
+      setState(() {
+        _contacts.removeWhere((item) => item['id'] == contact['id']);
+      });
+      if (_localMode) {
+        await widget.state.api.saveLocalContacts(_contacts);
+        if (!mounted) return;
+      }
+      showToast(context, 'Emergency contact removed');
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not remove the contact');
+      if (!mounted) return;
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not remove the contact',
+      );
     }
   }
 
@@ -159,6 +387,16 @@ class _SosScreenState extends State<SosScreen> {
     final contacts = _contacts.take(2).toList();
 
     return DesignCanvas(
+      background: C.bg,
+      outerColor: const Color(0xFFFDE6E4),
+      outerDecoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFDE6E4), Color(0xFFF9F4F2), C.bg],
+          stops: [0, 0.45, 1],
+        ),
+      ),
       child: Stack(
         children: [
           const Positioned(
@@ -171,7 +409,11 @@ class _SosScreenState extends State<SosScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xFFFDE6E4), Color(0x99FDE6E4), Color(0x00FDE6E4)],
+                  colors: [
+                    Color(0xFFFDE6E4),
+                    Color(0x99FDE6E4),
+                    Color(0x00FDE6E4),
+                  ],
                   stops: [0, 0.45, 1],
                 ),
               ),
@@ -179,7 +421,15 @@ class _SosScreenState extends State<SosScreen> {
           ),
           BackBar(
             title: 'Safety & SOS',
-            right: Pill(x: 281, y: 52, w: 111, label: 'Cover active', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
+            right: Pill(
+              x: 281,
+              y: 52,
+              w: 120,
+              label: 'Cover active',
+              bg: pillOk.bg,
+              fg: pillOk.fg,
+              dot: pillOk.fg,
+            ),
           ),
           Positioned(
             left: 111,
@@ -189,11 +439,21 @@ class _SosScreenState extends State<SosScreen> {
             child: Transform.scale(
               scale: 1 + _hold * 0.12,
               child: const DecoratedBox(
-                decoration: BoxDecoration(shape: BoxShape.circle, color: Color(0x17E5484D)),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(0x17E5484D),
+                ),
               ),
             ),
           ),
-          DBox(x: 126, y: 127, w: 160, h: 160, r: 80, bg: const Color(0x26E5484D)),
+          DBox(
+            x: 126,
+            y: 127,
+            w: 160,
+            h: 160,
+            r: 80,
+            bg: const Color(0x26E5484D),
+          ),
           Positioned(
             left: 144,
             top: 140,
@@ -212,17 +472,39 @@ class _SosScreenState extends State<SosScreen> {
                     colors: [Color(0xFFE7393C), Color(0xFFB1171A)],
                   ),
                   shape: BoxShape.circle,
-                  boxShadow: const [BoxShadow(color: Color(0x59BE1E1E), offset: Offset(0, 16), blurRadius: 30)],
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x59BE1E1E),
+                      offset: Offset(0, 16),
+                      blurRadius: 30,
+                    ),
+                  ],
                 ),
                 alignment: Alignment.center,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('SOS',
-                        style: TextStyle(fontFamily: 'Inter', fontSize: 30, fontWeight: FontWeight.w700, color: Colors.white, height: 38 / 30)),
+                    const Text(
+                      'SOS',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        height: 38 / 30,
+                      ),
+                    ),
                     Text(
-                      _hold > 0 ? 'Sending in ${(3 - _hold * 3).ceil()}…' : 'Hold 3 seconds',
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white, height: 17 / 10.5),
+                      _hold > 0
+                          ? 'Sending in ${(3 - _hold * 3).ceil()}…'
+                          : 'Hold 3 seconds',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        height: 17 / 10.5,
+                      ),
                     ),
                   ],
                 ),
@@ -231,11 +513,11 @@ class _SosScreenState extends State<SosScreen> {
           ),
           const DTxt(
             'Holding sends your location to the VP Nexues safety team. For immediate danger, also call 112.',
-            x: 62,
-            y: 321,
-            w: 288,
-            s: 13.5,
-            lh: 20.5,
+            x: 56,
+            y: 319,
+            w: 300,
+            s: 13,
+            lh: 19,
             c: Color(0xFF7A1F1F),
             align: TextAlign.center,
           ),
@@ -245,7 +527,7 @@ class _SosScreenState extends State<SosScreen> {
               left: 20 + i * 127.5,
               top: 401,
               width: 117,
-              height: 95,
+              height: 98,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -253,7 +535,11 @@ class _SosScreenState extends State<SosScreen> {
                     case 0:
                       _dial('112');
                     case 1:
-                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupportScreen(state: widget.state)));
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SupportScreen(state: widget.state),
+                        ),
+                      );
                     case 2:
                       _raise('other', 'Shared live location from SOS screen');
                   }
@@ -273,17 +559,35 @@ class _SosScreenState extends State<SosScreen> {
                         height: 44,
                         child: Center(
                           child: Icon(
-                            [LucideIcons.phone, LucideIcons.shield, LucideIcons.navigation][i],
+                            [
+                              LucideIcons.phone,
+                              LucideIcons.shield,
+                              LucideIcons.navigation,
+                            ][i],
                             size: 19,
-                            color: [const Color(0xFFC92526), C.green, const Color(0xFF145B73)][i],
+                            color: [
+                              const Color(0xFFC92526),
+                              C.green,
+                              const Color(0xFF145B73),
+                            ][i],
                           ),
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        ['Call 112', 'Safety team', 'Share live\nlocation'][i],
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: C.ink, height: 15 / 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          ['Call 112', 'Safety team', 'Share live location'][i],
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: C.ink,
+                            height: 14 / 11.5,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -291,9 +595,32 @@ class _SosScreenState extends State<SosScreen> {
               ),
             ),
 
-          DBox(x: 20, y: 510, w: 372, h: 209, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Report an incident', x: 36, y: 525, s: 15, wt: FontWeight.w700, lh: 21),
-          const DTxt('Not an emergency? Tell us what happened.', x: 36, y: 548, s: 12, lh: 16.8, c: C.muted),
+          DBox(
+            x: 20,
+            y: 510,
+            w: 372,
+            h: 209,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          const DTxt(
+            'Report an incident',
+            x: 36,
+            y: 525,
+            s: 15,
+            wt: FontWeight.w700,
+            lh: 21,
+          ),
+          const DTxt(
+            'Not an emergency? Tell us what happened.',
+            x: 36,
+            y: 548,
+            s: 12,
+            lh: 16.8,
+            c: C.muted,
+          ),
           Positioned(
             left: 36,
             top: 571,
@@ -313,7 +640,9 @@ class _SosScreenState extends State<SosScreen> {
                         decoration: BoxDecoration(
                           color: _incident == item.$2 ? C.green : Colors.white,
                           borderRadius: BorderRadius.circular(20),
-                          border: _incident == item.$2 ? null : Border.all(color: C.line),
+                          border: _incident == item.$2
+                              ? null
+                              : Border.all(color: C.line),
                         ),
                         child: Text(
                           item.$1,
@@ -337,132 +666,216 @@ class _SosScreenState extends State<SosScreen> {
             h: 55,
             kind: BtnKind.outline,
             label: 'SEND REPORT',
-            onTap: () => _raise(_incident, _incidents.firstWhere((e) => e.$2 == _incident).$1),
+            onTap: () => _raise(
+              _incident,
+              _incidents.firstWhere((e) => e.$2 == _incident).$1,
+            ),
           ),
 
-          DBox(x: 20, y: 734, w: 372, h: 170, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('EMERGENCY CONTACTS', x: 36, y: 748, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
-          if (_contacts.length < 3 && !_loading)
-            DTxt('+ Add', x: 300, y: 750, w: 75, s: 13, wt: FontWeight.w700, lh: 18, c: C.green, align: TextAlign.right,
-                onTap: () => setState(() => _add = true)),
-          if (_loading)
-            const DTxt('Loading…', x: 36, y: 780, s: 12, c: C.muted)
-          else if (contacts.isEmpty) ...[
-            const DTxt('Add someone we should call if you’re in an accident.', x: 36, y: 780, w: 330, s: 13, lh: 19, c: C.muted),
-            Btn(x: 36, y: 826, w: 200, h: 44, fs: 12, icon: LucideIcons.plus, label: 'ADD CONTACT', onTap: () => setState(() => _add = true)),
-          ] else
-            for (var i = 0; i < contacts.length; i++) ...[
-              if (i > 0) DBox(x: 36, y: 822, w: 339, h: 1, bg: C.tint5),
-              Positioned(
-                left: 36,
-                top: 774 + i * 61,
-                width: 40,
-                height: 40,
-                child: Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: i.isOdd ? C.yellow : C.green, shape: BoxShape.circle),
-                  child: Text(
-                    initials(asString(contacts[i]['name'], 'C')),
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: i.isOdd ? C.ink : Colors.white,
-                    ),
-                  ),
-                ),
+          // Keep the complete card inside the visible mobile canvas.
+          // DesignCanvas reserves the last 30 design pixels as bottom slack,
+          // so the usable content area ends at Y=885 (not Y=915).
+          // The incident button ends at Y=714; this card starts at Y=724.
+          Positioned(
+            left: 20,
+            top: 724,
+            width: 372,
+            height: 150,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: C.line),
+                boxShadow: sh(8, 20, .04),
               ),
-              DTxt(
-                '${asString(contacts[i]['name'])} · ${asString(contacts[i]['relationship'])}',
-                x: 91,
-                y: 775 + i * 61,
-                w: 190,
-                s: 15,
-                wt: FontWeight.w700,
-                lh: 21,
-                maxLines: 1,
-              ),
-              DTxt(
-                _mask(asString(contacts[i]['phone'])),
-                x: 91,
-                y: 797 + i * 61,
-                s: 12,
-                lh: 16.8,
-                c: C.muted,
-                onTap: () => _dial(asString(contacts[i]['phone'])),
-              ),
-              Positioned(
-                left: 268,
-                top: 774 + i * 61,
-                width: 100,
-                height: 40,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (asBool(contacts[i]['isPrimary']))
-                      Pill(label: 'Primary', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg)
-                    else
-                      GestureDetector(
-                        onTap: () => _removeContact(contacts[i]),
-                        child: const Icon(LucideIcons.trash2, size: 17, color: C.muted),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-
-          if (_add)
-            Modal(
-              onClose: () => setState(() => _add = false),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Emergency contact',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
-                  const SizedBox(height: 12),
-                  Field(w: 324, h: 48, label: 'Name', controller: _name, placeholder: 'Full name'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                  Row(
                     children: [
-                      for (final r in _relationships)
-                        GestureDetector(
-                          onTap: () => setState(() => _relationship = r),
-                          child: IntrinsicWidth(
-                            child: Container(
-                              height: 36,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: _relationship == r ? C.green : Colors.white,
-                                borderRadius: BorderRadius.circular(18),
-                                border: _relationship == r ? null : Border.all(color: C.line),
+                      const Expanded(
+                        child: Text(
+                          'EMERGENCY CONTACTS',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                            color: C.accent,
+                          ),
+                        ),
+                      ),
+                      if (_contacts.length < 2)
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () => _openAddContact(),
+                            borderRadius: BorderRadius.circular(10),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
                               ),
-                              child: Text(
-                                r[0].toUpperCase() + r.substring(1),
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _relationship == r ? Colors.white : C.ink,
-                                ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    LucideIcons.plus,
+                                    size: 15,
+                                    color: C.green,
+                                  ),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Add',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.green,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Field(w: 324, h: 48, label: 'Mobile number', controller: _phone, keyboard: TextInputType.phone, placeholder: '10-digit number'),
-                  const SizedBox(height: 16),
-                  Btn(w: 324, h: 48, label: _saving ? 'SAVING…' : 'SAVE CONTACT', onTap: _saving ? null : _saveContact),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: contacts.isEmpty
+                        ? const SizedBox.expand(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: EdgeInsets.only(right: 12),
+                                child: Text(
+                                  'Add someone we should call if you\'re in an accident.',
+                                  maxLines: 2,
+                                  textAlign: TextAlign.left,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    height: 1.35,
+                                    color: C.muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : Column(
+                            children: [
+                              for (var i = 0; i < contacts.length; i++) ...[
+                                if (i > 0)
+                                  const Divider(
+                                    height: 1,
+                                    thickness: 1,
+                                    color: C.tint5,
+                                  ),
+                                SizedBox(
+                                  height: 43,
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 32,
+                                        height: 32,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: i.isOdd ? C.yellow : C.green,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Text(
+                                          initials(
+                                            asString(contacts[i]['name'], 'C'),
+                                          ),
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: i.isOdd
+                                                ? C.ink
+                                                : Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${asString(contacts[i]['name'])} · ${asString(contacts[i]['relationship'])}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: C.ink,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              _mask(
+                                                asString(contacts[i]['phone']),
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 11,
+                                                color: C.muted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      if (asBool(contacts[i]['isPrimary']))
+                                        Pill(
+                                          label: 'Primary',
+                                          bg: pillOk.bg,
+                                          fg: pillOk.fg,
+                                          dot: pillOk.fg,
+                                        )
+                                      else
+                                        IconButton(
+                                          tooltip: 'Remove contact',
+                                          onPressed: () =>
+                                              _removeContact(contacts[i]),
+                                          icon: const Icon(
+                                            LucideIcons.trash2,
+                                            size: 16,
+                                            color: C.muted,
+                                          ),
+                                          constraints: const BoxConstraints(
+                                            minWidth: 32,
+                                            minHeight: 32,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                  ),
                 ],
               ),
             ),
+          ),
         ],
       ),
     );
   }
 }
+
+
+

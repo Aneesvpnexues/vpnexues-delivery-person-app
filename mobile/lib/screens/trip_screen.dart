@@ -7,9 +7,14 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
+import 'sos_screen.dart';
 
 class TripScreen extends StatefulWidget {
-  const TripScreen({super.key, required this.state, required this.orderId});
+  const TripScreen({
+    super.key,
+    required this.state,
+    required this.orderId,
+  });
 
   final AppState state;
   final String orderId;
@@ -100,30 +105,32 @@ class _TripScreenState extends State<TripScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
-          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 54, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(icon: LucideIcons.arrowLeft, y: 54, onTap: () => Navigator.of(context).maybePop()),
           DBox(
             x: 95,
             y: 48,
             w: 297,
-            h: 58,
+            h: 66,
             r: 24,
             bg: const Color(0xFF073D2A),
             shadow: sh(10, 20, .2),
             onTap: () => _openMaps(o),
             child: Stack(
               children: [
-                const Positioned(left: 19, top: 20, child: Icon(LucideIcons.cornerUpRight, size: 18, color: Colors.white)),
-                Positioned(
+                const Positioned(left: 19, top: 24, child: Icon(LucideIcons.cornerUpRight, size: 18, color: Colors.white)),
+                const Positioned(
                   left: 46,
-                  top: 10,
-                  width: 240,
-                  child: const Text('Open turn-by-turn in Maps',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
+                  top: 12,
+                  width: 236,
+                  child: Text('Open turn-by-turn in Maps',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
                 ),
                 Positioned(
                   left: 46,
-                  top: 31,
-                  width: 240,
+                  top: 36,
+                  width: 236,
                   child: Text(
                     street,
                     maxLines: 1,
@@ -142,6 +149,13 @@ class _TripScreenState extends State<TripScreen> {
             r: 26,
             bg: const Color(0xFFC92526),
             shadow: sh(10, 20, .2),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SosScreen(state: widget.state),
+                ),
+              );
+            },
             child: const Center(
               child: Text('SOS',
                   style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
@@ -165,22 +179,17 @@ class _TripScreenState extends State<TripScreen> {
           DBox(
             x: 20,
             y: 514,
-            w: 130,
-            h: 54,
-            r: 27,
+            w: 150,
+            h: 44,
+            r: 22,
             bg: const Color(0xFFE0EFF3),
             border: Border.all(color: const Color(0xFFCFE3EA)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: const [
-                SizedBox(
-                  width: 7,
-                  height: 7,
-                  child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
-                ),
+                SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle))),
                 SizedBox(width: 7),
-                Text('Out for delivery',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
+                Flexible(child: Text('Out for delivery', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)))),
               ],
             ),
           ),
@@ -249,7 +258,7 @@ class _TripScreenState extends State<TripScreen> {
 
           DBox(
             x: 20,
-            y: 824,
+            y: 778,
             w: 372,
             h: 63,
             r: 32,
@@ -257,19 +266,19 @@ class _TripScreenState extends State<TripScreen> {
             border: Border.all(color: const Color(0xFFC5D9A4)),
           ),
           DTxt(
-            _busy ? 'MARKING ARRIVED…' : 'SWIPE – I’VE ARRIVED',
+            _busy ? 'MARKING ARRIVED...' : "SWIPE - I'VE ARRIVED",
             x: 84,
-            y: 845,
-            w: 300,
+            y: 799,
+            w: 290,
             s: 14,
             wt: FontWeight.w700,
             lh: 21,
             c: C.green.withValues(alpha: (1 - _dx / _max).clamp(0, 1)),
             align: TextAlign.center,
-          ),
-          Positioned(
+            maxLines: 1,
+          ),          Positioned(
             left: 27 + _dx,
-            top: 830,
+            top: 784,
             child: GestureDetector(
               onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(0, _max)),
               onHorizontalDragEnd: (_) {

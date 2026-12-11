@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -19,34 +21,74 @@ class MoneyTab extends StatefulWidget {
 
 class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
-  final Map<String, dynamic>? _summary = null;
   bool _loading = true;
   bool _withdraw = false;
+  Timer? _poll;
 
-  static const _periods = [('Today', 'today'), ('Weekly', 'week'), ('Monthly', 'month'), ('Yearly', 'year')];
+  static const _periods = [
+    ('Today', 'today'),
+    ('Yesterday', 'yesterday'),
+    ('Weekly', 'week'),
+    ('Monthly', 'month'),
+    ('Yearly', 'year'),
+  ];
   static const _hours = [7, 9, 11, 13, 15, 17, 19];
   static const _hourLabels = ['7a', '9a', '11a', '1p', '3p', '5p', '7p'];
 
   @override
   void initState() {
     super.initState();
+    widget.state.addListener(_onAppStateChanged);
     _load();
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
+  }
+
+  @override
+  void didUpdateWidget(covariant MoneyTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      oldWidget.state.removeListener(_onAppStateChanged);
+      widget.state.addListener(_onAppStateChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    widget.state.removeListener(_onAppStateChanged);
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load() async {
-    // Temporary dev mode: no server calls from splash to home screen.
-    setState(() => _loading = false);
+    await widget.state.refreshEarnings(range: _range);
+    if (mounted) setState(() => _loading = false);
   }
+
+  Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
 
   String get _tag {
     final now = DateTime.now();
+    final yesterday = now.subtract(const Duration(days: 1));
     return switch (_range) {
       'today' => 'TODAY · ${_wd(now.weekday)} ${now.day} ${_mon(now.month)}'.toUpperCase(),
+      'yesterday' => 'YESTERDAY · ${_wd(yesterday.weekday)} ${yesterday.day} ${_mon(yesterday.month)}'.toUpperCase(),
       'week' => 'THIS WEEK',
       'month' => '${_mon(now.month)} ${now.year}'.toUpperCase(),
       _ => 'YEAR ${now.year}',
     };
   }
+
+  String get _chartTitle => switch (_range) {
+        'today' => 'Today by hour',
+        'yesterday' => 'Yesterday by hour',
+        'week' => 'This week by hour',
+        'month' => 'This month by hour',
+        _ => 'This year by hour',
+      };
 
   static String _wd(int d) => const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][d - 1];
   static String _mon(int m) => const ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][m - 1];
@@ -62,14 +104,23 @@ class _MoneyTabState extends State<MoneyTab> {
         .map<double>((v) => total == 0 || v == 0 ? 0 : (v / total * 326).clamp(6, 326).toDouble())
         .toList();
     final rawHours = mapList(d?['byHour']);
-    final buckets = _hours.map((h) {
-      var sum = 0;
-      for (final x in rawHours) {
-        final hr = asInt(x['hour']);
-        if (hr >= h && hr < h + 2) sum += asInt(x['paise']);
+    final buckets = List<int>.filled(_hours.length, 0);
+    for (final x in rawHours) {
+      final hr = asInt(x['hour']);
+      final paise = asInt(x['paise']);
+      if (hr < _hours[1]) {
+        buckets[0] += paise;
+      } else if (hr >= _hours.last) {
+        buckets[buckets.length - 1] += paise;
+      } else {
+        for (var i = 1; i < _hours.length - 1; i++) {
+          if (hr >= _hours[i] && hr < _hours[i] + 2) {
+            buckets[i] += paise;
+            break;
+          }
+        }
       }
-      return sum;
-    }).toList();
+    }
     final peak = buckets.fold<int>(1, (a, b) => b > a ? b : a);
     final hot = buckets.indexOf(buckets.reduce((a, b) => b > a ? b : a));
     final deliveries = asInt(d?['deliveries']);
@@ -90,9 +141,9 @@ class _MoneyTabState extends State<MoneyTab> {
           DBox(x: 20, y: 102, w: 372, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
           AnimatedPositioned(
             duration: const Duration(milliseconds: 200),
-            left: 24 + _periods.indexWhere((p) => p.$2 == _range) * 91,
+            left: 24 + _periods.indexWhere((p) => p.$2 == _range) * (364 / _periods.length),
             top: 106,
-            width: 91,
+            width: 364 / _periods.length,
             height: 48,
             child: Container(
               decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(24), boxShadow: sh(6, 10, .12)),
@@ -100,9 +151,9 @@ class _MoneyTabState extends State<MoneyTab> {
           ),
           for (var i = 0; i < _periods.length; i++)
             Positioned(
-              left: 24 + i * 91,
+              left: 24 + i * (364 / _periods.length),
               top: 106,
-              width: 91,
+              width: 364 / _periods.length,
               height: 48,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -113,9 +164,11 @@ class _MoneyTabState extends State<MoneyTab> {
                 child: Center(
                   child: Text(
                     _periods[i].$1,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'Inter',
-                      fontSize: 13,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: _periods[i].$2 == _range ? Colors.white : C.muted,
                     ),
@@ -168,7 +221,7 @@ class _MoneyTabState extends State<MoneyTab> {
             ),
 
           DBox(x: 20, y: 391, w: 372, h: 167, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Today by hour', x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
+          DTxt(_chartTitle, x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
           const DTxt('7 AM – 9 PM', x: 255, y: 410, w: 120, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
           for (var i = 0; i < buckets.length; i++) ...[
             Positioned(

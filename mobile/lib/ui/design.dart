@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../l10n/generated/app_localizations.dart';
+
 const double kDesignW = 412;
 const double kDesignH = 915;
 const double kBottomSlack = 30;
@@ -44,53 +46,90 @@ List<BoxShadow> sh(double y, double blur, double opacity, [double x = 0]) => [
 
 /// 412x915 design canvas, uniformly scaled and centred like the original Phone.tsx.
 class DesignCanvas extends StatelessWidget {
-  const DesignCanvas({super.key, required this.child, this.background});
+  const DesignCanvas({super.key, required this.child, this.background, this.outerColor, this.outerDecoration});
 
   final Widget child;
   final Color? background;
+  /// Color painted behind the centred canvas (letterbox area). Defaults to [background].
+  final Color? outerColor;
+  /// Optional decoration painted behind the centred canvas (overrides [outerColor]).
+  final Decoration? outerDecoration;
 
   @override
   Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    // Neutralise OS text scaling inside the fixed design canvas (the canvas is
+    // already scaled by FittedBox). Clamp to 1.0-1.1 so Large-font users don't
+    // break the layout while still allowing a tiny accessibility bump.
+    final clampedTextScaler = TextScaler.linear(mq.textScaler.scale(1.0).clamp(1.0, 1.1));
     return LayoutBuilder(builder: (context, c) {
       final desk = c.maxWidth > 600;
+      // Reserve system insets (status bar, 3-button nav / gesture bar) so no
+      // bottom-anchored button or nav is hidden behind system UI.
+      // Ignore keyboard viewInsets for canvas sizing so the fixed canvas stays
+      // the same size when the keyboard opens (keyboard overlays instead).
+      final safe = mq.padding;
+      final bottomInset = safe.bottom;
+      final topInset = safe.top;
+      final availW = c.maxWidth;
+      final availH = math.max(0.0, c.maxHeight - topInset - bottomInset);
       final s = desk
           ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
-          : math.min(c.maxWidth / kDesignW, c.maxHeight / (kDesignH - kBottomSlack));
+          : math.min(availW / kDesignW, availH / kDesignH);
       final w = kDesignW * s;
       final h = kDesignH * s;
       final left = (c.maxWidth - w) / 2;
       final top = desk
           ? math.max(0.0, (c.maxHeight - h) / 2)
-          : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
-      final bg = background ?? C.bg;
+          : topInset + math.max(0.0, (availH - h) / 2);
+      final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
+      final outer = outerColor ?? bg;
       return ColoredBox(
-        color: desk ? const Color(0xFFE9ECE4) : bg,
-        child: Stack(
-          children: [
-            Positioned(
-              left: left,
-              top: top,
-              width: w,
-              height: h,
-              child: FittedBox(
-                fit: BoxFit.fill,
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: kDesignW,
-                  height: kDesignH,
-                  // Every screen sits inside a Scaffold so that toasts
-                  // (ScaffoldMessenger), Material-dependent widgets and
-                  // keyboard presentation always have a host, while the
-                  // canvas keeps its fixed 412x915 design geometry.
-                  child: Scaffold(
-                    backgroundColor: bg,
-                    resizeToAvoidBottomInset: false,
-                    body: ColoredBox(color: bg, child: child),
+        // Fill the whole screen with the canvas background so fixed 412x915
+        // screens (with their own top/bottom bands) don't reveal side strips.
+        color: outer,
+        child: SizedBox.expand(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: outerDecoration != null
+                    ? DecoratedBox(decoration: outerDecoration!)
+                    : ColoredBox(color: outer),
+              ),
+              Positioned(
+                left: left,
+                top: top,
+                width: w,
+                height: h,
+                child: MediaQuery(
+                  data: mq.copyWith(
+                    textScaler: clampedTextScaler,
+                    // Prevent nested scaffolds from double-applying padding.
+                    padding: EdgeInsets.zero,
+                    viewPadding: EdgeInsets.zero,
+                    viewInsets: EdgeInsets.zero,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.fill,
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: kDesignW,
+                      height: kDesignH,
+                      // Every screen sits inside a Scaffold so that toasts
+                      // (ScaffoldMessenger), Material-dependent widgets and
+                      // keyboard presentation always have a host, while the
+                      // canvas keeps its fixed 412x915 design geometry.
+                      child: Scaffold(
+                        backgroundColor: bg,
+                        resizeToAvoidBottomInset: false,
+                        body: ColoredBox(color: bg, child: child),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     });
@@ -164,7 +203,7 @@ class DTxt extends StatelessWidget {
     this.w = 372,
     this.s = 13,
     this.wt = FontWeight.w400,
-    this.c = C.ink,
+    this.c,
     this.lh,
     this.align = TextAlign.left,
     this.ls,
@@ -179,7 +218,7 @@ class DTxt extends StatelessWidget {
   final double w;
   final double s;
   final FontWeight wt;
-  final Color c;
+  final Color? c;
   final double? lh;
   final TextAlign align;
   final double? ls;
@@ -189,6 +228,28 @@ class DTxt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: s,
+      fontWeight: wt,
+      color: c ?? Theme.of(context).colorScheme.onSurface,
+      height: lh == null ? 1.35 : lh! / s,
+      letterSpacing: ls,
+    );
+    // Short single-line labels (buttons/chips/headings) should shrink to fit
+    // their fixed box instead of being cut with "...". Longer text wraps.
+    final singleLine = maxLines == 1;
+    final fits = singleLine && (overflow == null || overflow == TextOverflow.ellipsis);
+    final body = Text(
+      text,
+      textAlign: align,
+      maxLines: maxLines,
+      // Wrap long text instead of cutting it with "..."; callers can still
+      // opt into ellipsis/clip explicitly.
+      overflow: overflow ?? (singleLine ? TextOverflow.ellipsis : TextOverflow.visible),
+      softWrap: !singleLine,
+      style: style,
+    );
     return Positioned(
       left: x,
       top: y,
@@ -196,20 +257,23 @@ class DTxt extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Text(
-          text,
-          textAlign: align,
-          maxLines: maxLines,
-          overflow: overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),
-          style: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: s,
-            fontWeight: wt,
-            color: c,
-            height: lh == null ? 1.35 : lh! / s,
-            letterSpacing: ls,
-          ),
-        ),
+        child: fits
+            ? FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: switch (align) {
+                  TextAlign.right || TextAlign.end => Alignment.centerRight,
+                  TextAlign.center => Alignment.center,
+                  _ => Alignment.centerLeft,
+                },
+                child: Text(
+                  text,
+                  textAlign: align,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: style,
+                ),
+              )
+            : body,
       ),
     );
   }
@@ -353,6 +417,10 @@ class BackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Tolerate contexts without an AppLocalizations ancestor (e.g. standalone
+    // widgets/tests); fall back to a plain "Step X of 5" label.
+    final AppLocalizations? l =
+        Localizations.of<AppLocalizations>(context, AppLocalizations);
     return Stack(
       children: [
         Positioned(
@@ -374,7 +442,7 @@ class BackBar extends StatelessWidget {
         if (title != null)
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
-          DTxt('Step $step of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
         if (right != null) right!,
       ],
     );
@@ -398,12 +466,12 @@ class RoundBtn extends StatelessWidget {
       w: 48,
       h: 48,
       r: 24,
-      bg: Colors.white,
+      bg: Theme.of(context).colorScheme.surface,
       shadow: sh(4, 12, .05),
       onTap: onTap,
       child: Stack(
         children: [
-          Positioned(left: 14, top: 14, child: Icon(icon, size: 20, color: C.green)),
+          Positioned(left: 14, top: 14, child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary)),
           if (dot)
             Positioned(
               left: 29,
@@ -454,11 +522,15 @@ class Pill extends StatelessWidget {
           Container(width: 7, height: 7, decoration: BoxDecoration(color: dot ?? fg, shape: BoxShape.circle)),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w700, color: fg, height: 15.4 / 11),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w700, color: fg, height: 15.4 / 11),
+              ),
             ),
           ),
         ],
@@ -546,6 +618,8 @@ class PrimaryButton extends StatelessWidget {
     this.bg = C.green,
     this.color = Colors.white,
     this.height = 56,
+    this.loading = false,
+    this.disabled = false,
   });
 
   final double x;
@@ -556,9 +630,12 @@ class PrimaryButton extends StatelessWidget {
   final Color bg;
   final Color color;
   final double height;
+  final bool loading;
+  final bool disabled;
 
   @override
   Widget build(BuildContext context) {
+    final blocked = disabled || loading || onTap == null;
     return Positioned(
       left: x,
       top: y,
@@ -566,17 +643,28 @@ class PrimaryButton extends StatelessWidget {
       height: height,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(height / 2),
-            boxShadow: sh(10, 18, .18),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: color, letterSpacing: .2),
+        onTap: blocked ? null : onTap,
+        child: Opacity(
+          opacity: blocked && !loading ? 0.6 : 1,
+          child: Container(
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(height / 2),
+              boxShadow: sh(10, 18, .18),
+            ),
+            alignment: Alignment.center,
+            child: loading
+                ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: color))
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: color, letterSpacing: .2),
+                    ),
+                  ),
           ),
         ),
       ),
@@ -585,14 +673,17 @@ class PrimaryButton extends StatelessWidget {
 }
 
 class OutlineButton extends StatelessWidget {
-  const OutlineButton({super.key, required this.y, required this.label, this.onTap});
+  const OutlineButton({super.key, required this.y, required this.label, this.onTap, this.loading = false, this.disabled = false});
 
   final double y;
   final String label;
   final VoidCallback? onTap;
+  final bool loading;
+  final bool disabled;
 
   @override
   Widget build(BuildContext context) {
+    final blocked = disabled || loading || onTap == null;
     return Positioned(
       left: 20,
       top: y,
@@ -600,17 +691,28 @@ class OutlineButton extends StatelessWidget {
       height: 56,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: C.green, width: 2),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: C.green),
+        onTap: blocked ? null : onTap,
+        child: Opacity(
+          opacity: blocked && !loading ? 0.6 : 1,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2),
+            ),
+            alignment: Alignment.center,
+            child: loading
+                ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Theme.of(context).colorScheme.primary))
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+                    ),
+                  ),
           ),
         ),
       ),
@@ -621,7 +723,7 @@ class OutlineButton extends StatelessWidget {
 enum BtnKind { primary, outline, yellow, muted, danger }
 
 class Btn extends StatelessWidget {
-  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon});
+  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon, this.loading = false, this.disabled = false});
 
   final double x;
   final double? y;
@@ -632,6 +734,8 @@ class Btn extends StatelessWidget {
   final BtnKind kind;
   final double fs;
   final IconData? icon;
+  final bool loading;
+  final bool disabled;
 
   @override
   Widget build(BuildContext context) {
@@ -642,27 +746,35 @@ class Btn extends StatelessWidget {
       BtnKind.muted => (const Color(0xFFE3EBDE), const Color(0xFF405947), null, null),
       BtnKind.danger => (C.danger, Colors.white, null, sh(10, 18, .2)),
     };
+    final blocked = disabled || loading || onTap == null;
     final body = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        width: w,
-        height: h,
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(h / 2), border: border, boxShadow: shadow),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontFamily: 'Inter', fontSize: fs, fontWeight: FontWeight.w700, color: fg),
-              ),
-            ),
-          ],
+      onTap: blocked ? null : onTap,
+      child: Opacity(
+        opacity: blocked && !loading ? 0.6 : 1,
+        child: Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(h / 2), border: border, boxShadow: shadow),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (loading)
+                SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: fg))
+              else ...[
+                if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontFamily: 'Inter', fontSize: fs, fontWeight: FontWeight.w700, color: fg),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -712,20 +824,20 @@ class Field extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (label != null) ...[
-          Text(label!, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: C.ink, height: 18.2 / 13)),
+          Text(label!, style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface, height: 18.2 / 13)),
           const SizedBox(height: 8),
         ],
         Container(
           height: h,
           padding: const EdgeInsets.symmetric(horizontal: 17),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: ok ? const Color(0xFF81C895) : C.line),
+            border: Border.all(color: ok ? const Color(0xFF81C895) : Theme.of(context).dividerColor),
           ),
           child: Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 18, color: C.muted), const SizedBox(width: 11)],
+              if (icon != null) ...[Icon(icon, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant), const SizedBox(width: 11)],
               Expanded(
                 child: TextField(
                   controller: controller,
@@ -733,8 +845,8 @@ class Field extends StatelessWidget {
                   onTap: onTap,
                   obscureText: obscure,
                   keyboardType: keyboard,
-                  cursorColor: C.green,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
+                  cursorColor: Theme.of(context).colorScheme.primary,
+                  style: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
                   decoration: InputDecoration(
                     isDense: true,
                     filled: false,
@@ -774,8 +886,22 @@ class BottomNav extends StatelessWidget {
     ('profile', 'Profile', LucideIcons.user),
   ];
 
+  static String _label(AppLocalizations l, String key) {
+    switch (key) {
+      case 'orders':
+        return l.navOrders;
+      case 'earnings':
+        return l.navEarnings;
+      case 'profile':
+        return l.navProfile;
+      default:
+        return l.navHome;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return DBox(
       x: 20,
       y: 816,
@@ -805,13 +931,21 @@ class BottomNav extends StatelessWidget {
                     children: [
                       Icon(tabs[i].$3, size: 20, color: tabs[i].$1 == active ? C.yellow : const Color(0xFFCEE3D0)),
                       const SizedBox(height: 4),
-                      Text(
-                        tabs[i].$2,
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: tabs[i].$1 == active ? C.yellow : const Color(0xFFCEE3D0),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _label(l, tabs[i].$1),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: tabs[i].$1 == active ? C.yellow : const Color(0xFFCEE3D0),
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -832,9 +966,10 @@ class Steps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Stack(
       children: [
-        DTxt('Step $step of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+        DTxt(l.stepOf5(step), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
         for (var i = 0; i < 5; i++)
           DBox(
             x: 20 + i * 76.0,
@@ -870,7 +1005,7 @@ class Modal extends StatelessWidget {
               width: w,
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(28),
                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 60, offset: const Offset(0, 24))],
               ),
@@ -894,9 +1029,10 @@ void showToast(BuildContext context, String message) {
           message,
           style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
         ),
-        backgroundColor: C.green,
+        backgroundColor: Theme.of(context).colorScheme.primary,
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        // Keep toasts above bottom nav / primary action buttons.
+        margin: const EdgeInsets.fromLTRB(20, 0, 20, 120),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         duration: const Duration(seconds: 3),
       ),
