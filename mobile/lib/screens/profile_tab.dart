@@ -26,17 +26,28 @@ class ProfileTab extends StatefulWidget {
   State<ProfileTab> createState() => _ProfileTabState();
 }
 
-class _ProfileTabState extends State<ProfileTab> {
+class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateMixin {
   List _methods = [];
   Map<String, dynamic>? _vehicle;
   int _missing = 0;
   int _expiring = 0;
   bool _out = false;
+  late final AnimationController _enterCtrl;
 
   @override
   void initState() {
     super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..forward();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _enterCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -121,184 +132,144 @@ class _ProfileTabState extends State<ProfileTab> {
       body: Stack(
         children: [
           Positioned.fill(
-  child: SingleChildScrollView(
-    physics: const ClampingScrollPhysics(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(
-                    l: l,
-                    me: me,
-                    kycStatus: kycStatus,
-                    kycColor: kycColor,
-                    location: hub.isNotEmpty ? hub : city,
-                    stats: stats,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 120),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _SectionLabel(l.secAccount),
-                        const SizedBox(height: 10),
-                        _MenuCard(
-                          rows: [
-                            _MenuRow(
-                              icon: LucideIcons.user,
-                              title: l.personalInfoTitle,
-                              onTap: () => _push(
-                                PersonalInfoScreen(state: widget.state),
-                              ),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.fileText,
-                              title: l.documentsTitle,
-                              right: _missing > 0
-                                  ? _pill(l.docsToUpload(_missing))
-                                  : _expiring > 0
-                                      ? _pill(l.docsExpiring(_expiring))
-                                      : null,
-                              onTap: () => _push(DocsScreen(state: widget.state)),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.landmark,
-                              title: l.bankTitle,
-                              value: methodText,
-                              onTap: () => _push(BankScreen(state: widget.state)),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.bike,
-                              title: l.vehicleTitle,
-                              value: _vehicle == null
-                                  ? l.notAdded
-                                  : asString(
-                                      _vehicle!['registrationNumber'],
-                                      l.notAdded,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(
+                  l: l,
+                  me: me,
+                  kycStatus: kycStatus,
+                  kycColor: kycColor,
+                  location: hub.isNotEmpty ? hub : city,
+                  stats: stats,
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 22, 20, 120),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          StaggerFadeSlide(
+                            animation: _enterCtrl,
+                            tier: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _SectionLabel(l.secAccount),
+                                const SizedBox(height: 10),
+                                _MenuCard(
+                                  rows: [
+                                    _MenuRow(
+                                      icon: LucideIcons.user,
+                                      title: l.personalInfoTitle,
+                                      onTap: () => _push(
+                                        PersonalInfoScreen(state: widget.state),
+                                      ),
                                     ),
-                              onTap: () =>
-                                  _push(VehicleScreen(state: widget.state)),
+                                    _MenuRow(
+                                      icon: LucideIcons.fileText,
+                                      title: l.documentsTitle,
+                                      right: _missing > 0
+                                          ? _pill(l.docsToUpload(_missing))
+                                          : _expiring > 0
+                                              ? _pill(l.docsExpiring(_expiring))
+                                              : null,
+                                      onTap: () => _push(DocsScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.landmark,
+                                      title: l.bankTitle,
+                                      value: methodText,
+                                      onTap: () => _push(BankScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.bike,
+                                      title: l.vehicleTitle,
+                                      value: _vehicle == null
+                                          ? l.notAdded
+                                          : asString(
+                                              _vehicle!['registrationNumber'],
+                                              l.notAdded,
+                                            ),
+                                      onTap: () =>
+                                          _push(VehicleScreen(state: widget.state)),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        _SectionLabel(l.secAppSupport),
-                        const SizedBox(height: 10),
-                        _MenuCard(
-                          rows: [
-                            _MenuRow(
-                              icon: LucideIcons.globe,
-                              title: l.languageTitle,
-                              value: () {
-  final lang = asString(me['language'], 'en').trim();
-  if (lang.isEmpty) return 'Eng';
+                          ),
+                          const SizedBox(height: 24),
+                          StaggerFadeSlide(
+                            animation: _enterCtrl,
+                            tier: 2,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _SectionLabel(l.secAppSupport),
+                                const SizedBox(height: 10),
+                                _MenuCard(
+                                  rows: [
+                                    _MenuRow(
+                                      icon: LucideIcons.globe,
+                                      title: l.languageTitle,
+                                      value: () {
+                                        final lang = asString(me['language'], 'en').trim();
+                                        if (lang.isEmpty) return 'Eng';
 
-  final short = lang.length > 3 ? lang.substring(0, 3) : lang;
-  final formatted =
-      short[0].toUpperCase() + short.substring(1).toLowerCase();
+                                        final short = lang.length > 3 ? lang.substring(0, 3) : lang;
+                                        final formatted =
+                                            short[0].toUpperCase() + short.substring(1).toLowerCase();
 
-  return formatted == 'En' ? 'Eng' : formatted;
-}(),
-                              onTap: () =>
-                                  _push(LanguageScreen(state: widget.state)),
+                                        return formatted == 'En' ? 'Eng' : formatted;
+                                      }(),
+                                      onTap: () =>
+                                          _push(LanguageScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.messageCircle,
+                                      title: l.helpSupport,
+                                      onTap: () =>
+                                          _push(SupportScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.alertTriangle,
+                                      tileBg: const Color(0xFFFDE0DD),
+                                      iconColor: const Color(0xFFC92526),
+                                      title: l.sosContacts,
+                                      onTap: () => _push(SosScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.info,
+                                      title: l.aboutApp,
+                                      onTap: () => _push(AboutScreen(state: widget.state)),
+                                    ),
+                                    _MenuRow(
+                                      icon: LucideIcons.logOut,
+                                      tileBg: const Color(0xFFFDE0DD),
+                                      iconColor: const Color(0xFFC92526),
+                                      title: l.logoutRow,
+                                      onTap: () => setState(() => _out = true),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                            _MenuRow(
-                              icon: LucideIcons.messageCircle,
-                              title: l.helpSupport,
-                              onTap: () =>
-                                  _push(SupportScreen(state: widget.state)),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.alertTriangle,
-                              tileBg: const Color(0xFFFDE0DD),
-                              iconColor: const Color(0xFFC92526),
-                              title: l.sosContacts,
-                              onTap: () => _push(SosScreen(state: widget.state)),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.info,
-                              title: l.aboutApp,
-                              onTap: () => _push(AboutScreen(state: widget.state)),
-                            ),
-                            _MenuRow(
-                              icon: LucideIcons.logOut,
-                              tileBg: const Color(0xFFFDE0DD),
-                              iconColor: const Color(0xFFC92526),
-                              title: l.logoutRow,
-                              onTap: () => setState(() => _out = true),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
 
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 16 + MediaQuery.of(context).padding.bottom,
-            child: Container(
-              height: 68,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: C.green,
-                borderRadius: BorderRadius.circular(26),
-                boxShadow: sh(12, 24, .2),
-              ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < BottomNav.tabs.length; i++)
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => widget.onOpenTab(i),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: BottomNav.tabs[i].$1 == 'profile'
-                                ? const Color(0xFF246849)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                BottomNav.tabs[i].$3,
-                                size: 20,
-                                color: BottomNav.tabs[i].$1 == 'profile'
-                                    ? C.yellow
-                                    : const Color(0xFFCEE3D0),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                [
-                                  l.navHome,
-                                  l.navOrders,
-                                  l.navEarnings,
-                                  l.navProfile,
-                                ][i],
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: BottomNav.tabs[i].$1 == 'profile'
-                                      ? C.yellow
-                                      : const Color(0xFFCEE3D0),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+          BottomNav(
+            active: 'profile',
+            onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 3),
           ),
 
           if (_out)
@@ -364,6 +335,8 @@ class _ProfileTabState extends State<ProfileTab> {
     required String location,
     required List<(String, String)> stats,
   }) {
+    const statIcons = [LucideIcons.star, LucideIcons.packageCheck, LucideIcons.calendar];
+
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(bottom: Radius.circular(36)),
       child: Container(
@@ -372,11 +345,26 @@ class _ProfileTabState extends State<ProfileTab> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF083F2A), Color(0xFF1F7945)],
+            colors: [Color(0xFF063A2A), Color(0xFF135837), Color(0xFF1F7945)],
+            stops: [0.0, 0.52, 1.0],
           ),
         ),
         child: Stack(
           children: [
+            Positioned(
+              right: -36,
+              top: -36,
+              child: Container(
+                width: 170,
+                height: 170,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [C.lime.withValues(alpha: 0.18), C.lime.withValues(alpha: 0.0)],
+                  ),
+                ),
+              ),
+            ),
             Positioned(
               right: 15,
               top: 30,
@@ -386,14 +374,19 @@ class _ProfileTabState extends State<ProfileTab> {
                 angle: 25 * math.pi / 180,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: const Color(0x3878B43C),
+                    color: const Color(0x2878B43C),
                     borderRadius: BorderRadius.circular(65),
                   ),
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 50, 20, 24),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                math.max(50.0, MediaQuery.of(context).padding.top + 14),
+                20,
+                24,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -404,27 +397,26 @@ class _ProfileTabState extends State<ProfileTab> {
                         l.profileTitle,
                         style: const TextStyle(
                           fontFamily: 'Inter',
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
                           color: Colors.white,
-                          height: 28 / 20,
+                          height: 28 / 21,
                         ),
                       ),
-                      Material(
-                        color: const Color(0x24FFFFFF),
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () =>
-                              _push(SettingsScreen(state: widget.state)),
-                          child: const SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: Icon(
-                              LucideIcons.settings,
-                              size: 18,
-                              color: Colors.white,
-                            ),
+                      BouncyTap(
+                        onTap: () => _push(SettingsScreen(state: widget.state)),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                          ),
+                          child: const Icon(
+                            LucideIcons.settings,
+                            size: 18,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -454,9 +446,16 @@ class _ProfileTabState extends State<ProfileTab> {
                                   ],
                                 ),
                                 border: Border.all(
-                                  color: const Color(0xFF9CC42C),
-                                  width: 3,
+                                  color: const Color(0xFFDFEE91).withValues(alpha: 0.8),
+                                  width: 2.5,
                                 ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.2),
+                                    offset: const Offset(0, 8),
+                                    blurRadius: 16,
+                                  ),
+                                ],
                               ),
                               alignment: Alignment.center,
                               child: Text(
@@ -464,7 +463,7 @@ class _ProfileTabState extends State<ProfileTab> {
                                 style: const TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 22,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w800,
                                   color: Colors.white,
                                 ),
                               ),
@@ -538,53 +537,66 @@ class _ProfileTabState extends State<ProfileTab> {
                     ],
                   ),
                   const SizedBox(height: 22),
-                  Row(
-                    children: [
-                      for (var i = 0; i < stats.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            height: 68,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: const Color(0x1FFFFFFF),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: const Color(0x18FFFFFF),
+                  StaggerFadeSlide(
+                    animation: _enterCtrl,
+                    tier: 0,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < stats.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          Expanded(
+                            child: Container(
+                              height: 70,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.15),
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(statIcons[i], size: 13, color: const Color(0xFFDFEE91)),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          stats[i].$1,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    stats[i].$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: Color(0xFFDFEEE0),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  stats[i].$1,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  stats[i].$2,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: Color(0xFFDFEEE0),
-                                  ),
-                                ),
-                              ],
-                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -788,11 +800,16 @@ class _MenuCard extends StatelessWidget {
                       child: Row(
                         children: [
                           Container(
-                            width: 38,
-                            height: 38,
+                            width: 40,
+                            height: 40,
                             decoration: BoxDecoration(
                               color: rows[i].tileBg ?? const Color(0xFFEEF5DB),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(13),
+                              border: Border.all(
+                                color: rows[i].tileBg == null
+                                    ? const Color(0xFFD9E8BE)
+                                    : const Color(0xFFF3C4BE),
+                              ),
                             ),
                             alignment: Alignment.center,
                             child: Icon(

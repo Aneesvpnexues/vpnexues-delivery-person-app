@@ -21,14 +21,25 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProviderStateMixin {
   Map<String, dynamic>? _s;
   bool _loading = true;
+  late final AnimationController _enterCtrl;
 
   @override
   void initState() {
     super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..forward();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _enterCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -143,175 +154,236 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Deliveries
-                  _SectionLabel(l.secDeliveries),
-                  const SizedBox(height: 10),
-                  _SettingsCard(
-                    rows: [
-                      _SettingRow(
-                        icon: LucideIcons.zap,
-                        title: l.autoAcceptTitle,
-                        sub: l.autoAcceptSub,
-                        right: toggle('autoAcceptNearby'),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.mapPin,
-                        title: l.zoneTitle,
-                        sub: city.isEmpty
-                            ? '$hub · $km km'
-                            : '$city · $hub · $km km',
-                        right: const Icon(
-                          LucideIcons.chevronRight,
-                          size: 16,
-                          color: Color(0xFF8A988F),
+                  StaggerFadeSlide(
+                    animation: _enterCtrl,
+                    tier: 0,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SectionLabel(l.secDeliveries),
+                        const SizedBox(height: 10),
+                        _SettingsCard(
+                          rows: [
+                            _SettingRow(
+                              icon: LucideIcons.zap,
+                              title: l.autoAcceptTitle,
+                              sub: l.autoAcceptSub,
+                              right: toggle('autoAcceptNearby'),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.mapPin,
+                              title: l.zoneTitle,
+                              sub: city.isEmpty
+                                  ? '$hub · $km km'
+                                  : '$city · $hub · $km km',
+                              right: const Icon(
+                                LucideIcons.chevronRight,
+                                size: 16,
+                                color: Color(0xFF8A988F),
+                              ),
+                              onTap: () =>
+                                  _pushAndRefresh(ZoneScreen(state: widget.state)),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.navigation,
+                              title: l.navTitle,
+                              sub: navApp == 'in_app'
+                                  ? l.navInApp
+                                  : l.navGoogleMaps,
+                              right: ToggleSwitch(
+                                on: navApp != 'in_app',
+                                onColor: C.green,
+                                onChanged: (v) => _update(
+                                  'navigationApp',
+                                  v ? 'google_maps' : 'in_app',
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        onTap: () =>
-                            _pushAndRefresh(ZoneScreen(state: widget.state)),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.navigation,
-                        title: l.navTitle,
-                        sub: navApp == 'in_app'
-                            ? l.navInApp
-                            : l.navGoogleMaps,
-                        right: ToggleSwitch(
-                          on: navApp != 'in_app',
-                          onColor: C.green,
-                          onChanged: (v) => _update(
-                            'navigationApp',
-                            v ? 'google_maps' : 'in_app',
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 22),
 
                   // Alerts
-                  _SectionLabel(l.secAlerts),
-                  const SizedBox(height: 10),
-                  _SettingsCard(
-                    rows: [
-                      _SettingRow(
-                        icon: LucideIcons.volume1,
-                        title: l.newOrderSoundTitle,
-                        sub: l.newOrderSoundSub,
-                        right: toggle('newOrderSound'),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.wallet,
-                        title: l.payoutAlertsTitle,
-                        right: toggle('payoutAlerts'),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.star,
-                        title: l.offersTitle,
-                        right: toggle('offersCampaigns'),
-                      ),
-                    ],
+                  StaggerFadeSlide(
+                    animation: _enterCtrl,
+                    tier: 1,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SectionLabel(l.secAlerts),
+                        const SizedBox(height: 10),
+                        _SettingsCard(
+                          rows: [
+                            _SettingRow(
+                              icon: LucideIcons.volume1,
+                              title: l.newOrderSoundTitle,
+                              sub: l.newOrderSoundSub,
+                              right: toggle('newOrderSound'),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.wallet,
+                              title: l.payoutAlertsTitle,
+                              right: toggle('payoutAlerts'),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.star,
+                              title: l.offersTitle,
+                              right: toggle('offersCampaigns'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 22),
 
                   // App
-                  _SectionLabel(l.secApp),
-                  const SizedBox(height: 10),
-                  _SettingsCard(
-                    rows: [
-                      _SettingRow(
-                        icon: LucideIcons.globe,
-                        title: l.languageTitle,
-                        right: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              langLabel(lang),
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
+                  StaggerFadeSlide(
+                    animation: _enterCtrl,
+                    tier: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SectionLabel(l.secApp),
+                        const SizedBox(height: 10),
+                        _SettingsCard(
+                          rows: [
+                            _SettingRow(
+                              icon: LucideIcons.globe,
+                              title: l.languageTitle,
+                              right: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    langLabel(lang),
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    LucideIcons.chevronRight,
+                                    size: 16,
+                                    color: Color(0xFF8A988F),
+                                  ),
+                                ],
+                              ),
+                              onTap: () => _pushAndRefresh(
+                                LanguageScreen(state: widget.state),
                               ),
                             ),
-                            const SizedBox(width: 4),
-                            const Icon(
-                              LucideIcons.chevronRight,
-                              size: 16,
-                              color: Color(0xFF8A988F),
+                            _SettingRow(
+                              icon: LucideIcons.moon,
+                              title: l.darkModeTitle,
+                              right: ToggleSwitch(
+                                on: false,
+                                onColor: C.green,
+                                onChanged: (_) => showToast(
+                                  context,
+                                  'Dark theme mode will be available soon.',
+                                ),
+                              ),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.activity,
+                              title: l.dataSaverTitle,
+                              sub: l.dataSaverSub,
+                              right: toggle('dataSaver'),
                             ),
                           ],
                         ),
-                        onTap: () => _pushAndRefresh(
-                          LanguageScreen(state: widget.state),
-                        ),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.moon,
-                        title: l.darkModeTitle,
-                        right: ToggleSwitch(
-                          on: false,
-                          onColor: C.green,
-                          onChanged: (_) => showToast(
-                            context,
-                            'Dark theme mode will be available soon.',
-                          ),
-                        ),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.activity,
-                        title: l.dataSaverTitle,
-                        sub: l.dataSaverSub,
-                        right: toggle('dataSaver'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 22),
 
                   // Security
-                  _SectionLabel(l.secSecurity),
-                  const SizedBox(height: 10),
-                  _SettingsCard(
-                    rows: [
-                      _SettingRow(
-                        icon: LucideIcons.lock,
-                        title: l.changePasswordTitle,
-                        right: const Icon(
-                          LucideIcons.chevronRight,
-                          size: 16,
-                          color: Color(0xFF8A988F),
+                  StaggerFadeSlide(
+                    animation: _enterCtrl,
+                    tier: 3,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SectionLabel(l.secSecurity),
+                        const SizedBox(height: 10),
+                        _SettingsCard(
+                          rows: [
+                            _SettingRow(
+                              icon: LucideIcons.lock,
+                              title: l.changePasswordTitle,
+                              right: const Icon(
+                                LucideIcons.chevronRight,
+                                size: 16,
+                                color: Color(0xFF8A988F),
+                              ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      ResetPasswordScreen(state: widget.state),
+                                ),
+                              ),
+                            ),
+                            _SettingRow(
+                              icon: LucideIcons.shield,
+                              title: l.fingerprintTitle,
+                              right: toggle('fingerprintUnlock'),
+                            ),
+                          ],
                         ),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                ResetPasswordScreen(state: widget.state),
-                          ),
-                        ),
-                      ),
-                      _SettingRow(
-                        icon: LucideIcons.shield,
-                        title: l.fingerprintTitle,
-                        right: toggle('fingerprintUnlock'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 20),
 
-                  // About link
-                  Center(
-                    child: TextButton(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => AboutScreen(state: widget.state),
-                        ),
+                  // About pill card
+                  BouncyTap(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => AboutScreen(state: widget.state),
                       ),
-                      child: Text(
-                        l.aboutApp,
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: C.green,
-                        ),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: C.line),
+                        boxShadow: sh(6, 16, .04),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEEF5DB),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: const Color(0xFFD9E8BE)),
+                            ),
+                            child: const Icon(LucideIcons.info, size: 17, color: C.green),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              l.aboutApp,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: C.ink,
+                              ),
+                            ),
+                          ),
+                          const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+                        ],
                       ),
                     ),
                   ),
@@ -570,75 +642,79 @@ class _LanguageScreenState extends State<LanguageScreen> {
   Widget _buildLangTile((String, String, String, String) lang, ColorScheme cs) {
     final selected = _sel == lang.$4;
 
-    return Material(
-      color: selected ? cs.secondaryContainer : cs.surface,
-      borderRadius: BorderRadius.circular(22),
-      child: InkWell(
-        onTap: _busy ? null : () => setState(() => _sel = lang.$4),
-        borderRadius: BorderRadius.circular(22),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: selected
-                  ? cs.primary.withValues(alpha: 0.35)
-                  : Theme.of(context).dividerColor,
+    return BouncyTap(
+      onTap: _busy ? null : () => setState(() => _sel = lang.$4),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFEEF5DB) : cs.surface,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: selected ? C.accent.withValues(alpha: 0.45) : Theme.of(context).dividerColor,
+            width: selected ? 1.4 : 1,
+          ),
+          boxShadow: selected ? sh(6, 16, .08) : sh(4, 12, .03),
+        ),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? C.green : const Color(0xFFF2F5EE),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                lang.$1,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : C.green,
+                ),
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected ? cs.primary : cs.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  lang.$1,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? cs.onPrimary : cs.primary,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    lang.$2,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurface,
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      lang.$2,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
-                      ),
+                  Text(
+                    lang.$3,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      color: cs.onSurfaceVariant,
                     ),
-                    Text(
-                      lang.$3,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (selected)
-                Icon(
-                  LucideIcons.check,
-                  size: 18,
-                  color: cs.primary,
-                ),
-            ],
-          ),
+            ),
+            AnimatedScale(
+              scale: selected ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutBack,
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: const BoxDecoration(color: C.green, shape: BoxShape.circle),
+                child: const Icon(LucideIcons.check, size: 15, color: Colors.white),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -663,11 +739,26 @@ class _SettingsHeader extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF083F2A), Color(0xFF1F7945)],
+            colors: [Color(0xFF063A2A), Color(0xFF135837), Color(0xFF1F7945)],
+            stops: [0.0, 0.52, 1.0],
           ),
         ),
         child: Stack(
           children: [
+            Positioned(
+              right: -30,
+              top: -30,
+              child: Container(
+                width: 140,
+                height: 140,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [C.lime.withValues(alpha: 0.18), C.lime.withValues(alpha: 0.0)],
+                  ),
+                ),
+              ),
+            ),
             Positioned(
               right: 15,
               top: 18,
@@ -677,7 +768,7 @@ class _SettingsHeader extends StatelessWidget {
                 angle: 25 * math.pi / 180,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: const Color(0x3878B43C),
+                    color: const Color(0x2878B43C),
                     borderRadius: BorderRadius.circular(65),
                   ),
                 ),
@@ -687,20 +778,20 @@ class _SettingsHeader extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 22),
               child: Row(
                 children: [
-                  Material(
-                    color: const Color(0x24FFFFFF),
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => Navigator.of(context).maybePop(),
-                      child: const SizedBox(
-                        width: 42,
-                        height: 42,
-                        child: Icon(
-                          LucideIcons.arrowLeft,
-                          size: 19,
-                          color: Colors.white,
-                        ),
+                  BouncyTap(
+                    onTap: () => Navigator.of(context).maybePop(),
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                      ),
+                      child: const Icon(
+                        LucideIcons.arrowLeft,
+                        size: 19,
+                        color: Colors.white,
                       ),
                     ),
                   ),
@@ -825,11 +916,12 @@ class _SettingsCard extends StatelessWidget {
                     child: Row(
                       children: [
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
                             color: const Color(0xFFEEF5DB),
-                            borderRadius: BorderRadius.circular(11),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFD9E8BE)),
                           ),
                           alignment: Alignment.center,
                           child: Icon(

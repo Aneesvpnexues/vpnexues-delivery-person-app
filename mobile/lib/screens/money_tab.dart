@@ -17,10 +17,11 @@ class MoneyTab extends StatefulWidget {
   State<MoneyTab> createState() => _MoneyTabState();
 }
 
-class _MoneyTabState extends State<MoneyTab> {
+class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  late final AnimationController _enterCtrl;
 
   static const _periods = [('Today', 'today'), ('Weekly', 'week'), ('Monthly', 'month'), ('Yearly', 'year')];
   static const _hours = [7, 9, 11, 13, 15, 17, 19];
@@ -29,6 +30,10 @@ class _MoneyTabState extends State<MoneyTab> {
   @override
   void initState() {
     super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 440),
+    )..forward();
     widget.state.addListener(_onAppStateChanged);
     _load();
   }
@@ -44,6 +49,7 @@ class _MoneyTabState extends State<MoneyTab> {
 
   @override
   void dispose() {
+    _enterCtrl.dispose();
     widget.state.removeListener(_onAppStateChanged);
     super.dispose();
   }
@@ -127,9 +133,6 @@ class _MoneyTabState extends State<MoneyTab> {
     final dist = asInt(d?['distancePaise']);
     final extras = asInt(d?['extrasPaise']);
     final total = base + dist + extras;
-    final widths = [base, dist, extras]
-        .map<double>((v) => total == 0 || v == 0 ? 0 : (v / total * 326).clamp(6, 326).toDouble())
-        .toList();
     final rawHours = mapList(d?['byHour']);
     final buckets = _hours.map((h) {
       var sum = 0;
@@ -139,11 +142,13 @@ class _MoneyTabState extends State<MoneyTab> {
       }
       return sum;
     }).toList();
-    final peak = buckets.fold<int>(1, (a, b) => b > a ? b : a);
-    final hot = buckets.indexOf(buckets.reduce((a, b) => b > a ? b : a));
+    final maxBucket = buckets.fold<int>(0, (a, b) => b > a ? b : a);
+    final peak = maxBucket == 0 ? 1 : maxBucket;
+    final hot = maxBucket == 0 ? -1 : buckets.indexOf(maxBucket);
     final deliveries = asInt(d?['deliveries']);
     final avg = deliveries == 0 ? 0 : ((base + dist) / deliveries).round();
     final withdrawable = asInt(d?['availableBalancePaise']);
+    final periodIndex = _periods.indexWhere((p) => p.$2 == _range);
 
     return DesignCanvas(
       bottomNav: _withdraw
@@ -155,155 +160,273 @@ class _MoneyTabState extends State<MoneyTab> {
       child: Stack(
         children: [
           const Backdrop(),
-          const DTxt('Earnings', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
-          RoundBtn(
-            icon: LucideIcons.receipt,
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => TransactionsScreen(state: widget.state),
-            )),
-          ),
-          DBox(x: 20, y: 102, w: 372, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            left: 24 + _periods.indexWhere((p) => p.$2 == _range) * 91,
-            top: 106,
-            width: 91,
+
+          // Top header
+          Positioned(
+            left: 20,
+            top: 52,
+            width: 372,
             height: 48,
-            child: Container(
-              decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(24), boxShadow: sh(6, 10, .12)),
-            ),
-          ),
-          for (var i = 0; i < _periods.length; i++)
-            Positioned(
-              left: 24 + i * 91,
-              top: 106,
-              width: 91,
-              height: 48,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  setState(() => _range = _periods[i].$2);
-                  _load();
-                },
-                child: Center(
-                  child: Text(
-                    _periods[i].$1,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _periods[i].$2 == _range ? Colors.white : C.muted,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 0,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Earnings',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            height: 28 / 24,
+                            color: C.ink,
+                          ),
+                        ),
+                        Text(
+                          'Payout summary & hourly breakdown',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: C.muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ),
-            ),
-
-          DBox(
-            x: 20,
-            y: 174,
-            w: 372,
-            h: 202,
-            r: 32,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF063A2A), Color(0xFF1F7945)],
-            ),
-            shadow: sh(18, 28, .2),
-          ),
-          DTxt(_tag, x: 40, y: 199, s: 11, wt: FontWeight.w700, lh: 15.4, c: const Color(0xFFB6DC45)),
-          if (_loading)
-            const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91)),
-          DTxt(money(asInt(d?['netPaise'])), x: 40, y: 222, s: 34, wt: FontWeight.w700, lh: 46, c: Colors.white),
-          DTxt('$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
-              x: 40, y: 273, s: 13, wt: FontWeight.w500, lh: 18.2, c: const Color(0xFFCFE3D0)),
-          for (var i = 0; i < 3; i++)
-            DBox(
-              x: 40 + i * 113.5,
-              y: 294,
-              w: 105,
-              h: 60,
-              r: 18,
-              bg: const Color(0x1AFFFFFF),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    [deliveries.toString(), money(avg), money(withdrawable)][i],
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    ['Deliveries', 'Avg. / delivery', 'Withdrawable'][i],
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFDFEEE0)),
+                  BouncyTap(
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => TransactionsScreen(state: widget.state),
+                    )),
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: C.line.withValues(alpha: 0.9)),
+                        boxShadow: sh(6, 14, .06),
+                      ),
+                      child: const Icon(LucideIcons.receipt, size: 19, color: C.green),
+                    ),
                   ),
                 ],
               ),
             ),
+          ),
 
-          DBox(x: 20, y: 391, w: 372, h: 167, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Today by hour', x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
-          const DTxt('7 AM – 9 PM', x: 255, y: 410, w: 120, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
-          for (var i = 0; i < buckets.length; i++) ...[
-            Positioned(
-              left: 37 + i * 49.5,
-              top: (518 - (buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82))).toDouble(),
-              width: 42,
-              height: buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82).toDouble(),
+          // Animated period switcher
+          Positioned(
+            left: 20,
+            top: 112,
+            width: 372,
+            height: 50,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 0,
               child: Container(
+                padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  gradient: buckets[i] > 0 && i == hot
-                      ? const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF9CC42C), Color(0xFF0B5A36)])
-                      : null,
-                  color: buckets[i] > 0 && i == hot ? null : const Color(0xFFDDE8CF),
-                  borderRadius: BorderRadius.circular(((buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82)) > 10 ? 10 : 2).toDouble()),
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(25),
+                  border: Border.all(color: C.line),
+                  boxShadow: sh(6, 14, .04),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final pillW = constraints.maxWidth / _periods.length;
+                    return Stack(
+                      children: [
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          left: periodIndex * pillW,
+                          top: 0,
+                          width: pillW,
+                          height: constraints.maxHeight,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [C.green, C.accent],
+                              ),
+                              borderRadius: BorderRadius.circular(21),
+                              boxShadow: sh(6, 12, .16),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            for (var i = 0; i < _periods.length; i++)
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    setState(() => _range = _periods[i].$2);
+                                    _load();
+                                  },
+                                  child: Center(
+                                    child: AnimatedDefaultTextStyle(
+                                      duration: const Duration(milliseconds: 180),
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: _periods[i].$2 == _range ? Colors.white : C.muted,
+                                      ),
+                                      child: Text(_periods[i].$1),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
-            Positioned(
-              left: 37 + i * 49.5,
-              top: 532,
-              width: 42,
-              child: Text(
-                _hourLabels[i],
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted),
+          ),
+
+          // Redesigned Hero Earnings Card
+          Positioned(
+            left: 20,
+            top: 174,
+            width: 372,
+            height: 202,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 1,
+              child: _EarningsHeroCard(
+                tag: _tag,
+                loading: _loading,
+                netPaise: asInt(d?['netPaise']),
+                deliveries: deliveries,
+                avgPaise: avg,
+                withdrawablePaise: withdrawable,
               ),
             ),
-          ],
+          ),
 
-          DBox(x: 20, y: 572, w: 372, h: 174, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Every rupee, explained', x: 37, y: 590, s: 16, wt: FontWeight.w700, lh: 22.4),
-          if (total == 0)
-            DBox(x: 37, y: 619, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
-          else ...[
-            DBox(x: 37, y: 619, w: widths[0], h: 12, r: 6, bg: C.green),
-            DBox(x: 37 + widths[0] + 3, y: 619, w: widths[1], h: 12, r: 6, bg: const Color(0xFF9CC42C)),
-            DBox(x: 37 + widths[0] + widths[1] + 6, y: 619, w: widths[2], h: 12, r: 6, bg: const Color(0xFFE0B021)),
-          ],
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0) DBox(x: 37, y: 639 + i * 26, w: 338, h: 1, bg: C.tint5),
-            DBox(x: 37, y: 647 + i * 26, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
-            DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 643 + i * 26, s: 13, lh: 18.2, c: const Color(0xFF333333)),
-            DTxt(money([base, dist, extras][i]), x: 235, y: 642 + i * 26, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
-          ],
+          // Animated Today by hour chart
+          Positioned(
+            left: 20,
+            top: 388,
+            width: 372,
+            height: 164,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 2,
+              child: _HourlyChartCard(
+                buckets: buckets,
+                peak: peak,
+                hot: hot,
+                labels: _hourLabels,
+              ),
+            ),
+          ),
 
-          DBox(
-            x: 20,
-            y: 758,
-            w: 372,
-            h: 42,
-            r: 21,
-            bg: const Color(0xFFEEF5DB),
-            onTap: () => setState(() => _withdraw = true),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 17),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Next weekly payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])} · Withdraw now',
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A4A40)),
+          // Every rupee explained breakdown card
+          Positioned(
+            left: 20,
+            top: 564,
+            width: 372,
+            height: 168,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 3,
+              child: _BreakdownCard(
+                base: base,
+                dist: dist,
+                extras: extras,
+                total: total,
+              ),
+            ),
+          ),
+
+          // Weekly payout / instant withdraw CTA bar
+          Positioned(
+            left: 20,
+            top: 744,
+            width: 372,
+            height: 54,
+            child: StaggerFadeSlide(
+              animation: _enterCtrl,
+              tier: 3,
+              child: BouncyTap(
+                onTap: () => setState(() => _withdraw = true),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [Color(0xFFEEF5DB), Color(0xFFE3EFC6)],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: const Color(0xFFD4E5B2)),
+                    boxShadow: sh(6, 16, .06),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: const Icon(LucideIcons.calendarClock, size: 17, color: C.green),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Next payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: C.ink,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: C.green,
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Withdraw',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            SizedBox(width: 4),
+                            Icon(LucideIcons.arrowUpRight, size: 13, color: C.yellow),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -323,6 +446,469 @@ class _MoneyTabState extends State<MoneyTab> {
                 onCancel: () => setState(() => _withdraw = false),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EarningsHeroCard extends StatelessWidget {
+  const _EarningsHeroCard({
+    required this.tag,
+    required this.loading,
+    required this.netPaise,
+    required this.deliveries,
+    required this.avgPaise,
+    required this.withdrawablePaise,
+  });
+
+  final String tag;
+  final bool loading;
+  final int netPaise;
+  final int deliveries;
+  final int avgPaise;
+  final int withdrawablePaise;
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = [
+      (LucideIcons.packageCheck, deliveries.toString(), 'Deliveries'),
+      (LucideIcons.trendingUp, money(avgPaise), 'Avg. / order'),
+      (LucideIcons.wallet, money(withdrawablePaise), 'Withdrawable'),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(32),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF063A2A), Color(0xFF135837), Color(0xFF1F7945)],
+          stops: [0.0, 0.52, 1.0],
+        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        boxShadow: sh(18, 28, .22),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(32),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -40,
+              top: -40,
+              child: Container(
+                width: 170,
+                height: 170,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [C.lime.withValues(alpha: 0.18), C.lime.withValues(alpha: 0.0)],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -50,
+              bottom: -60,
+              child: Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFF2FA160).withValues(alpha: 0.22),
+                      const Color(0xFF2FA160).withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFB6DC45).withValues(alpha: 0.28)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(color: Color(0xFFB6DC45), shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              tag,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFDFEE91),
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Spacer(),
+                      if (loading)
+                        const Pill(
+                          label: 'Updating…',
+                          bg: Color(0xFF39773F),
+                          fg: Color(0xFFDFEE91),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: Text(
+                      money(netPaise),
+                      key: ValueKey('$tag-$netPaise'),
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        height: 40 / 34,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFFCFE3D0),
+                    ),
+                  ),
+                  const Spacer(),
+                  Row(
+                    children: [
+                      for (var i = 0; i < tiles.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 9),
+                        Expanded(
+                          child: Container(
+                            height: 66,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.11),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(tiles[i].$1, size: 12, color: const Color(0xFFDFEE91)),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        tiles[i].$2,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  tiles[i].$3,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFCFE3D0),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HourlyChartCard extends StatelessWidget {
+  const _HourlyChartCard({
+    required this.buckets,
+    required this.peak,
+    required this.hot,
+    required this.labels,
+  });
+
+  final List<int> buckets;
+  final int peak;
+  final int hot;
+  final List<String> labels;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(17, 15, 17, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: C.line),
+        boxShadow: sh(8, 22, .05),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Today by hour',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF3F6F0),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  '7 AM – 9 PM',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: C.muted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          SizedBox(
+            height: 108,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < buckets.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 7),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (buckets[i] > 0 && i == hot)
+                          Container(
+                            width: 5,
+                            height: 5,
+                            margin: const EdgeInsets.only(bottom: 4),
+                            decoration: const BoxDecoration(
+                              color: C.lime,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 360),
+                          curve: Curves.easeOutCubic,
+                          height: buckets[i] == 0
+                              ? 5
+                              : (buckets[i] / peak * 76).round().clamp(10, 76).toDouble(),
+                          decoration: BoxDecoration(
+                            gradient: buckets[i] > 0 && i == hot
+                                ? const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [C.lime, C.green],
+                                  )
+                                : null,
+                            color: buckets[i] > 0 && i == hot
+                                ? null
+                                : (buckets[i] > 0 ? const Color(0xFF96CFA6) : const Color(0xFFE7EDE2)),
+                            borderRadius: BorderRadius.circular(buckets[i] == 0 ? 3 : 10),
+                            boxShadow: buckets[i] > 0 && i == hot
+                                ? [
+                                    BoxShadow(
+                                      color: C.accent.withValues(alpha: 0.25),
+                                      offset: const Offset(0, 4),
+                                      blurRadius: 8,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          labels[i],
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: buckets[i] > 0 && i == hot ? FontWeight.w700 : FontWeight.w600,
+                            color: buckets[i] > 0 && i == hot ? C.green : C.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BreakdownCard extends StatelessWidget {
+  const _BreakdownCard({
+    required this.base,
+    required this.dist,
+    required this.extras,
+    required this.total,
+  });
+
+  final int base;
+  final int dist;
+  final int extras;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = [
+      ('Delivery pay', base, C.green),
+      ('Distance pay', dist, C.lime),
+      ('Tips & bonuses', extras, const Color(0xFFE0B021)),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(17, 15, 17, 13),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: C.line),
+        boxShadow: sh(8, 22, .05),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Every rupee, explained',
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              color: C.ink,
+            ),
+          ),
+          const SizedBox(height: 11),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              height: 11,
+              child: total == 0
+                  ? Container(color: const Color(0xFFE5ECE0))
+                  : Row(
+                      children: [
+                        for (var i = 0; i < rows.length; i++)
+                          if (rows[i].$2 > 0)
+                            Expanded(
+                              flex: rows[i].$2,
+                              child: Container(
+                                margin: EdgeInsets.only(right: i == rows.length - 1 ? 0 : 2),
+                                decoration: BoxDecoration(
+                                  color: rows[i].$3,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const Divider(height: 11, thickness: 1, color: C.tint5),
+            Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: rows[i].$3, borderRadius: BorderRadius.circular(3)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    rows[i].$1,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: C.ink,
+                    ),
+                  ),
+                ),
+                if (total > 0 && rows[i].$2 > 0)
+                  Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F6F0),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${((rows[i].$2 / total) * 100).round()}%',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: C.muted,
+                      ),
+                    ),
+                  ),
+                Text(
+                  money(rows[i].$2),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
