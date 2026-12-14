@@ -1,10 +1,11 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
@@ -19,19 +20,29 @@ class SupportScreen extends StatefulWidget {
 }
 
 class _SupportScreenState extends State<SupportScreen> {
-  static const _faqs = [
-    (LucideIcons.wallet, 'When do I get paid?',
-        'Earnings from Monday to Sunday are paid every Monday by 6 PM. Need it sooner? Use Instant payout from the Earnings tab.'),
-    (LucideIcons.fileText, 'Why is my document still in review?',
-        "Reviews take 2-24 hours. You'll get a notification as each document is approved."),
-    (LucideIcons.lock, 'Customer has no delivery code',
-        'Ask them to open the order in their app or check SMS. If it still fails, tap "Contact support" on the hand-over screen.'),
-    (LucideIcons.mapPin, 'Changing my delivery zone',
-        'Open Settings → City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.'),
-    (LucideIcons.shield, 'What does accident cover include?',
-        'You are covered while online and on an active order. Use Safety & SOS to reach the safety team.'),
-  ];
-  static const _issues = ['Customer unreachable', 'Wrong address', 'Items damaged', 'Hub delay'];
+  static const _issueKeys = ['unreachable', 'wrong_address', 'damaged', 'hub_delay'];
+
+  static List<(IconData, String, String)> _faqList(AppLocalizations l) => [
+        (LucideIcons.wallet, l.faqPaidQ, l.faqPaidA),
+        (LucideIcons.fileText, l.faqDocQ, l.faqDocA),
+        (LucideIcons.lock, l.faqCodeQ, l.faqCodeA),
+        (LucideIcons.mapPin, l.faqZoneQ, l.faqZoneA),
+        (LucideIcons.shield, l.faqCoverQ, l.faqCoverA),
+      ];
+
+  static String _issueLabel(AppLocalizations l, String key) => switch (key) {
+        'unreachable' => l.issueUnreachable,
+        'wrong_address' => l.issueWrongAddress,
+        'damaged' => l.issueDamaged,
+        _ => l.issueHubDelay,
+      };
+
+  static String _issueTopic(AppLocalizations l, String key) => switch (key) {
+        'unreachable' => l.issueUnreachable,
+        'wrong_address' => l.issueWrongAddress,
+        'damaged' => l.issueDamaged,
+        _ => l.issueHubDelay,
+      };
 
   final _search = TextEditingController();
   Map<String, dynamic>? _order;
@@ -66,13 +77,14 @@ class _SupportScreenState extends State<SupportScreen> {
     }
   }
 
-  Future<void> _report(String topic) async {
+  Future<void> _report(String issueKey) async {
     final order = _order;
     if (order == null) {
       _chat();
       return;
     }
-    setState(() => _issue = topic);
+    final topic = _issueTopic(AppLocalizations.of(context), issueKey);
+    setState(() => _issue = issueKey);
     try {
       final res = await widget.state.api.post('/v1/support/tickets', body: {
         'topic': topic,
@@ -80,7 +92,7 @@ class _SupportScreenState extends State<SupportScreen> {
         'orderId': asString(order['id']),
       });
       if (!mounted) return;
-      showToast(context, 'Reported. Support will reply in the chat.');
+      showToast(context, AppLocalizations.of(context).supportReported);
       final map = res is Map ? Map<String, dynamic>.from(res) : null;
       final ticket = map?['ticket'] is Map ? Map<String, dynamic>.from(map!['ticket'] as Map) : null;
       await Navigator.of(context).push(MaterialPageRoute(
@@ -89,7 +101,7 @@ class _SupportScreenState extends State<SupportScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _issue = '');
-        showToast(context, e is ApiException ? e.message : 'Could not report that');
+        showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errReport);
       }
     }
   }
@@ -102,28 +114,57 @@ class _SupportScreenState extends State<SupportScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final faqs = _faqList(l);
     final q = _search.text.trim().toLowerCase();
-    final list = _faqs.where((f) => q.isEmpty || '${f.$2} ${f.$3}'.toLowerCase().contains(q)).toList();
+    final list = faqs.where((f) => q.isEmpty || '${f.$2} ${f.$3}'.toLowerCase().contains(q)).toList();
     final order = _order;
     final me = widget.state.partner ?? {};
+
+    final issueLabels = _issueKeys.map((k) => _issueLabel(l, k)).toList();
+    final scaler = MediaQuery.textScalerOf(context);
+    var rowW = 0.0;
+    var rows = 1;
+    for (final label in issueLabels) {
+      final tp = TextPainter(
+        text: TextSpan(text: label, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700)),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      )..layout();
+      final w = tp.width + 32 > 338 ? 338.0 : tp.width + 32;
+      if (rowW > 0 && rowW + 9 + w > 338) {
+        rows += 1;
+        rowW = w;
+      } else {
+        rowW += (rowW > 0 ? 9 : 0) + w;
+      }
+    }
+    final chipsH = rows * 40.0 + (rows - 1) * 8.0;
+    final cardH = 65 + chipsH < 168 ? 168.0 : 65 + chipsH;
+    final topicsLabelY = 409 + cardH + 15;
+    final topicsTop = topicsLabelY + 22;
+    final topicsH = 915 - topicsTop;
 
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Help & support'),
+          BackBar(title: l.helpSupport),
 
           DBox(x: 20, y: 102, w: 372, h: 132, r: 28, gradient: const LinearGradient(colors: [Color(0xFF063A2A), Color(0xFF1F7945)], begin: Alignment.topLeft, end: Alignment.bottomRight), shadow: sh(18, 28, .2)),
-          DTxt(
-            'Hi ${firstName(asString(me['fullName']))}, how can we help?',
-            x: 38,
-            y: 121,
-            w: 340,
-            s: 20,
-            wt: FontWeight.w700,
-            lh: 28,
-            c: Colors.white,
-            maxLines: 1,
+          Positioned(
+            left: 38,
+            top: 121,
+            width: 340,
+            height: 28,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                l.supportGreeting(firstName(asString(me['fullName']))),
+                style: const TextStyle(fontFamily: 'Inter', fontSize: 20, fontWeight: FontWeight.w700, height: 28 / 20, color: Colors.white),
+              ),
+            ),
           ),
           DBox(
             x: 38,
@@ -141,7 +182,7 @@ class _SupportScreenState extends State<SupportScreen> {
                   child: TextField(
                     controller: _search,
                     style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.ink),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       filled: false,
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
@@ -151,8 +192,9 @@ class _SupportScreenState extends State<SupportScreen> {
                       focusedErrorBorder: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
-                      hintText: 'Search: payout, OTP, insurance',
-                      hintStyle: TextStyle(color: C.muted, fontSize: 15, fontWeight: FontWeight.w600),
+                      hintText: l.searchSupportHint,
+                      hintMaxLines: 1,
+                      hintStyle: const TextStyle(color: C.muted, fontSize: 15, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ),
@@ -173,7 +215,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     case 0:
                       _chat();
                     case 1:
-                      showToast(context, "The partner helpline number will appear here once it's set up");
+                      showToast(context, l.helplineSoon);
                     case 2:
                       Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: widget.state)));
                   }
@@ -200,10 +242,10 @@ class _SupportScreenState extends State<SupportScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(['Chat', 'Call', 'SOS'][i],
+                      Text([l.chatLabel, l.callLabel, l.sosLabel][i],
                           style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: i == 2 ? const Color(0xFFC92526) : C.ink)),
                       const SizedBox(height: 4),
-                      Text(['Reply in ~2 min', '24 x 7 partner line', 'Emergency'][i],
+                      Text([l.chatSub, l.callSub, l.sosSub][i],
                           maxLines: 2,
                           style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted, height: 16 / 12)),
                     ],
@@ -212,11 +254,11 @@ class _SupportScreenState extends State<SupportScreen> {
               ),
             ),
 
-          DBox(x: 20, y: 409, w: 372, h: 168, r: 24, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
+          DBox(x: 20, y: 409, w: 372, h: cardH, r: 24, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
           if (_loading)
-            const DTxt('Checking your orders…', x: 36, y: 426, w: 340, s: 13, c: C.muted)
+            DTxt(l.checkingOrders, x: 36, y: 426, w: 340, s: 13, c: C.muted)
           else if (order != null) ...[
-            DTxt('Problem with #${asString(order['orderCode'])}?', x: 36, y: 426, w: 334, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
+            DTxt(l.problemWithOrder(asString(order['orderCode'])), x: 36, y: 426, w: 334, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1, overflow: TextOverflow.ellipsis),
             Positioned(
               left: 37,
               top: 454,
@@ -225,26 +267,27 @@ class _SupportScreenState extends State<SupportScreen> {
                 spacing: 9,
                 runSpacing: 8,
                 children: [
-                  for (final c in _issues)
+                  for (final key in _issueKeys)
                     GestureDetector(
-                      onTap: () => _report(c),
-                      child: IntrinsicWidth(
+                      onTap: () => _report(key),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 338),
                         child: Container(
                           height: 40,
                           padding: const EdgeInsets.symmetric(horizontal: 15),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: _issue == c ? C.green : Colors.white,
+                            color: _issue == key ? C.green : Colors.white,
                             borderRadius: BorderRadius.circular(20),
-                            border: _issue == c ? null : Border.all(color: C.line),
+                            border: _issue == key ? null : Border.all(color: C.line),
                           ),
                           child: Text(
-                            c,
+                            _issueLabel(l, key),
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: _issue == c ? Colors.white : C.ink,
+                              color: _issue == key ? Colors.white : C.ink,
                             ),
                           ),
                         ),
@@ -254,25 +297,25 @@ class _SupportScreenState extends State<SupportScreen> {
               ),
             ),
           ] else ...[
-            const DTxt('No active order', x: 36, y: 426, s: 15, wt: FontWeight.w700, lh: 21),
-            const DTxt('Problems with a delivery can be reported from the order itself. For anything else, start a chat.',
-                x: 36, y: 452, w: 330, s: 13, lh: 19, c: C.muted),
-            Btn(x: 36, y: 504, w: 160, h: 40, fs: 12, label: 'START A CHAT', onTap: _chat),
+            DTxt(l.noActiveOrder, x: 36, y: 426, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt(l.supportNoOrderBody,
+                x: 36, y: 452, w: 330, s: 13, lh: 19, c: C.muted, maxLines: 3),
+            Btn(x: 36, y: 514, w: 160, h: 40, fs: 12, label: l.startChat, onTap: _chat),
           ],
 
-          const DTxt('POPULAR TOPICS', x: 20, y: 592, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DTxt(l.popularTopics, x: 20, y: topicsLabelY, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
           Positioned(
             left: 20,
-            top: 614,
+            top: topicsTop,
             width: 372,
-            height: 301,
+            height: topicsH,
             child: list.isEmpty
                 ? SizedBox(
                     width: double.infinity,
                     child: Padding(
                       padding: const EdgeInsets.only(top: 24),
                       child: Text(
-                        'No topics match "${_search.text.trim()}".',
+                        l.noTopicsMatch(_search.text.trim()),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontFamily: 'Inter',
@@ -286,7 +329,7 @@ class _SupportScreenState extends State<SupportScreen> {
                   )
                 : ListView.separated(
                     scrollDirection: Axis.vertical,
-                    padding: EdgeInsets.zero,
+                    padding: const EdgeInsets.only(bottom: 96),
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics(),
                     ),
@@ -295,7 +338,7 @@ class _SupportScreenState extends State<SupportScreen> {
                         const SizedBox(height: 10),
                     itemBuilder: (_, i) => _faq(
                       list[i],
-                      _faqs.indexOf(list[i]),
+                      faqs.indexOf(list[i]),
                     ),
                   ),
           ),
@@ -398,11 +441,11 @@ class _SupportScreenState extends State<SupportScreen> {
 }
 
 class SupportChatScreen extends StatefulWidget {
-  const SupportChatScreen({super.key, required this.state, this.ticketId, this.topic = 'General help'});
+  const SupportChatScreen({super.key, required this.state, this.ticketId, this.topic});
 
   final AppState state;
   final String? ticketId;
-  final String topic;
+  final String? topic;
 
   @override
   State<SupportChatScreen> createState() => _SupportChatScreenState();
@@ -454,7 +497,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       final map = res is Map ? Map<String, dynamic>.from(res) : null;
       setState(() => _messages = mapList(map?['messages']));
     } catch (e) {
-      if (!quiet && mounted) showToast(context, e is ApiException ? e.message : 'Could not load the conversation');
+      if (!quiet && mounted) showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLoadConversation);
     }
   }
 
@@ -465,7 +508,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     try {
       if (_ticketId == null) {
         final res = await widget.state.api.post('/v1/support/tickets', body: {
-          'topic': widget.topic,
+          'topic': widget.topic ?? AppLocalizations.of(context).generalHelp,
           'message': msg,
         });
         final map = res is Map ? Map<String, dynamic>.from(res) : null;
@@ -480,7 +523,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       _draft.clear();
       setState(() {});
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not send the message');
+      if (mounted) showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errSendMessage);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -488,11 +531,12 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
     final greeting = {
       'id': '0',
       'sender': 'bot',
-      'body': 'Hi ${firstName(asString(me['fullName']))}. Tell us what you need help with — a delivery, a payout or your documents — and a support agent will reply here.',
+      'body': l.supportBotGreeting(firstName(asString(me['fullName']))),
       'createdAt': '',
     };
     final all = [greeting, ..._messages];
@@ -501,11 +545,12 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Support chat'),
+          BackBar(title: l.supportChatTitle),
           DTxt(
-            _ticketId != null ? 'AGENTS USUALLY REPLY WITHIN A FEW MINUTES' : 'START A CONVERSATION',
+            _ticketId != null ? l.agentsReplySoon : l.startConversation,
             x: 20,
             y: 108,
+            w: 372,
             s: 10.5,
             wt: FontWeight.w700,
             lh: 14,
@@ -567,7 +612,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                 maxLines: null,
                 textAlignVertical: TextAlignVertical.top,
                 style: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.ink, height: 19 / 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
@@ -577,8 +622,8 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   focusedErrorBorder: InputBorder.none,
                   isCollapsed: true,
                   contentPadding: EdgeInsets.zero,
-                  hintText: 'Type your message.',
-                  hintStyle: TextStyle(color: C.muted, fontSize: 13),
+                  hintText: l.typeYourMessage,
+                  hintStyle: const TextStyle(color: C.muted, fontSize: 13),
                 ),
                 onSubmitted: (_) => _send(),
               ),
@@ -594,9 +639,15 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               child: Container(
                 decoration: BoxDecoration(color: _busy ? C.tint5 : C.green, borderRadius: BorderRadius.circular(20)),
                 alignment: Alignment.center,
-                child: Text(
-                  _busy ? '…' : 'SEND',
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _busy ? '...' : l.sendBtn,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -608,13 +659,19 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               width: 180,
               height: 52,
               child: GestureDetector(
-                onTap: () => _send('I need help with ${['verification', 'payouts'][i]}.'),
+                onTap: () => _send(l.chatNeedHelp([l.verificationBtn, l.payoutsBtn][i])),
                 child: Container(
                   decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(20)),
                   alignment: Alignment.center,
-                  child: Text(
-                    ['Verification', 'Payouts'][i],
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        [l.verificationBtn, l.payoutsBtn][i],
+                        style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
+import '../core/labels.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -98,7 +99,7 @@ class _ProfileTabState extends State<ProfileTab> {
         ? l.notAdded
         : asString(method['type']) == 'upi'
             ? asString(method['upiVpa'])
-            : '${asString(method['bankName'], 'Bank')} ••${asString(method['accountLast4'])}';
+            : '${asString(method['bankName'], l.bankWord)}••${asString(method['accountLast4'])}';
     final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
     final since = parseDate(me['partnerSince']);
@@ -178,53 +179,71 @@ class _ProfileTabState extends State<ProfileTab> {
               border: Border.all(color: const Color(0xFF1A6A3F), width: 2),
               child: const Icon(LucideIcons.check, size: 12, color: Colors.white),
             ),
-          DTxt(
-            widget.state.name,
-            x: 106,
-            y: 112,
-            w: 290,
-            s: 22,
-            wt: FontWeight.w700,
-            lh: 30,
-            c: Colors.white,
-            maxLines: 1,
+          Positioned(
+            left: 106,
+            top: 110,
+            width: 286,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.state.name,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    height: 30 / 22,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  l.partnerId(asString(me['partnerCode']), hub.isNotEmpty ? hub : city),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    height: 16.8 / 12,
+                    color: Color(0xFFDFEEE0),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Pill(label: _kycLabel(l, kycStatus), bg: const Color(0x21FFFFFF), fg: kycColor),
+              ],
+            ),
           ),
-          DTxt(
-            l.partnerId(asString(me['partnerCode']), hub.isNotEmpty ? hub : city),
-            x: 106,
-            y: 141,
-            w: 290,
-            s: 12,
-            lh: 16.8,
-            c: const Color(0xFFDFEEE0),
-            maxLines: 1,
-          ),
-          Pill(x: 106, y: 164, label: _kycLabel(l, kycStatus), bg: const Color(0x21FFFFFF), fg: kycColor),
           for (var i = 0; i < 3; i++)
-            DBox(
-              x: 20 + i * 127.0,
-              y: 204,
-              w: 118,
-              h: 65,
-              r: 20,
-              bg: const Color(0x1FFFFFFF),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    [
-                      asDouble(me['rating']).toStringAsFixed(1),
-                      asInt(me['deliveries']).toString(),
-                      since == null ? '–' : '${_mon(since.month)} ’${since.year % 100}',
-                    ][i],
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    [l.statRating, l.statDeliveries, l.statPartnerSince][i],
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xFFDFEEE0)),
-                  ),
-                ],
+            Positioned(
+              left: 20 + i * 127.0,
+              top: 204,
+              width: 118,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 65),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0x1FFFFFFF),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      [
+                        asDouble(me['rating']).toStringAsFixed(1),
+                        asInt(me['deliveries']).toString(),
+                        since == null ? '—' : MaterialLocalizations.of(context).formatMonthYear(since),
+                      ][i],
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      [l.statRating, l.statDeliveries, l.statPartnerSince][i],
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xFFDFEEE0), height: 1.15),
+                    ),
+                  ],
+                ),
               ),
             ),
 
@@ -272,7 +291,7 @@ class _ProfileTabState extends State<ProfileTab> {
               _Row(
                 icon: LucideIcons.globe,
                 title: l.languageTitle,
-                value: asString(me['language'], 'en'),
+                value: langText(l, asString(me['language'], 'en')),
                 onTap: () => _push(LanguageScreen(state: widget.state)),
               ),
               _Row(
@@ -345,8 +364,6 @@ class _ProfileTabState extends State<ProfileTab> {
         padding: const EdgeInsets.only(right: 10),
         child: Pill(label: label, bg: pillWarn.bg, fg: pillWarn.fg, dot: pillWarn.fg),
       );
-
-  static String _mon(int m) => const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1];
 }
 
 class _Row {
@@ -408,8 +425,6 @@ class _Rows extends StatelessWidget {
                       Expanded(
                         child: Text(
                           rows[i].title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                         ),
                       ),
@@ -419,8 +434,6 @@ class _Rows extends StatelessWidget {
                           constraints: const BoxConstraints(maxWidth: 150),
                           child: Text(
                             rows[i].value!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                           ),
                         ),

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/firebase_phone_auth.dart';
+import '../l10n/generated/app_localizations.dart';
 
 class FirebasePhoneAuthScreen extends StatefulWidget {
   const FirebasePhoneAuthScreen({
@@ -95,7 +96,7 @@ class _FirebasePhoneAuthScreenState
 
     if (verificationId == null) {
       setState(() {
-        _error = 'Please request a verification code first.';
+        _error = AppLocalizations.of(context).errRequestCodeFirst;
       });
       return;
     }
@@ -104,7 +105,7 @@ class _FirebasePhoneAuthScreenState
 
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() {
-        _error = 'Enter the 6-digit verification code.';
+        _error = AppLocalizations.of(context).errEnter6Digit;
       });
       return;
     }
@@ -160,43 +161,44 @@ class _FirebasePhoneAuthScreenState
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final signedIn = _result?.isComplete == true;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Verify with Firebase'),
+        title: Text(l.firebaseVerifyTitle),
       ),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: signedIn
-              ? _buildSuccess()
-              : _buildVerificationForm(),
+              ? _buildSuccess(l)
+              : _buildVerificationForm(l),
         ),
       ),
     );
   }
 
-  Widget _buildVerificationForm() {
+  Widget _buildVerificationForm(AppLocalizations l) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
           controller: _phoneController,
           keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Phone number',
-            hintText: '+94771234567',
+          decoration: InputDecoration(
+            labelText: l.phoneNumber,
+            hintText: l.phoneHint,
           ),
         ),
         const SizedBox(height: 20),
         ElevatedButton(
           onPressed: _loading ? null : _sendCode,
-          child: const Text('SEND FIREBASE CODE'),
+          child: Text(l.sendFirebaseCodeBtn),
         ),
         if (_verificationId != null) ...[
           const SizedBox(height: 24),
-          const Text('Enter the 6-digit code'),
+          Text(l.enterSixDigitCode),
           const SizedBox(height: 12),
           Row(
             children: List.generate(
@@ -220,7 +222,7 @@ class _FirebasePhoneAuthScreenState
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: _loading ? null : _verifyCode,
-            child: const Text('VERIFY & SIGN IN'),
+            child: Text(l.verifySignInBtn),
           ),
         ],
         if (_loading) ...[
@@ -238,23 +240,23 @@ class _FirebasePhoneAuthScreenState
     );
   }
 
-  Widget _buildSuccess() {
+  Widget _buildSuccess(AppLocalizations l) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Firebase sign-in complete',
-          style: TextStyle(
+        Text(
+          l.firebaseComplete,
+          style: const TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.bold,
           ),
         ),
         const SizedBox(height: 12),
-        const Text('ID token obtained'),
+        Text(l.idTokenObtained),
         const SizedBox(height: 20),
         ElevatedButton(
           onPressed: _signOut,
-          child: const Text('SIGN OUT OF FIREBASE'),
+          child: Text(l.signOutFirebaseBtn),
         ),
       ],
     );

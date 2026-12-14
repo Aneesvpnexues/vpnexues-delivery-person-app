@@ -1,8 +1,9 @@
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
+import '../core/labels.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
@@ -12,35 +13,41 @@ class DocsScreen extends StatefulWidget {
 
   final AppState state;
 
-  static (String, Color, Color) pillFor(Map<String, dynamic>? d) {
-    if (d == null) return ('Not added', pillBad.bg, pillBad.fg);
+  static (String, Color, Color) pillFor(
+    AppLocalizations l,
+    Map<String, dynamic>? d,
+  ) {
+    if (d == null) return (l.notAdded, pillBad.bg, pillBad.fg);
 
     final status = asString(d['status']);
-    if (status == 'uploaded') return ('Uploaded', pillInfo.bg, pillInfo.fg);
+    if (status == 'uploaded')
+      return (l.statusUploaded, pillInfo.bg, pillInfo.fg);
 
     if (status == 'verified') {
       return asBool(d['expiringSoon'])
-          ? ('Expiring', pillWarn.bg, pillWarn.fg)
-          : ('Verified', pillOk.bg, pillOk.fg);
+          ? (l.statusExpiring, pillWarn.bg, pillWarn.fg)
+          : (l.statusVerified, pillOk.bg, pillOk.fg);
     }
 
     if (status == 'in_review') {
-      return ('In review', pillInfo.bg, pillInfo.fg);
+      return (l.statusInReview, pillInfo.bg, pillInfo.fg);
     }
 
     if (status == 'rejected') {
-      return ('Re-upload', pillBad.bg, pillBad.fg);
+      return (l.statusReupload, pillBad.bg, pillBad.fg);
     }
 
     if (status == 'expired') {
-      return ('Expired', pillBad.bg, pillBad.fg);
+      return (l.statusExpired, pillBad.bg, pillBad.fg);
     }
 
-    return ('Pending', pillWarn.bg, pillWarn.fg);
+    return (l.statusPending, pillWarn.bg, pillWarn.fg);
   }
 
-  static String subFor(Map<String, dynamic>? d) {
-    if (d == null) return 'Tap to upload';
+  static String subFor(BuildContext context, Map<String, dynamic>? d) {
+    final l = AppLocalizations.of(context);
+    final m = MaterialLocalizations.of(context);
+    if (d == null) return l.tapToUpload;
     if (asString(d['fileName']).isNotEmpty) return asString(d['fileName']);
 
     if (asString(d['rejectionReason']).isNotEmpty) {
@@ -49,22 +56,23 @@ class DocsScreen extends StatefulWidget {
 
     if (d['validUntil'] != null) {
       final v = parseDate(d['validUntil']);
-      return '${asString(d['status']) == 'expired' ? 'Expired' : 'Valid till'} ${v == null ? '' : _mon(v)}';
+      final date = v == null ? '' : m.formatShortDate(v);
+      return asString(d['status']) == 'expired'
+          ? l.expiredOn(date)
+          : l.validTill(date);
     }
 
     if (asString(d['numberMasked']).isNotEmpty) {
       return asString(d['numberMasked']);
     }
 
-    return 'Submitted ${dateOnly(d['submittedAt'])}';
+    final submitted = parseDate(d['submittedAt']);
+    return l.submittedOn(
+      submitted == null
+          ? dateOnly(d['submittedAt'])
+          : m.formatShortDate(submitted),
+    );
   }
-
-  static String _mon(DateTime d) =>
-      const [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-      ][d.month - 1] +
-      ' ${d.year}';
 
   @override
   State<DocsScreen> createState() => _DocsScreenState();
@@ -115,12 +123,18 @@ class _DocsScreenState extends State<DocsScreen> {
     );
 
     if (saved == true && mounted) {
-      showToast(context, '${docLabel(type)} saved on this device session');
+      showToast(
+        context,
+        AppLocalizations.of(context)
+            .docSavedToast(docText(AppLocalizations.of(context), type)),
+      );
     }
   }
 
   @override
+  @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final byType = <String, Map<String, dynamic>>{};
     for (final entry in widget.state.localDocuments.entries) {
       byType[entry.key] = entry.value;
@@ -135,163 +149,202 @@ class _DocsScreenState extends State<DocsScreen> {
       child: Stack(
         children: [
           const Backdrop(),
-
-          const BackBar(title: 'My documents'),
-
-          RoundBtn(
-            icon: LucideIcons.plus,
-            x: 344,
-            y: 41,
-            onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
-          ),
-
-          if (attention.isNotEmpty || missing.isNotEmpty) ...[
-            DBox(
-              x: 20,
-              y: 102,
-              w: 372,
-              h: 88,
-              r: 22,
-              bg: const Color(0xFFFFF5D9),
-              border: Border.all(
-                color: const Color(0xFFF0DC8C),
-              ),
-            ),
-
-            const Positioned(
-              left: 36,
-              top: 139,
-              child: Icon(
-                LucideIcons.alertTriangle,
-                size: 16,
-                color: Color(0xFF795109),
-              ),
-            ),
-
-            DTxt(
-              attention.isNotEmpty
-                  ? '${docLabel(asString(attention.first['type']))} ${asString(attention.first['status']) == 'rejected' ? 'was not approved' : asString(attention.first['status']) == 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.'
-                  : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.',
-              x: 64,
-              y: 117,
-              w: 215,
-              s: 13.5,
-              lh: 19.5,
-              c: const Color(0xFF795109),
-              maxLines: 3,
-            ),
-
-            Positioned(
-              left: 287,
-              top: 126,
-              child: Btn(
-                w: 90,
-                h: 40,
-                fs: 13,
-                kind: BtnKind.yellow,
-                label: attention.isNotEmpty ? 'UPDATE' : 'UPLOAD',
-                onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
-              ),
-            ),
-          ] else ...[
-            DBox(
-              x: 20,
-              y: 102,
-              w: 372,
-              h: 88,
-              r: 22,
-              bg: const Color(0xFFEEF5DB),
-              border: Border.all(
-                color: const Color(0xFFDDEBC3),
-              ),
-            ),
-
-            const Positioned(
-              left: 36,
-              top: 139,
-              child: Icon(
-                LucideIcons.shieldCheck,
-                size: 16,
-                color: C.green,
-              ),
-            ),
-
-            DTxt(
-              missing.isNotEmpty
-                  ? '${missing.length} document${missing.length == 1 ? '' : 's'} still to add.'
-                  : 'All your documents have been selected.',
-              x: 64,
-              y: 125,
-              w: 300,
-              s: 13.5,
-              lh: 19.5,
-              c: C.green,
-            ),
-          ],
-
-          for (var i = 0; i < _grid.length; i++)
-            _card(i, byType[_grid[i].$1]),
-
-          // Verification Dashboard
-          // Adjusted position to prevent clipping at the bottom.
-          DBox(
-            x: 20,
-            y: 800,
-            w: 372,
-            h: 76,
-            r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
-            onTap: () => showToast(
-              context,
-              'Verification dashboard is coming soon',
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 17),
-              child: Row(
-                children: [
-                  const Tile(
-                    s: 44,
-                    icon: LucideIcons.layoutGrid,
-                    isize: 20,
-                  ),
-
-                  const SizedBox(width: 15),
-
-                  const Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+          SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.of(context).maybePop(),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Stack(
+                          children: const [
+                            DSvg('assets/ui/back-button.svg', x: -12, y: -8, w: 72, h: 72),
+                            DSvg('assets/ui/back-icon.svg', x: 15, y: 14, w: 20, h: 20),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        l.myDocsTitle,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          height: 28 / 20,
+                          color: C.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
+                      child: Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: sh(4, 12, .05),
+                        ),
+                        child: const Center(child: Icon(LucideIcons.plus, size: 20, color: C.green)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (attention.isNotEmpty || missing.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF5D9),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: const Color(0xFFF0DC8C)),
+                    ),
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Verification dashboard',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: C.ink,
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFF795109)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            attention.isNotEmpty
+                                ? (asString(attention.first['status']) == 'rejected'
+                                      ? l.docNotApproved(docText(l, asString(attention.first['type'])))
+                                      : asString(attention.first['status']) == 'expired'
+                                      ? l.docHasExpired(docText(l, asString(attention.first['type'])))
+                                      : l.docExpiresSoon(docText(l, asString(attention.first['type']))))
+                                : l.docsStillToUpload(missing.length, missing.map((t) => docText(l, t)).join(', ')),
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 13.5,
+                              height: 19.5 / 13.5,
+                              color: Color(0xFF795109),
+                            ),
                           ),
                         ),
-                        Text(
-                          'Status, expiry and renewals in one place',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12,
-                            color: C.muted,
+                        const SizedBox(width: 10),
+                        Btn(
+                          w: 90,
+                          h: 40,
+                          fs: 13,
+                          kind: BtnKind.yellow,
+                          label: attention.isNotEmpty ? l.updateBtn : l.uploadBtn,
+                          onTap: () => _upload(missing.isNotEmpty ? missing.first : 'aadhaar'),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF5DB),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: const Color(0xFFDDEBC3)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(LucideIcons.shieldCheck, size: 16, color: C.green),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            missing.isNotEmpty ? l.docsStillToAdd(missing.length) : l.allDocsSelected,
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 13.5,
+                              height: 19.5 / 13.5,
+                              color: C.green,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
-
-                  const Icon(
-                    LucideIcons.chevronRight,
-                    size: 16,
-                    color: Color(0xFF8A988F),
+                const SizedBox(height: 16),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cardW = (constraints.maxWidth - 12) / 2;
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (var i = 0; i < _grid.length; i++)
+                          SizedBox(
+                            width: cardW,
+                            child: _card(i, byType[_grid[i].$1]),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => showToast(context, l.verificationDashboardSoon),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: C.line),
+                      boxShadow: sh(8, 20, .04),
+                    ),
+                    child: Row(
+                      children: [
+                        const Tile(s: 44, icon: LucideIcons.layoutGrid, isize: 20),
+                        const SizedBox(width: 15),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l.verificationDashboard,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: C.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                l.verificationDashboardSub,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12,
+                                  color: C.muted,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+                      ],
+                    ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
@@ -300,124 +353,92 @@ class _DocsScreenState extends State<DocsScreen> {
   }
 
   Widget _card(int i, Map<String, dynamic>? d) {
+    final l = AppLocalizations.of(context);
     final type = _grid[i].$1;
     final tone = _thumbs[_grid[i].$2];
-    final p = DocsScreen.pillFor(d);
+    final p = DocsScreen.pillFor(l, d);
 
-    final x = 20 + (i % 2) * 192.0;
-    final y = 204 + (i ~/ 2) * 201.0;
-
-    return Positioned(
-      left: x,
-      top: y,
-      width: 180,
-      height: 188,
-      child: GestureDetector(
-        onTap: () => _upload(type),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: p.$2 == pillWarn.bg
-                  ? const Color(0xFFF0DC8C)
-                  : C.line,
-            ),
-            boxShadow: sh(8, 20, .04),
+    return GestureDetector(
+      onTap: () => _upload(type),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: p.$2 == pillWarn.bg ? const Color(0xFFF0DC8C) : C.line,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                height: 84,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: tone,
-                  ),
+          boxShadow: sh(8, 20, .04),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              height: 60,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: tone,
                 ),
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: 12,
-                      top: 14,
-                      width: 26,
-                      height: 26,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0xBFFFFFFF),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 12,
+                    top: 14,
+                    width: 26,
+                    height: 26,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xBFFFFFFF),
+                        borderRadius: BorderRadius.circular(6),
                       ),
                     ),
-
-                    for (final t in [17.0, 27.0, 36.0])
-                      Positioned(
-                        left: 46,
-                        top: t,
-                        width: 101,
-                        height: 3.5,
-                        child: const DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0xFFA9C4A2),
-                          ),
-                        ),
+                  ),
+                  for (final t in [17.0, 27.0, 36.0])
+                    Positioned(
+                      left: 46,
+                      top: t,
+                      width: 101,
+                      height: 3.5,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
                       ),
-
-                    if (d == null)
-                      const Positioned(
-                        right: 10,
-                        bottom: 10,
-                        child: Icon(
-                          LucideIcons.upload,
-                          size: 18,
-                          color: C.green,
-                        ),
-                      ),
-                  ],
-                ),
+                    ),
+                  if (d == null)
+                    const Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Icon(LucideIcons.upload, size: 18, color: C.green),
+                    ),
+                ],
               ),
-
-              const SizedBox(height: 9),
-
-              Text(
-                docLabel(type),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: C.ink,
-                ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              docText(l, type),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: C.ink,
               ),
-
-              const SizedBox(height: 5),
-
-              Text(
-                DocsScreen.subFor(d),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  color: C.muted,
-                ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              DocsScreen.subFor(context, d),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12,
+                color: C.muted,
+                height: 1.35,
               ),
-
-              const Spacer(),
-
-              Pill(
-                label: p.$1,
-                bg: p.$2,
-                fg: p.$3,
-                dot: p.$3,
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 10),
+            Pill(label: p.$1, bg: p.$2, fg: p.$3, dot: p.$3),
+          ],
         ),
       ),
     );

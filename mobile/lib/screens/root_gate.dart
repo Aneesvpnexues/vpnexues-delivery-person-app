@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
@@ -59,6 +60,7 @@ class SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final bottomSafe = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
@@ -152,10 +154,8 @@ class SplashScreen extends StatelessWidget {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          const Text(
-                                            'VP NEXUES',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                                          Text(
+                                            AppLocalizations.of(context).brandName,
                                             style: TextStyle(
                                               fontFamily: 'Inter',
                                               fontSize: 30,
@@ -175,9 +175,9 @@ class SplashScreen extends StatelessWidget {
                                               borderRadius:
                                                   BorderRadius.circular(12),
                                             ),
-                                            child: const Text(
-                                              'Delivery partner app',
-                                              style: TextStyle(
+                                            child: Text(
+                                              l.splashBrandTag,
+                                              style: const TextStyle(
                                                 fontFamily: 'Inter',
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.w700,
@@ -208,16 +208,16 @@ class SplashScreen extends StatelessWidget {
                                 const Spacer(flex: 2),
 
                                 // Headline & subtitle
-                                const GradientText(
-                                  'Fresh Deliveries',
-                                  style: TextStyle(
+                                GradientText(
+                                  l.splashHeadline,
+                                  style: const TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 46,
                                     fontWeight: FontWeight.w700,
-                                    height: 1.04,
+                                    height: 1.2,
                                     letterSpacing: -1,
                                   ),
-                                  gradient: LinearGradient(
+                                  gradient: const LinearGradient(
                                     colors: [
                                       Color(0xFF247947),
                                       Color(0xFFE9D231),
@@ -225,9 +225,9 @@ class SplashScreen extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 10),
-                                const Text(
-                                  'Delivery Partner App',
-                                  style: TextStyle(
+                                Text(
+                                  l.splashTitle,
+                                  style: const TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 22,
                                     fontWeight: FontWeight.w700,
@@ -241,7 +241,7 @@ class SplashScreen extends StatelessWidget {
                                 // Bottom CTA
                                 ...[
                                   _SplashPrimaryButton(
-                                    label: 'GET STARTED',
+                                    label: l.getStartedBtn,
                                     backgroundColor: C.yellow,
                                     foregroundColor: C.green,
                                     onTap: state == null
@@ -260,7 +260,7 @@ class SplashScreen extends StatelessWidget {
                                   const SizedBox(height: 12),
                                   Semantics(
                                     button: true,
-                                    label: 'I already have an account',
+                                    label: l.alreadyHaveAccountSemantics,
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(14),
                                       onTap: state == null
@@ -275,18 +275,17 @@ class SplashScreen extends StatelessWidget {
                                                 ),
                                               );
                                             },
-                                      child: const SizedBox(
+                                      child: SizedBox(
                                         height: 48,
                                         child: Center(
                                           child: Padding(
-                                            padding: EdgeInsets.symmetric(horizontal: 8),
+                                            padding: const EdgeInsets.symmetric(horizontal: 8),
                                             child: FittedBox(
                                               fit: BoxFit.scaleDown,
                                               child: Text(
-                                                'I ALREADY HAVE AN ACCOUNT',
+                                                l.alreadyHaveAccountBtn,
                                                 textAlign: TextAlign.center,
-                                                maxLines: 1,
-                                                style: TextStyle(
+                                                style: const TextStyle(
                                                   fontFamily: 'Inter',
                                                   fontSize: 14,
                                                   fontWeight: FontWeight.w700,
@@ -383,14 +382,20 @@ class _SplashPrimaryButton extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(18),
             child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                  color: foregroundColor,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      color: foregroundColor,
+                    ),
+                  ),
                 ),
               ),
             ),

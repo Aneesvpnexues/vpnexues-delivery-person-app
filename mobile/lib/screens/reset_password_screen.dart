@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -33,7 +34,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   Future<void> _send() async {
     final phone = _phone.text.trim();
     if (phone.replaceAll(RegExp(r'\D'), '').length != 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
+      showToast(context, AppLocalizations.of(context).enter10Digit);
       return;
     }
     setState(() => _loading = true);
@@ -48,7 +49,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not send the code');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errSendCode);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -58,7 +59,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final phone = _phone.text.trim();
     final code = _code.text.trim();
     if (code.length != 6) {
-      showToast(context, 'Enter the 6-digit code');
+      showToast(context, AppLocalizations.of(context).errEnterSixDigit);
       return;
     }
     final pw = _password.text;
@@ -66,18 +67,18 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         !RegExp(r'[A-Z]').hasMatch(pw) ||
         !RegExp(r'\d').hasMatch(pw) ||
         !RegExp(r'[^A-Za-z0-9]').hasMatch(pw)) {
-      showToast(context, 'Use 8+ characters with an uppercase letter, a number and a symbol');
+      showToast(context, AppLocalizations.of(context).passwordRule);
       return;
     }
     setState(() => _loading = true);
     try {
       await widget.state.resetVerify(phone, code, pw);
       if (!mounted) return;
-      showToast(context, 'Password updated. Sign in with your new password.');
+      showToast(context, AppLocalizations.of(context).passwordUpdatedSignIn);
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not reset the password');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errResetPassword);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -85,17 +86,18 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Scaffold(
       body: DesignCanvas(
         child: Stack(
           children: [
             const Backdrop(),
-            BackBar(title: 'Reset password', onBack: () => Navigator.of(context).maybePop()),
+            BackBar(title: l.resetPasswordTitle, onBack: () => Navigator.of(context).maybePop()),
             const DBox(x: 20, y: 130, w: 56, h: 56, r: 14, bg: Color(0xFFEEF5DB)),
             const Positioned(left: 37, top: 147, child: Icon(LucideIcons.shieldCheck, size: 22, color: C.green)),
-            const DTxt('Forgot your password?', x: 90, y: 135, w: 302, s: 20, wt: FontWeight.w700, lh: 28),
+            DTxt(l.forgotPassword, x: 90, y: 135, w: 302, s: 20, wt: FontWeight.w700, lh: 28, maxLines: 2),
             DTxt(
-              _sent ? 'Enter the code we sent and choose a new password.' : 'We will text you a 6-digit code to reset it.',
+              _sent ? l.resetCodeSentNote : l.resetCodeNote,
               x: 90,
               y: 162,
               w: 307,
@@ -106,55 +108,55 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
             ),
 
             Field(
-              y: 210,
-              label: 'Mobile number',
+              y: 222,
+              label: l.mobileNumber,
               controller: _phone,
               icon: LucideIcons.smartphone,
-              placeholder: '10-digit number',
+              placeholder: l.tenDigitNumber,
               keyboard: TextInputType.phone,
               readOnly: _sent,
             ),
 
             if (_sent) ...[
               Field(
-                y: 306,
-                label: 'Verification code',
+                y: 318,
+                label: l.verificationCode,
                 controller: _code,
                 icon: LucideIcons.keyRound,
-                placeholder: '6-digit code',
+                placeholder: l.sixDigitCode,
                 keyboard: TextInputType.number,
               ),
               Field(
-                y: 402,
-                label: 'New password',
+                y: 414,
+                label: l.newPassword,
                 controller: _password,
                 icon: LucideIcons.lock,
-                placeholder: 'New password',
+                placeholder: l.newPassword,
                 obscure: true,
               ),
               if (_devCode != null) ...[
                 DBox(
                   x: 20,
-                  y: 492,
+                  y: 504,
                   w: 372,
                   h: 48,
                   r: 16,
                   bg: const Color(0xFFE5F4E9),
                   border: Border.all(color: const Color(0xFFC4E7CE)),
                 ),
-                const DSvg('assets/ui/check-green.svg', x: 36, y: 508, w: 16, h: 16),
-                DTxt('Trial code: $_devCode', x: 64, y: 506, w: 314, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.green),
+                const DSvg('assets/ui/check-green.svg', x: 36, y: 520, w: 16, h: 16),
+                DTxt(l.trialCode(_devCode!), x: 64, y: 518, w: 314, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.green, maxLines: 2),
               ],
             ],
 
             PrimaryButton(
               y: 839,
-              label: _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
+              label: _loading ? l.pleaseWaitEllipsis : (_sent ? l.updatePasswordBtn : l.sendCodeBtn),
               onTap: _loading ? null : (_sent ? _reset : _send),
             ),
             if (_sent)
               DTxt(
-                'Use a different number',
+                l.useDifferentNumber,
                 x: 20,
                 y: 795,
                 w: 372,

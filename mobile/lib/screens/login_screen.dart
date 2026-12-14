@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'otp_screen.dart';
@@ -88,12 +89,12 @@ class _LoginScreenState extends State<LoginScreen> {
     final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
     if (internationalDigits.length < 8 || internationalDigits.length > 15) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid international mobile number');
+      showToast(context, AppLocalizations.of(context).errValidInternational);
       return;
     }
     if (_tab == 'password' && _password.text.isEmpty) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your password');
+      showToast(context, AppLocalizations.of(context).errEnterPassword);
       return;
     }
 
@@ -132,7 +133,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
       }
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not log you in');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLogin);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -140,6 +141,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final media = MediaQuery.of(context);
     final keyboardInset = media.viewInsets.bottom;
     final bottomSafe = media.padding.bottom;
@@ -210,9 +212,9 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                               children: [
                                 _buildBrandHeader(),
                                 const SizedBox(height: 22),
-                                const Text(
-                                  'Welcome back.',
-                                  style: TextStyle(
+                                Text(
+                                  l.welcomeBack,
+                                  style: const TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 29,
                                     fontWeight: FontWeight.w700,
@@ -221,9 +223,9 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                                   ),
                                 ),
                                 const SizedBox(height: 6),
-                                const Text(
-                                  "Log in to see today's deliveries and payouts.",
-                                  style: TextStyle(
+                                Text(
+                                  l.loginSubtitle,
+                                  style: const TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 15,
                                     fontWeight: FontWeight.w500,
@@ -285,10 +287,10 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT…'
+                                  ? l.pleaseWaitEllipsis
                                   : (_tab == 'password'
-                                      ? 'LOG IN'
-                                      : 'SEND CODE'),
+                                      ? l.loginBtn
+                                      : l.sendCodeBtn),
                               busy: _busy,
                               onTap: _busy ? null : _submit,
                             ),
@@ -301,31 +303,34 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                                     HapticFeedback.selectionClick();
                                     showToast(
                                       context,
-                                      'Fingerprint login arrives in a later version. Use your password for now.',
+                                      l.fingerprintSoon,
                                     );
                                   },
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
                                       horizontal: 14,
                                       vertical: 8,
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _LoginDesignAsset(
+                                        const _LoginDesignAsset(
                                           'assets/ui/fingerprint.svg',
                                           width: 17,
                                           height: 17,
                                         ),
-                                        SizedBox(width: 8),
-                                        Text(
-                                          'Log in with fingerprint',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.4,
-                                            color: C.green,
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            l.loginWithFingerprint,
+                                            maxLines: 2,
+                                            style: const TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.4,
+                                              color: C.green,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -334,19 +339,19 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                                 ),
                               ),
                               const SizedBox(height: 12),
-                              const Row(
+                              Row(
                                 children: [
-                                  Expanded(
+                                  const Expanded(
                                     child: Divider(
                                       color: C.tint5,
                                       thickness: 1,
                                     ),
                                   ),
                                   Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 12),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
                                     child: Text(
-                                      'New to VP Nexues?',
-                                      style: TextStyle(
+                                      l.newToVpNexues,
+                                      style: const TextStyle(
                                         fontFamily: 'Inter',
                                         fontSize: 12,
                                         fontWeight: FontWeight.w500,
@@ -354,7 +359,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                                       ),
                                     ),
                                   ),
-                                  Expanded(
+                                  const Expanded(
                                     child: Divider(
                                       color: C.tint5,
                                       thickness: 1,
@@ -364,7 +369,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                               ),
                               const SizedBox(height: 12),
                               _LoginOutlineButton(
-                                label: 'CREATE A PARTNER ACCOUNT',
+                                label: l.createPartnerAccount,
                                 onTap: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>
@@ -388,10 +393,11 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildBrandHeader() {
-    return const Row(
+    final l = AppLocalizations.of(context);
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        SizedBox(
+        const SizedBox(
           width: 56,
           height: 56,
           child: Stack(
@@ -401,14 +407,15 @@ Navigator.of(context).popUntil((r) => r.isFirst);
             ],
           ),
         ),
-        SizedBox(width: 14),
+        const SizedBox(width: 14),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'VP NEXUES PARTNER',
-                style: TextStyle(
+                l.vpNexuesPartner,
+                maxLines: 2,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -417,10 +424,11 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                   color: C.accent,
                 ),
               ),
-              SizedBox(height: 2),
+              const SizedBox(height: 2),
               Text(
-                'Delivery partner app',
-                style: TextStyle(
+                l.deliveryPartnerApp,
+                maxLines: 2,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -436,6 +444,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildSegmentedTabs() {
+    final l = AppLocalizations.of(context);
     return Container(
       height: 56,
       padding: const EdgeInsets.all(4),
@@ -484,7 +493,10 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                         fontWeight: FontWeight.w700,
                         color: _tab == 'password' ? Colors.white : C.muted,
                       ),
-                      child: const Text('Password'),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(l.passwordTab, maxLines: 1),
+                      ),
                     ),
                   ),
                 ),
@@ -507,7 +519,10 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                         fontWeight: FontWeight.w700,
                         color: _tab == 'otp' ? Colors.white : C.muted,
                       ),
-                      child: const Text('One-time code'),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(l.oneTimeCode, maxLines: 1),
+                      ),
                     ),
                   ),
                 ),
@@ -520,6 +535,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildMobileField() {
+    final l = AppLocalizations.of(context);
     final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
     final hasError = _submittedOnce && digits.length < 10;
 
@@ -527,9 +543,9 @@ Navigator.of(context).popUntil((r) => r.isFirst);
       key: _mobileKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Mobile number',
-          style: TextStyle(
+        Text(
+          l.mobileNumber,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -583,7 +599,6 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                           Flexible(
                             child: Text(
                               dialCode,
-                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 14,
@@ -626,7 +641,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: l.searchCountryHint,
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -712,21 +727,21 @@ Navigator.of(context).popUntil((r) => r.isFirst);
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: '10-digit number',
-              hintStyle: TextStyle(
+              hintText: l.tenDigitNumber,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
@@ -735,6 +750,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildPasswordField() {
+    final l = AppLocalizations.of(context);
     final hasError = _submittedOnce && _password.text.isEmpty;
 
     return Column(
@@ -744,32 +760,41 @@ Navigator.of(context).popUntil((r) => r.isFirst);
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Password',
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                height: 1.3,
-                color: C.ink,
-              ),
-            ),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
+            Expanded(
+              child: Text(
+                l.passwordTab,
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                  color: C.ink,
                 ),
               ),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text(
-                  'Forgot password?',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: C.green,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ResetPasswordScreen(state: widget.state),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      l.forgotPassword,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: C.green,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -787,7 +812,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
           ),
           trailing: _LoginVisibilityToggleButton(
             visible: _show,
-            semanticLabel: _show ? 'Hide password' : 'Show password',
+            semanticLabel: _show ? l.hidePassword : l.showPassword,
             onTap: _busy ? null : () => setState(() => _show = !_show),
           ),
           child: TextField(
@@ -814,21 +839,21 @@ Navigator.of(context).popUntil((r) => r.isFirst);
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Your password',
-              hintStyle: TextStyle(
+              hintText: l.yourPassword,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
@@ -837,6 +862,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildOtpNotice() {
+    final l = AppLocalizations.of(context);
     return Container(
       key: const ValueKey('otp-notice'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -845,9 +871,9 @@ Navigator.of(context).popUntil((r) => r.isFirst);
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFDFEBC3)),
       ),
-      child: const Text(
-        "We'll text a 6-digit one-time code to this number.",
-        style: TextStyle(
+      child: Text(
+        l.otpNotice,
+        style: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 13,
           fontWeight: FontWeight.w500,
@@ -859,6 +885,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Widget _buildKeepLoggedInRow() {
+    final l = AppLocalizations.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: _busy
@@ -890,10 +917,10 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                   : null,
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Text(
-                'Keep me logged in on this phone',
-                style: TextStyle(
+                l.keepLoggedIn,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
@@ -946,6 +973,7 @@ class _LoginTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 16, 4),
       child: Row(
@@ -953,7 +981,7 @@ class _LoginTopBar extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            label: 'Back',
+            label: l.backLabel,
             child: InkResponse(
               onTap: onBack,
               radius: 24,
@@ -971,11 +999,11 @@ class _LoginTopBar extends StatelessWidget {
           InkWell(
             borderRadius: BorderRadius.circular(12),
             onTap: onHelp,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Text(
-                'Need help?',
-                style: TextStyle(
+                l.needHelp,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -1274,14 +1302,20 @@ class _LoginPrimaryButton extends StatelessWidget {
                       ),
                       const SizedBox(width: 10),
                     ],
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: Colors.white,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -1322,14 +1356,20 @@ class _LoginOutlineButton extends StatelessWidget {
           child: SizedBox(
             height: 54,
             child: Center(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.5,
-                  color: C.green,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                      color: C.green,
+                    ),
+                  ),
                 ),
               ),
             ),

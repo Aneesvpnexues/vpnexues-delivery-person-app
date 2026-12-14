@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'set_password_screen.dart';
@@ -154,7 +155,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
     if (!RegExp(r'^\d{6}$').hasMatch(_code)) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter all 6 digits');
+      showToast(context, AppLocalizations.of(context).errEnterAll6);
       return;
     }
 
@@ -176,7 +177,7 @@ class _OtpScreenState extends State<OtpScreen> {
         } else {
           final verificationId = _verificationId;
           if (verificationId == null || verificationId.isEmpty) {
-            showToast(context, 'Verification session expired. Please request a new code.');
+            showToast(context, AppLocalizations.of(context).errSessionExpired);
             return;
           }
 
@@ -211,7 +212,7 @@ class _OtpScreenState extends State<OtpScreen> {
         // backend session.
         if (_code != AppState.devOtpCode) {
           HapticFeedback.lightImpact();
-          showToast(context, 'Invalid OTP. Use ${AppState.devOtpCode}');
+          showToast(context, AppLocalizations.of(context).errInvalidOtp(AppState.devOtpCode));
           return;
         }
         if (!mounted) return;
@@ -220,11 +221,12 @@ class _OtpScreenState extends State<OtpScreen> {
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       debugPrint('Firebase OTP verification failed: ${e.code} ${e.message}');
+      final l = AppLocalizations.of(context);
       final message = e.code == 'invalid-verification-code'
-          ? 'The verification code is incorrect.'
+          ? l.errCodeIncorrect
           : e.code == 'session-expired'
-              ? 'The verification code has expired. Please request a new one.'
-              : (e.message ?? 'Phone verification failed.');
+              ? l.errCodeExpired
+              : (e.message ?? l.errPhoneVerification);
       showToast(context, message);
     } catch (e) {
       if (!mounted) return;
@@ -246,7 +248,7 @@ class _OtpScreenState extends State<OtpScreen> {
       }
       setState(() {});
       _startTimer();
-      showToast(context, 'Your demo OTP is ${AppState.devOtpCode}');
+      showToast(context, AppLocalizations.of(context).demoOtpIs(AppState.devOtpCode));
       return;
     }
 
@@ -268,8 +270,8 @@ class _OtpScreenState extends State<OtpScreen> {
         showToast(
           context,
           code != null && code.isNotEmpty
-              ? 'A new code was created: $code'
-              : 'A new verification code has been sent.',
+              ? AppLocalizations.of(context).newCodeCreated(code)
+              : AppLocalizations.of(context).newCodeSent,
         );
       } catch (e) {
         if (mounted) {
@@ -289,7 +291,7 @@ class _OtpScreenState extends State<OtpScreen> {
         forceResendingToken: _resendToken,
         verificationCompleted: (PhoneAuthCredential credential) {},
         verificationFailed: (FirebaseAuthException error) {
-          if (mounted) showToast(context, error.message ?? 'Could not resend the code.');
+          if (mounted) showToast(context, error.message ?? AppLocalizations.of(context).errResendCode);
         },
         codeSent: (String verificationId, int? resendToken) {
           _verificationId = verificationId;
@@ -300,7 +302,7 @@ class _OtpScreenState extends State<OtpScreen> {
           if (mounted) {
             setState(() {});
             _startTimer();
-            showToast(context, 'A new verification code has been sent.');
+            showToast(context, AppLocalizations.of(context).newCodeSent);
           }
         },
         codeAutoRetrievalTimeout: (String verificationId) {
@@ -308,7 +310,7 @@ class _OtpScreenState extends State<OtpScreen> {
         },
       );
     } on FirebaseAuthException catch (e) {
-      if (mounted) showToast(context, e.message ?? 'Could not resend the code.');
+      if (mounted) showToast(context, e.message ?? AppLocalizations.of(context).errResendCode);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -328,6 +330,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final media = MediaQuery.of(context);
     final keyboardInset = media.viewInsets.bottom;
     final bottomSafe = media.padding.bottom;
@@ -371,8 +374,8 @@ class _OtpScreenState extends State<OtpScreen> {
               child: Column(
                 children: [
                   _OtpTopBar(
-                    title: 'Verify mobile',
-                    stepLabel: _isSignup ? 'Step 2 of 5' : null,
+                    title: l.verifyMobileTitle,
+                    stepLabel: _isSignup ? l.stepOf5(2) : null,
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   if (_isSignup)
@@ -401,10 +404,10 @@ class _OtpScreenState extends State<OtpScreen> {
                             children: [
                               _buildHeroBadge(),
                               const SizedBox(height: 16),
-                              const Text(
-                                'Enter the 6-digit code',
+                              Text(
+                                l.enterSixDigitCode,
                                 textAlign: TextAlign.center,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 26,
                                   fontWeight: FontWeight.w700,
@@ -416,9 +419,9 @@ class _OtpScreenState extends State<OtpScreen> {
                               Text.rich(
                                 TextSpan(
                                   children: [
-                                    TextSpan(text: 'Sent to $_masked · '),
+                                    TextSpan(text: l.sentTo(_masked)),
                                     TextSpan(
-                                      text: 'Edit',
+                                      text: l.editWord,
                                       style: const TextStyle(
                                         color: C.green,
                                         fontWeight: FontWeight.w700,
@@ -450,17 +453,17 @@ class _OtpScreenState extends State<OtpScreen> {
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () => showToast(
                                   context,
-                                  _isSignup ? 'Phone call verification is not available yet.' : 'Call-based codes are coming soon. Use Resend for now.',
+                                  _isSignup ? l.otpCallUnavailable : l.otpCallComingSoon,
                                 ),
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
                                     vertical: 10,
                                     horizontal: 12,
                                   ),
                                   child: Text(
-                                    "Didn't get it? Get the code on a call",
+                                    l.otpDidntGet,
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontFamily: 'Inter',
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w500,
@@ -504,10 +507,10 @@ class _OtpScreenState extends State<OtpScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _OtpPrimaryButton(
                           label: _busy
-                              ? 'VERIFYING…'
+                              ? l.verifyingEllipsis
                               : (_isSignup
-                                  ? 'VERIFY & CONTINUE'
-                                  : 'VERIFY & LOG IN'),
+                                  ? l.verifyContinueBtn
+                                  : l.verifyLoginBtn),
                           busy: _busy,
                           onTap: _busy ? null : _verify,
                         ),
@@ -671,6 +674,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Widget _buildDemoBanner(String code) {
+    final l = AppLocalizations.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -688,7 +692,7 @@ class _OtpScreenState extends State<OtpScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Development OTP: $code · filled in for you',
+              l.devOtpFilled(code),
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
@@ -704,6 +708,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Widget _buildResendCard() {
+    final l = AppLocalizations.of(context);
     final canResend = _wait <= 0 && !_busy;
 
     return Container(
@@ -722,10 +727,10 @@ class _OtpScreenState extends State<OtpScreen> {
             height: 16,
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Need another code?',
-              style: TextStyle(
+              l.needAnotherCode,
+              style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
                 fontWeight: FontWeight.w500,
@@ -739,7 +744,7 @@ class _OtpScreenState extends State<OtpScreen> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: Text(
-                _wait > 0 ? 'Resend in ${_wait}s' : 'Resend',
+                _wait > 0 ? l.resendIn(_wait) : l.resend,
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13.5,
@@ -794,13 +799,14 @@ class _OtpTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 20, 8),
       child: Row(
         children: [
           Semantics(
             button: true,
-            label: 'Back',
+            label: l.backLabel,
             child: InkResponse(
               onTap: onBack,
               radius: 24,
@@ -819,8 +825,6 @@ class _OtpTopBar extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 18,

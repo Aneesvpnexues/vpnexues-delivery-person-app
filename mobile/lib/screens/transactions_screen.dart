@@ -1,8 +1,10 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/labels.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -16,13 +18,15 @@ class TransactionsScreen extends StatefulWidget {
 }
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
-  static const _cats = [
-    ('All', 'all'),
-    ('Earnings', 'earnings'),
-    ('Payouts', 'payouts'),
-    ('Bonuses', 'bonuses'),
-    ('Deductions', 'deductions'),
-  ];
+  static const _cats = ['all', 'earnings', 'payouts', 'bonuses', 'deductions'];
+
+  static String _catLabel(AppLocalizations l, String key) => switch (key) {
+    'earnings' => l.catEarnings,
+    'payouts' => l.catPayouts,
+    'bonuses' => l.catBonuses,
+    'deductions' => l.catDeductions,
+    _ => l.catAll,
+  };
 
   final _q = TextEditingController();
   String _cat = 'all';
@@ -48,17 +52,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     setState(() => _loading = true);
     try {
       final res = await Future.wait([
-        widget.state.api.get('/v1/transactions', query: {
-          'filter': _cat,
-          'limit': '100',
-          if (_search.isNotEmpty) 'search': _search,
-        }),
+        widget.state.api.get(
+          '/v1/transactions',
+          query: {
+            'filter': _cat,
+            'limit': '100',
+            if (_search.isNotEmpty) 'search': _search,
+          },
+        ),
         widget.state.api.get('/v1/earnings/summary', query: {'range': 'month'}),
         widget.state.api.get('/v1/payouts'),
       ]);
       if (!mounted) return;
-      final items = res[0] is Map ? mapList((res[0] as Map)['items']) : mapList(res[0]);
-      final month = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : const <String, dynamic>{};
+      final items = res[0] is Map
+          ? mapList((res[0] as Map)['items'])
+          : mapList(res[0]);
+      final month = res[1] is Map
+          ? Map<String, dynamic>.from(res[1] as Map)
+          : const <String, dynamic>{};
       final payouts = mapList(res[2]);
       final now = DateTime.now();
       final paid = payouts
@@ -79,29 +90,34 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load transactions');
+      showToast(
+        context,
+        e is ApiException
+            ? e.message
+            : AppLocalizations.of(context).errLoadTransactions,
+      );
     }
   }
 
-  static const _monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
   @override
   Widget build(BuildContext context) {
-    final monthName = _monthNames[DateTime.now().month - 1];
+    final l = AppLocalizations.of(context);
+    final monthName = MaterialLocalizations.of(context)
+        .formatMonthYear(DateTime.now());
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Transactions'),
+          BackBar(title: l.transactionsTitle),
           RoundBtn(
             icon: LucideIcons.download,
             x: 344,
             y: 41,
-            onTap: () => showToast(context, 'Statement downloads are coming soon'),
+            onTap: () => showToast(context, l.statementSoon),
           ),
           Positioned(
             left: 20,
-            top: 103,
+            top: 116,
             width: 372,
             height: 55,
             child: TextField(
@@ -116,24 +132,44 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   _load();
                 }
               },
-              style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w500, color: C.ink),
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: C.ink,
+              ),
               decoration: InputDecoration(
                 isDense: true,
-                hintText: 'Search order ID or UTR',
-                hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, color: C.muted),
-                prefixIcon: const Icon(LucideIcons.search, size: 17, color: C.muted),
+                hintText: l.searchTxnHint,
+                hintMaxLines: 1,
+                hintStyle: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 14,
+                  color: C.muted,
+                ),
+                prefixIcon: const Icon(
+                  LucideIcons.search,
+                  size: 17,
+                  color: C.muted,
+                ),
                 prefixIconConstraints: const BoxConstraints(minWidth: 46),
                 contentPadding: const EdgeInsets.symmetric(vertical: 18),
                 filled: true,
                 fillColor: Colors.white,
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: C.line)),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: C.green)),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: const BorderSide(color: C.line),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: const BorderSide(color: C.green),
+                ),
               ),
             ),
           ),
           Positioned(
             left: 20,
-            top: 173,
+            top: 186,
             width: 372,
             height: 40,
             child: SingleChildScrollView(
@@ -145,7 +181,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       padding: const EdgeInsets.only(right: 6),
                       child: GestureDetector(
                         onTap: () {
-                          setState(() => _cat = c.$2);
+                          setState(() => _cat = c);
                           _load();
                         },
                         child: Container(
@@ -153,20 +189,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 12.5),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: _cat == c.$2 ? C.green : Colors.white,
+                            color: _cat == c ? C.green : Colors.white,
                             borderRadius: BorderRadius.circular(20),
-                            border: _cat == c.$2 ? null : Border.all(color: C.line),
+                            border: _cat == c
+                                ? null
+                                : Border.all(color: C.line),
                           ),
                           child: Text(
-                            c.$1,
-                            maxLines: 1,
+                            _catLabel(l, c),
                             softWrap: false,
                             overflow: TextOverflow.visible,
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: _cat == c.$2 ? Colors.white : C.ink,
+                              color: _cat == c ? Colors.white : C.ink,
                             ),
                           ),
                         ),
@@ -179,9 +216,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           for (var i = 0; i < 2; i++)
             DBox(
               x: 20 + i * 191.0,
-              y: 227,
+              y: 239,
               w: 181,
-              h: 71,
+              h: 86,
               r: 22,
               bg: Colors.white,
               border: Border.all(color: C.line),
@@ -191,17 +228,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ['In • $monthName', 'Paid out • $monthName'][i],
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted),
+                      [
+                        l.txnInMonth(monthName),
+                        l.txnPaidOutMonth(monthName),
+                      ][i],
+                      maxLines: 2,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: C.muted,
+                      ),
                     ),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
                         [money(_monthNet), money(_paidOut)][i],
-                        maxLines: 1,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 17,
@@ -214,14 +257,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 ),
               ),
             ),
-          const DTxt('TRANSACTIONS', x: 20, y: 313, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DTxt(
+            l.txnsSection,
+            x: 20,
+            y: 337,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
+          ),
           Positioned(
             left: 20,
-            top: 340,
+            top: 364,
             width: 372,
-            height: 470,
+            height: 446,
             child: ListView.separated(
-              padding: EdgeInsets.zero,
+              padding: const EdgeInsets.only(bottom: 24),
               itemCount: _items.length + (_items.isEmpty ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (_, i) {
@@ -230,12 +282,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     padding: const EdgeInsets.only(top: 40),
                     child: Text(
                       _loading
-                          ? 'Loading…'
+                          ? l.loadingShort
                           : _search.isNotEmpty
-                              ? 'No transactions match your search.'
-                              : 'No transactions yet. Earnings appear here after each delivery.',
+                          ? l.noTxnSearch
+                          : l.noTxns,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted, height: 20 / 13),
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: C.muted,
+                        height: 20 / 13,
+                      ),
                     ),
                   );
                 }
@@ -249,9 +307,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             child: Btn(
               kind: BtnKind.outline,
               icon: LucideIcons.download,
-              label: 'DOWNLOAD STATEMENT (PDF)',
+              label: l.downloadStatement,
               fs: 13,
-              onTap: () => showToast(context, 'Statement downloads are coming soon'),
+              onTap: () => showToast(context, l.statementSoon),
             ),
           ),
         ],
@@ -267,26 +325,48 @@ class _TxnRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final type = asString(txn['type']);
     final amount = asInt(txn['amountPaise']);
     final neg = amount < 0;
     final (icon, bg, fg) = switch (type) {
-      'delivery_base' || 'delivery_distance' => (LucideIcons.package, const Color(0xFFEEF5DB), C.green),
-      'tip' || 'bonus' || 'incentive' => (LucideIcons.star, const Color(0xFFFFF3BF), const Color(0xFF825605)),
-      'payout' => (LucideIcons.arrowUpRight, const Color(0xFFE0EFF3), const Color(0xFF145B73)),
-      _ => (LucideIcons.minus, const Color(0xFFFDE0DD), const Color(0xFFC92526)),
+      'delivery_base' || 'delivery_distance' => (
+        LucideIcons.package,
+        const Color(0xFFEEF5DB),
+        C.green,
+      ),
+      'tip' || 'bonus' || 'incentive' => (
+        LucideIcons.star,
+        const Color(0xFFFFF3BF),
+        const Color(0xFF825605),
+      ),
+      'payout' => (
+        LucideIcons.arrowUpRight,
+        const Color(0xFFE0EFF3),
+        const Color(0xFF145B73),
+      ),
+      _ => (
+        LucideIcons.minus,
+        const Color(0xFFFDE0DD),
+        const Color(0xFFC92526),
+      ),
     };
     final utr = asString(txn['utr']);
     final payoutStatus = asString(txn['payoutStatus']);
-    final sub = '${dateOnly(txn['createdAt'])} · ${_time(txn['createdAt'])}'
-        '${utr.isNotEmpty ? ' · UTR $utr' : ''}'
-        '${payoutStatus.isNotEmpty ? ' · $payoutStatus' : ''}';
+    final sub =
+        '${dateOnly(txn['createdAt'])} · ${_time(context, txn['createdAt'])}'
+        '${utr.isNotEmpty ? ' · ${l.utrLabel} $utr' : ''}'
+        '${payoutStatus.isNotEmpty ? ' · ${statusText(l, payoutStatus)}' : ''}';
 
     return Container(
       constraints: const BoxConstraints(minHeight: 66),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Tile(s: 44, bg: bg, icon: icon, c: fg, isize: 18),
           const SizedBox(width: 15),
@@ -295,17 +375,24 @@ class _TxnRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  asString(txn['description'], ledgerLabel(type)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.ink),
+                  asString(txn['description'], ledgerText(l, type)),
+                  maxLines: 2,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   sub,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                  maxLines: 2,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    color: C.muted,
+                  ),
                 ),
               ],
             ),
@@ -317,7 +404,9 @@ class _TxnRow extends StatelessWidget {
               fontFamily: 'Inter',
               fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: neg ? (type == 'payout' ? C.ink : const Color(0xFFC92526)) : C.accent,
+              color: neg
+                  ? (type == 'payout' ? C.ink : const Color(0xFFC92526))
+                  : C.accent,
             ),
           ),
         ],
@@ -325,12 +414,12 @@ class _TxnRow extends StatelessWidget {
     );
   }
 
-  String _time(dynamic v) {
+  String _time(BuildContext context, dynamic v) {
     final d = parseDate(v);
     if (d == null) return '';
-    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    final m = d.minute.toString().padLeft(2, '0');
-    return '$h:$m ${d.hour < 12 ? 'am' : 'pm'}';
+    return MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(d),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
   }
 }
-

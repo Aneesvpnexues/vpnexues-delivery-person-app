@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/labels.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -140,8 +141,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context,
         e is ApiException
             ? e.message
-              : AppLocalizations.of(context).errSaveSetting,
-        );
+            : AppLocalizations.of(context).errSaveSetting,
+      );
     }
   }
 
@@ -156,8 +157,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration:
-              const InputDecoration(hintText: 'http://192.168.1.1:4000'),
+          decoration: InputDecoration(
+            hintText: AppLocalizations.of(context).apiBaseHint,
+          ),
         ),
         actions: [
           TextButton(
@@ -216,7 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         physics: const BouncingScrollPhysics(),
         child: SizedBox(
           width: 412,
-          height: 1000,
+          height: 1480,
           child: Stack(
             children: [
               const Backdrop(),
@@ -238,7 +240,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 x: 20,
                 y: 125,
                 w: 372,
-                h: 180,
+                h: 288,
                 r: 24,
                 bg: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
@@ -257,7 +259,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 1,
                 icon: LucideIcons.mapPin,
                 title: l.zoneTitle,
-                sub: '$city · $hub · $km km',
+                sub: l.zoneRowSub(city, hub, km),
                 right: const Icon(
                   LucideIcons.chevronRight,
                   size: 16,
@@ -289,7 +291,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DTxt(
                 l.secAlerts,
                 x: 20,
-                y: 317,
+                y: 425,
                 s: 11,
                 wt: FontWeight.w700,
                 lh: 15.4,
@@ -299,9 +301,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               DBox(
                 x: 20,
-                y: 342,
+                y: 450,
                 w: 372,
-                h: 169,
+                h: 288,
                 r: 24,
                 bg: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
@@ -310,8 +312,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 0,
-                base: 342,
-                h: 56.3,
+                base: 450,
+                h: 96,
                 icon: LucideIcons.volume1,
                 title: l.newOrderSoundTitle,
                 sub: l.newOrderSoundSub,
@@ -320,8 +322,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 1,
-                base: 342,
-                h: 56.3,
+                base: 450,
+                h: 96,
                 icon: LucideIcons.wallet,
                 title: l.payoutAlertsTitle,
                 right: toggle('payoutAlerts'),
@@ -329,8 +331,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 2,
-                base: 342,
-                h: 56.3,
+                base: 450,
+                h: 96,
                 icon: LucideIcons.star,
                 title: l.offersTitle,
                 right: toggle('offersCampaigns'),
@@ -339,7 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DTxt(
                 l.secApp,
                 x: 20,
-                y: 523,
+                y: 750,
                 s: 11,
                 wt: FontWeight.w700,
                 lh: 15.4,
@@ -349,9 +351,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               DBox(
                 x: 20,
-                y: 549,
+                y: 775,
                 w: 372,
-                h: 168,
+                h: 288,
                 r: 24,
                 bg: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
@@ -360,15 +362,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 0,
-                base: 549,
-                h: 56,
+                base: 775,
+                h: 96,
                 icon: LucideIcons.globe,
                 title: l.languageTitle,
                 right: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      langLabel(lang),
+                      langText(l, lang),
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 13,
@@ -395,8 +397,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 1,
-                base: 549,
-                h: 56,
+                base: 775,
+                h: 96,
                 icon: LucideIcons.moon,
                 title: l.darkModeTitle,
                 right: toggle('darkModeAtNight'),
@@ -404,8 +406,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 2,
-                base: 549,
-                h: 56,
+                base: 775,
+                h: 96,
                 icon: LucideIcons.activity,
                 title: l.dataSaverTitle,
                 sub: l.dataSaverSub,
@@ -415,7 +417,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DTxt(
                 l.secSecurity,
                 x: 20,
-                y: 728,
+                y: 1075,
                 s: 11,
                 wt: FontWeight.w700,
                 lh: 15.4,
@@ -425,9 +427,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               DBox(
                 x: 20,
-                y: 754,
+                y: 1100,
                 w: 372,
-                h: 126,
+                h: 192,
                 r: 24,
                 bg: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
@@ -436,8 +438,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 0,
-                base: 754,
-                h: 63,
+                base: 1100,
+                h: 96,
                 icon: LucideIcons.lock,
                 title: l.changePasswordTitle,
                 right: const Icon(
@@ -456,8 +458,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 1,
-                base: 754,
-                h: 63,
+                base: 1100,
+                h: 96,
                 icon: LucideIcons.shield,
                 title: l.fingerprintTitle,
                 right: toggle('fingerprintUnlock'),
@@ -467,7 +469,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DTxt(
                 l.aboutApp,
                 x: 20,
-                y: 955,
+                y: 1415,
                 w: 372,
                 s: 14,
                 wt: FontWeight.w700,
@@ -485,9 +487,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               DBox(
                 x: 20,
-                y: 890,
+                y: 1304,
                 w: 372,
-                h: 60,
+                h: 96,
                 r: 24,
                 bg: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
@@ -496,10 +498,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               _row(
                 0,
-                base: 890,
-                h: 56,
-                 icon: LucideIcons.globe,
-                title: 'API server',
+                base: 1304,
+                h: 96,
+                icon: LucideIcons.globe,
+                title: l.apiServer,
                 sub: widget.state.api.effectiveBaseUrl,
                 right: const Icon(
                   LucideIcons.chevronRight,
@@ -532,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String title,
     String? sub,
     required Widget right,
-    double h = 60,
+    double h = 96,
     VoidCallback? onTap,
   }) {
     return Positioned(
@@ -570,11 +572,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title,
                       softWrap: true,
                       maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 13.5,
-                        height: 1.12,
+                        height: 1.3,
                         fontWeight: FontWeight.w700,
                         color: Theme.of(context).colorScheme.onSurface,
                       ),
@@ -583,13 +584,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 2),
                       Text(
                         sub,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 11,
-                          height: 1.15,
+                          height: 1.3,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
@@ -749,7 +748,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
 
       showToast(
         context,
-        AppLocalizations.of(context).languageSetTo(langLabel(_sel)),
+        AppLocalizations.of(context)
+            .languageSetTo(langText(AppLocalizations.of(context), _sel)),
       );
 
       Navigator.of(context).maybePop();
@@ -783,18 +783,19 @@ class _LanguageScreenState extends State<LanguageScreen> {
           DTxt(
             l.appLanguageDesc,
             x: 20,
-            y: 104,
-            w: 350,
-            s: 13.5,
-            lh: 19,
+            y: 102,
+            w: 372,
+            s: 13,
+            lh: 18,
             c: C.muted,
+            maxLines: 4,
           ),
 
           Positioned(
             left: 20,
-            top: 154,
+            top: 186,
             width: 372,
-            height: 510,
+            height: 474,
             child: ListView.separated(
               padding: EdgeInsets.zero,
               physics: const BouncingScrollPhysics(),
@@ -813,8 +814,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
                           });
                         },
                   child: Container(
-                    height: 73,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    constraints: const BoxConstraints(minHeight: 73),
+                    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
                     decoration: BoxDecoration(
                       color: selected
                           ? Theme.of(context).colorScheme.secondaryContainer
@@ -860,7 +861,16 @@ class _LanguageScreenState extends State<LanguageScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _langs[i].$2,
+                                switch (_langs[i].$4) {
+                                  'en' => l.langEnglish,
+                                  'ta' => l.langTamil,
+                                  'hi' => l.langHindi,
+                                  'ml' => l.langMalayalam,
+                                  'te' => l.langTelugu,
+                                  'kn' => l.langKannada,
+                                  _ => l.langDefault,
+                                },
+                                maxLines: 2,
                                 style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 17,
@@ -868,16 +878,6 @@ class _LanguageScreenState extends State<LanguageScreen> {
                                   color: Theme.of(context)
                                       .colorScheme
                                       .onSurface,
-                                ),
-                              ),
-                              Text(
-                                _langs[i].$3,
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 12,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -897,35 +897,62 @@ class _LanguageScreenState extends State<LanguageScreen> {
             ),
           ),
 
-          DBox(
-            x: 20,
-            y: 680,
-            w: 372,
-            h: 65,
-            r: 22,
-            bg: Theme.of(context).colorScheme.surfaceContainerHighest,
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant,
+          Positioned(
+            left: 20,
+            top: 680,
+            width: 372,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 65),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l.voiceNavTitle,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            height: 20 / 14,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          l.voiceNavSub,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            height: 16.8 / 12,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: ToggleSwitch(
+                      on: _voice,
+                      onColor: C.green,
+                      onChanged: _saveVoice,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-
-          DTxt(
-            l.voiceNavTitle,
-            x: 36,
-            y: 694,
-            s: 14,
-            wt: FontWeight.w700,
-            lh: 20,
-          ),
-
-          DTxt(l.voiceNavSub, x: 36, y: 715, s: 12, lh: 16.8),
-
-          ToggleSwitch(
-            x: 325,
-            y: 698,
-            on: _voice,
-            onColor: C.green,
-            onChanged: _saveVoice,
           ),
 
           Positioned(

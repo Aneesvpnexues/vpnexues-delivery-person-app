@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
@@ -72,11 +73,12 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   }
 
   Future<void> _save() async {
+    final l = AppLocalizations.of(context);
     final email = _email.text.trim();
 
     if (email.isNotEmpty &&
         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      showToast(context, 'Enter a valid email address');
+      showToast(context, l.validEmailError);
       return;
     }
 
@@ -96,13 +98,13 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
 
       if (!mounted) return;
 
-      showToast(context, 'Changes saved');
+      showToast(context, l.changesSaved);
       Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
         showToast(
           context,
-          e is ApiException ? e.message : 'Could not save changes',
+          e is ApiException ? e.message : AppLocalizations.of(context).errSaveChanges,
         );
       }
     } finally {
@@ -114,6 +116,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
 
     // Resolve the complete international number. Signup stores the national
@@ -199,13 +202,13 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
         .where((value) => value.isNotEmpty)
         .toList();
 
-    final masked = formattedPhones.isNotEmpty ? formattedPhones.first : 'Not available';
+    final masked = formattedPhones.isNotEmpty ? formattedPhones.first : l.notAvailable;
 
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Personal info'),
+          BackBar(title: l.piTitle),
 
           // Profile photo
           DBox(
@@ -251,7 +254,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             border: Border.all(color: Colors.white, width: 3),
             onTap: () => showToast(
               context,
-              'Profile photos are taken from your verified selfie',
+              l.changePhotoToast,
             ),
             child: const Icon(
               LucideIcons.camera,
@@ -260,8 +263,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             ),
           ),
 
-          const DTxt(
-            'Photo must match your verified selfie',
+          DTxt(
+            l.photoMustMatch,
             x: 20,
             y: 207,
             w: 372,
@@ -272,8 +275,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           ),
 
           // Full name
-          const DTxt(
-            'Full name',
+          DTxt(
+            l.fullName,
             x: 20,
             y: 238,
             s: 13,
@@ -296,8 +299,6 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                   Expanded(
                     child: Text(
                       widget.state.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 16,
@@ -308,7 +309,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                   ),
                   Pill(
                     w: 120,
-                    label: 'As on Aadhaar',
+                    label: l.asOnAadhaar,
                     bg: pillOk.bg,
                     fg: pillOk.fg,
                     dot: pillOk.fg,
@@ -319,8 +320,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           ),
 
           // Mobile number
-          const DTxt(
-            'Mobile number',
+          DTxt(
+            l.mobileNumber,
             x: 20,
             y: 332,
             s: 13,
@@ -351,9 +352,9 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                       ),
                     ),
                   ),
-                  const Text(
-                    'Verified',
-                    style: TextStyle(
+                  Text(
+                    l.statusVerified,
+                    style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -368,16 +369,16 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           // Email
           Field(
             y: 427,
-            label: 'Email (for payout statements)',
+            label: l.emailForStatements,
             controller: _email,
             icon: LucideIcons.mail,
-            placeholder: 'you@example.com',
+            placeholder: l.emailPlaceholder,
             keyboard: TextInputType.emailAddress,
           ),
 
           // Date of birth
-          const DTxt(
-            'Date of birth',
+          DTxt(
+            l.dateOfBirth,
             x: 20,
             y: 522,
             s: 13,
@@ -400,7 +401,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      _dob == null ? 'Select date' : dateOnly(_dob),
+                      _dob == null ? l.selectDate : dateOnly(_dob),
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 16,
@@ -420,8 +421,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           ),
 
           // Blood group
-          const DTxt(
-            'Blood group',
+          DTxt(
+            l.bloodGroup,
             x: 272,
             y: 522,
             s: 13,
@@ -455,9 +456,9 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                     color: C.ink,
                   ),
                   items: [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: '',
-                      child: Text('–'),
+                      child: Text(l.dash),
                     ),
                     for (final b in [
                       'A+', 'A-', 'B+', 'B-',
@@ -475,8 +476,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           ),
 
           // Current address
-          const DTxt(
-            'Current address',
+          DTxt(
+            l.currentAddress,
             x: 20,
             y: 617,
             s: 13,
@@ -519,7 +520,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 color: C.ink,
                 height: 22 / 15,
               ),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -528,9 +529,10 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 focusedErrorBorder: InputBorder.none,
                 filled: false,
                 isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 8),
-                hintText: 'House, street, area, city, PIN',
-                hintStyle: TextStyle(
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                hintText: l.addressHint,
+                hintMaxLines: 1,
+                hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -573,9 +575,9 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Emergency contact',
-                          style: TextStyle(
+                        Text(
+                          l.emergencyContact,
+                          style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
@@ -585,10 +587,12 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                         const SizedBox(height: 2),
                         Text(
                           _ec == null
-                              ? 'Not added yet'
-                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                              ? l.notAddedYet
+                              : l.contactLine(
+                                  asString(_ec!['name']),
+                                  asString(_ec!['relationship']),
+                                  _mask(asString(_ec!['phone'])),
+                                ),
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12,
@@ -599,7 +603,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                     ),
                   ),
                   Text(
-                    _ec == null ? 'Add' : 'Edit',
+                    _ec == null ? l.addBtn : l.editWord,
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -616,7 +620,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
           Btn(
             y: 815,
             h: 56,
-            label: _busy ? 'SAVING…' : 'SAVE CHANGES',
+            label: _busy ? l.savingEllipsis : l.saveChanges,
             onTap: _busy ? null : _save,
           ),
         ],

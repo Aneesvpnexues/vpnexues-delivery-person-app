@@ -3,6 +3,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/labels.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'add_payout_screen.dart';
@@ -45,23 +47,26 @@ class _BankScreenState extends State<BankScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load payout methods');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLoadPayoutMethods);
     }
   }
 
-  static String methodName(Map<String, dynamic> m) => asString(m['type']) == 'upi'
+  static String methodName(AppLocalizations l, Map<String, dynamic> m) => asString(m['type']) == 'upi'
       ? asString(m['upiVpa'])
-      : '${asString(m['bankName'], 'Bank')} • • ${asString(m['accountLast4'])}';
+      : '${asString(m['bankName'], l.bankWord)} • • ${asString(m['accountLast4'])}';
 
   Future<void> _makePrimary(Map<String, dynamic> m) async {
     try {
       await widget.state.api.put('/v1/payout-methods/${asString(m['id'])}/primary');
       if (!mounted) return;
+      final l = AppLocalizations.of(context);
       setState(() => _pick = null);
-      showToast(context, '${methodName(m)} is now your primary account');
+      showToast(context, l.primaryNow(methodName(l, m)));
       _load();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not update the account');
+      if (mounted) {
+        showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errUpdateAccount);
+      }
     }
   }
 
@@ -70,10 +75,12 @@ class _BankScreenState extends State<BankScreen> {
       await widget.state.api.delete('/v1/payout-methods/${asString(m['id'])}');
       if (!mounted) return;
       setState(() => _pick = null);
-      showToast(context, 'Payout method removed');
+      showToast(context, AppLocalizations.of(context).payoutMethodRemoved);
       _load();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not remove the account');
+      if (mounted) {
+        showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errRemoveAccount);
+      }
     }
   }
 
@@ -86,17 +93,23 @@ class _BankScreenState extends State<BankScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final primary = _methods.where((m) => asBool(m['isPrimary'])).toList();
     final main = primary.isNotEmpty ? primary.first : (_methods.isNotEmpty ? _methods.first : null);
     final others = _methods.where((m) => m != main).toList();
     final ordered = main == null ? <Map<String, dynamic>>[] : [main, ...others];
     final pan = _pan;
 
+    // Grow the account list area with its content and pull the schedule card
+    // up so the hero card is never followed by a large empty gap.
+    final listH = (ordered.length * 85.0).clamp(0.0, 160.0).toDouble();
+    final cardsTop = ordered.isEmpty ? 322.0 : 322.0 + listH + (listH >= 160 ? 12.0 : 18.0);
+
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Bank & UPI'),
+          BackBar(title: l.bankTitle),
           DBox(
             x: 20,
             y: 104,
@@ -112,7 +125,7 @@ class _BankScreenState extends State<BankScreen> {
           ),
           if (main != null) ...[
             DTxt(
-              asString(main['type']) == 'upi' ? 'UPI' : asString(main['bankName'], 'Bank account'),
+              asString(main['type']) == 'upi' ? l.upiLabel : asString(main['bankName'], l.bankAccount),
               x: 40,
               y: 122,
               w: 240,
@@ -120,8 +133,9 @@ class _BankScreenState extends State<BankScreen> {
               wt: FontWeight.w700,
               lh: 24,
               c: Colors.white,
+              maxLines: 2,
             ),
-            Pill(x: 289, y: 124, w: 83, label: 'Primary', bg: C.yellow, fg: const Color(0xFF3A3E34), dot: C.green),
+            Pill(x: 289, y: 124, w: 83, label: l.primaryPill, bg: C.yellow, fg: const Color(0xFF3A3E34), dot: C.green),
             DBox(
               x: 40,
               y: 167,
@@ -147,7 +161,9 @@ class _BankScreenState extends State<BankScreen> {
             ),
             DTxt(
               asString(main['type']) == 'upi'
-                  ? (asString(main['verification']) == 'verified' ? 'VERIFIED' : 'VERIFICATION PENDING')
+                  ? (asString(main['verification']) == 'verified'
+                      ? l.statusVerified.toUpperCase()
+                      : l.verificationPending)
                   : '${asString(main['accountHolderName']).toUpperCase()} · ${asString(main['accountType']).toUpperCase()}',
               x: 40,
               y: 258,
@@ -156,13 +172,14 @@ class _BankScreenState extends State<BankScreen> {
               wt: FontWeight.w500,
               lh: 16.8,
               c: const Color(0xFFDFEEE0),
+              maxLines: 2,
             ),
             DTxt(asString(main['ifsc']), x: 232, y: 258, w: 140, s: 12, wt: FontWeight.w500, lh: 16.8, c: const Color(0xFFDFEEE0), align: TextAlign.right),
           ] else ...[
-            DTxt(_loading ? 'Loading…' : 'No payout account yet',
-                x: 40, y: 128, w: 330, s: 20, wt: FontWeight.w700, lh: 28, c: Colors.white),
-            const DTxt('Add a bank account or UPI ID to receive your weekly and instant payouts.',
-                x: 40, y: 164, w: 330, s: 13, lh: 19, c: Color(0xFFDFEEE0)),
+            DTxt(_loading ? l.loadingShort : l.noPayoutAccount,
+                x: 40, y: 128, w: 330, s: 20, wt: FontWeight.w700, lh: 28, c: Colors.white, maxLines: 1, overflow: TextOverflow.ellipsis),
+            DTxt(l.addPayoutAccountBlurb,
+                x: 40, y: 164, w: 330, s: 13, lh: 19, c: const Color(0xFFDFEEE0), maxLines: 3, overflow: TextOverflow.ellipsis),
             if (!_loading)
               Positioned(
                 left: 40,
@@ -173,7 +190,7 @@ class _BankScreenState extends State<BankScreen> {
                   fs: 12,
                   kind: BtnKind.yellow,
                   icon: LucideIcons.plus,
-                  label: 'ADD ACCOUNT',
+                  label: l.addAccountBtn,
                   onTap: () => _add('bank'),
                 ),
               ),
@@ -184,7 +201,7 @@ class _BankScreenState extends State<BankScreen> {
               left: 20,
               top: 322,
               width: 372,
-              height: 160,
+              height: listH,
               child: ListView.separated(
                 padding: EdgeInsets.zero,
                 itemCount: ordered.length,
@@ -193,6 +210,12 @@ class _BankScreenState extends State<BankScreen> {
                   final m = ordered[i];
                   final verified = asString(m['verification']) == 'verified';
                   final failed = asString(m['verification']) == 'failed';
+                  final typeLabel = asString(m['type']) == 'upi' ? l.upiLabel : l.bankWord;
+                  final tags = <String>[
+                    typeLabel,
+                    l.addedOn(dateOnly(m['createdAt'])),
+                    if (asBool(m['isPrimary'])) l.primaryWord else if (asBool(m['isBackup'])) l.backupWord,
+                  ];
                   return GestureDetector(
                     onTap: () => setState(() => _pick = m),
                     child: Container(
@@ -213,14 +236,10 @@ class _BankScreenState extends State<BankScreen> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(methodName(m),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                Text(methodName(l, m),
                                     style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink)),
                                 Text(
-                                  '${asString(m['type']) == 'upi' ? 'UPI' : 'Bank'} · added ${dateOnly(m['createdAt'])}${asBool(m['isPrimary']) ? ' · primary' : asBool(m['isBackup']) ? ' · backup' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  tags.join(' · '),
                                   style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                                 ),
                               ],
@@ -228,7 +247,7 @@ class _BankScreenState extends State<BankScreen> {
                           ),
                           const SizedBox(width: 8),
                           Pill(
-                            label: verified ? 'Verified' : failed ? 'Failed' : 'Pending',
+                            label: verified ? l.statusVerified : failed ? l.statusFailed : l.statusPending,
                             bg: verified ? pillOk.bg : failed ? pillBad.bg : pillWarn.bg,
                             fg: verified ? pillOk.fg : failed ? pillBad.fg : pillWarn.fg,
                             dot: verified ? pillOk.fg : failed ? pillBad.fg : pillWarn.fg,
@@ -241,16 +260,21 @@ class _BankScreenState extends State<BankScreen> {
               ),
             ),
 
-          DBox(x: 20, y: 494, w: 372, h: 216, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          DTxt('Payout schedule', x: 36, y: 509, s: 15, wt: FontWeight.w700, lh: 21),
-          const DTxt('Every Monday · automatic', x: 36, y: 532, w: 250, s: 12, lh: 16.8, c: C.muted),
-          DTxt('Withdraw', x: 300, y: 522, w: 75, s: 14, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.right),
-          DBox(x: 36, y: 566, w: 339, h: 1, bg: C.tint5),
-          DTxt('PAN linked for TDS', x: 36, y: 580, s: 15, wt: FontWeight.w700, lh: 21),
+          DBox(x: 20, y: cardsTop, w: 372, h: 216, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DTxt(l.payoutSchedule, x: 36, y: cardsTop + 15, w: 220, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(l.everyMondayAuto, x: 36, y: cardsTop + 38, w: 250, s: 12, lh: 16.8, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(l.withdrawWord, x: 292, y: cardsTop + 28, w: 84, s: 14, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DBox(x: 36, y: cardsTop + 72, w: 339, h: 1, bg: C.tint5),
+          DTxt(l.panLinkedTds, x: 36, y: cardsTop + 86, w: 250, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1, overflow: TextOverflow.ellipsis),
           DTxt(
-            pan == null ? 'Add your PAN in Documents' : '${asString(pan['numberMasked'], 'PAN')} · ${asString(pan['status']).replaceAll('_', ' ')}',
+            pan == null
+                ? l.addPanInDocs
+                : l.maskedStatus(
+                    asString(pan['numberMasked'], l.panNumber),
+                    statusText(l, asString(pan['status'])),
+                  ),
             x: 36,
-            y: 603,
+            y: cardsTop + 109,
             w: 250,
             s: 12,
             lh: 16.8,
@@ -259,36 +283,36 @@ class _BankScreenState extends State<BankScreen> {
           if (pan != null)
             Pill(
               x: 290,
-              y: 590,
+              y: cardsTop + 96,
               w: 85,
-              label: asString(pan['status']) == 'verified' ? 'Linked' : 'In review',
+              label: asString(pan['status']) == 'verified' ? l.linkedPill : l.statusInReview,
               bg: asString(pan['status']) == 'verified' ? pillOk.bg : pillWarn.bg,
               fg: asString(pan['status']) == 'verified' ? pillOk.fg : pillWarn.fg,
               dot: asString(pan['status']) == 'verified' ? pillOk.fg : pillWarn.fg,
             ),
-          DBox(x: 36, y: 637, w: 339, h: 1, bg: C.tint5),
-          const DTxt('Payout history', x: 36, y: 651, s: 15, wt: FontWeight.w700, lh: 21),
-          const DTxt('Every payout with its bank reference', x: 36, y: 674, w: 250, s: 12, lh: 16.8, c: C.muted),
-          const Positioned(left: 360, top: 664, child: Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F))),
+          DBox(x: 36, y: cardsTop + 143, w: 339, h: 1, bg: C.tint5),
+          DTxt(l.payoutHistory, x: 36, y: cardsTop + 157, w: 250, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(l.payoutHistorySub, x: 36, y: cardsTop + 180, w: 290, s: 12, lh: 16.8, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Positioned(left: 360, top: cardsTop + 170, child: const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F))),
 
           // Bottom action buttons: same width, same left alignment,
           // consistent vertical spacing, and enough room below the last button.
           Btn(
-            y: 744,
+            y: cardsTop + 240,
             w: 372,
             h: 56,
             kind: BtnKind.outline,
             icon: LucideIcons.plus,
-            label: 'ADD BANK ACCOUNT',
+            label: l.addBankAccountBtn,
             onTap: () => _add('bank'),
           ),
           Btn(
-            y: 812,
+            y: cardsTop + 240 + 68,
             w: 372,
             h: 56,
             kind: BtnKind.outline,
             icon: LucideIcons.zap,
-            label: 'ADD UPI ID',
+            label: l.addUpiBtn,
             onTap: () => _add('upi'),
           ),
 
@@ -299,16 +323,16 @@ class _BankScreenState extends State<BankScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(methodName(_pick!),
+                  Text(methodName(l, _pick!),
                       style: const TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
                   const SizedBox(height: 6),
                   Text(
-                    asBool(_pick!['isPrimary']) ? 'This is your primary payout account.' : 'Make this your primary account, or remove it.',
+                    asBool(_pick!['isPrimary']) ? l.primaryPayoutAccountDesc : l.makePrimaryDesc,
                     style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted, height: 19 / 13),
                   ),
                   const SizedBox(height: 18),
                   if (!asBool(_pick!['isPrimary'])) ...[
-                    Btn(w: 324, h: 48, icon: LucideIcons.star, label: 'MAKE PRIMARY', onTap: () => _makePrimary(_pick!)),
+                    Btn(w: 324, h: 48, icon: LucideIcons.star, label: l.makePrimaryBtn, onTap: () => _makePrimary(_pick!)),
                     const SizedBox(height: 10),
                   ],
                   Btn(
@@ -316,9 +340,9 @@ class _BankScreenState extends State<BankScreen> {
                     h: 48,
                     kind: asBool(_pick!['isPrimary']) ? BtnKind.muted : BtnKind.danger,
                     icon: LucideIcons.trash2,
-                    label: asBool(_pick!['isPrimary']) ? 'PRIMARY CAN’T BE REMOVED' : 'REMOVE',
+                    label: asBool(_pick!['isPrimary']) ? l.primaryCantRemove : l.removeBtn,
                     onTap: asBool(_pick!['isPrimary'])
-                        ? () => showToast(context, 'Choose another primary account first')
+                        ? () => showToast(context, l.chooseAnotherPrimary)
                         : () => _remove(_pick!),
                   ),
                 ],

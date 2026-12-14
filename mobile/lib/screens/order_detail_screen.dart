@@ -4,12 +4,40 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
 import 'pickup_qr_screen.dart';
 import 'trip_screen.dart';
 import 'home_shell.dart';
+
+String _stepTitle(AppLocalizations l, String status) => switch (status) {
+      'assigned' => l.statusAssigned,
+      'accepted' => l.statusAccepted,
+      'picked_up' => l.statusPickedUp,
+      'arrived' => l.atDoorstep,
+      _ => l.statusDelivered,
+    };
+
+String _stepSub(AppLocalizations l, String status) => switch (status) {
+      'assigned' => l.stepAssignedSub,
+      'accepted' => l.stepAcceptedSub,
+      'picked_up' => l.stepPickedSub,
+      'arrived' => l.stepArrivedSub,
+      _ => l.stepDeliveredSub,
+    };
+
+String _statusText(AppLocalizations l, String status) => switch (status) {
+      'assigned' => l.statusAssigned,
+      'accepted' => l.statusAccepted,
+      'at_pickup' => l.statusAtPickup,
+      'picked_up' => l.statusPickedUp,
+      'arrived' => l.statusArrived,
+      'delivered' => l.statusDelivered,
+      'cancelled' => l.statusCancelled,
+      _ => status.replaceAll('_', ' '),
+    };
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({
@@ -26,13 +54,7 @@ class OrderDetailScreen extends StatefulWidget {
 }
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
-  static const _steps = [
-    ('assigned', 'Order assigned', 'Accept to lock it in'),
-    ('accepted', 'Accepted', 'Head to the hub'),
-    ('picked_up', 'Picked up', 'Scan every crate’s QR at the hub'),
-    ('arrived', 'At doorstep', 'Swipe when you arrive'),
-    ('delivered', 'Delivered', 'Seller confirms with the handover code'),
-  ];
+  static const _steps = ['assigned', 'accepted', 'picked_up', 'arrived', 'delivered'];
 
   Map<String, dynamic>? _order;
   bool _loading = true;
@@ -46,6 +68,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _load() async {
+    final l = AppLocalizations.of(context);
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -58,14 +81,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : 'Could not load this order';
+        _error = e is ApiException ? e.message : l.errLoadOrder;
       });
     }
   }
 
   static int _stepIndex(String status) {
     if (status == 'at_pickup') return 1;
-    final i = _steps.indexWhere((s) => s.$1 == status);
+    final i = _steps.indexOf(status);
     return i < 0 ? 0 : i;
   }
 
@@ -83,12 +106,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         await widget.state.api.post('/v1/orders/${widget.orderId}/accept');
         if (!mounted) return;
         await _load();
-        if (mounted) showToast(context, 'Order accepted. Head to the hub.');
+        if (mounted) showToast(context, AppLocalizations.of(context).orderAccepted);
       } catch (e) {
         if (mounted) {
           showToast(
             context,
-            e is ApiException ? e.message : 'Could not accept the order',
+            e is ApiException ? e.message : AppLocalizations.of(context).errAcceptOrder,
           );
         }
       } finally {
@@ -106,31 +129,38 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _reject() async {
+    final l = AppLocalizations.of(context);
+    String reasonLabel(String key) => switch (key) {
+          'vehicle' => l.declineVehicle,
+          'unavailable' => l.declineUnavailable,
+          'other' => l.declineOther,
+          _ => l.declineTooFar,
+        };
     final reason = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) {
-        String selected = 'Too far';
-        const reasons = ['Too far', 'Vehicle issue', 'Not available now', 'Other'];
+        String selected = 'too_far';
+        const reasons = ['too_far', 'vehicle', 'unavailable', 'other'];
         return StatefulBuilder(builder: (ctx, setM) {
           return Container(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
             decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
             child: SafeArea(top: false, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Decline this order?', style: TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
+              Text(l.declineTitle, style: const TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
               const SizedBox(height: 6),
-              const Text('Choose a reason. The order will be hidden from your list for this session.', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted, height: 1.4)),
+              Text(l.declineBody, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted, height: 1.4)),
               const SizedBox(height: 12),
               for (final r in reasons)
                 RadioListTile<String>(value: r, groupValue: selected, activeColor: C.green, dense: true, contentPadding: EdgeInsets.zero,
-                  title: Text(r, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, color: C.ink)),
+                  title: Text(reasonLabel(r), style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, color: C.ink)),
                   onChanged: (v) => setM(() => selected = v ?? selected)),
               const SizedBox(height: 8),
               Row(children: [
-                Expanded(child: GestureDetector(onTap: () => Navigator.of(ctx).pop(), child: Container(height: 48, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), border: Border.all(color: C.green, width: 2)), child: const Text('CANCEL', style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.green))))),
+                Expanded(child: GestureDetector(onTap: () => Navigator.of(ctx).pop(), child: Container(height: 48, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), border: Border.all(color: C.green, width: 2)), child: Text(l.cancelBtn, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.green))))),
                 const SizedBox(width: 12),
-                Expanded(child: GestureDetector(onTap: () => Navigator.of(ctx).pop(selected), child: Container(height: 48, alignment: Alignment.center, decoration: BoxDecoration(color: C.danger, borderRadius: BorderRadius.circular(24)), child: const Text('DECLINE ORDER', style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white))))),
+                Expanded(child: GestureDetector(onTap: () => Navigator.of(ctx).pop(selected), child: Container(height: 48, alignment: Alignment.center, decoration: BoxDecoration(color: C.danger, borderRadius: BorderRadius.circular(24)), child: Text(l.declineOrderBtn, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white))))),
               ]),
             ])),
           );
@@ -139,7 +169,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     );
     if (reason == null || !mounted) return;
     widget.state.declineOrderForSession(widget.orderId);
-    showToast(context, 'Order declined');
+    showToast(context, l.orderDeclined);
     Navigator.of(context).maybePop();
   }
 
@@ -156,7 +186,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      if (mounted) showToast(context, 'Could not open Maps');
+      if (mounted) showToast(context, AppLocalizations.of(context).errOpenMaps);
     }
   }
 
@@ -173,6 +203,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(
@@ -184,9 +215,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         child: Stack(
           children: [
             const Backdrop(),
-            const BackBar(title: 'Order'),
+            BackBar(title: l.odTitle),
             DTxt(
-              _error ?? 'Order unavailable',
+              _error ?? l.orderUnavailable,
               x: 20,
               y: 300,
               w: 372,
@@ -197,7 +228,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               maxLines: 3,
             ),
             if (_error != null)
-              Btn(y: 360, label: 'RETRY', onTap: () { setState(() { _loading = true; _error = null; }); _load(); }),
+              Btn(y: 360, label: l.retryBtn, onTap: () { setState(() { _loading = true; _error = null; }); _load(); }),
           ],
         ),
       );
@@ -210,11 +241,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final delivered = status == 'delivered' || status == 'cancelled';
     final handoverCode = asString(o['handoverCode']);
     final label = switch (status) {
-      'assigned' => _busy ? 'ACCEPTING…' : 'ACCEPT ORDER',
-      'accepted' || 'at_pickup' => 'SCAN PICKUP QR',
-      'picked_up' => 'CONTINUE TRIP',
-      'arrived' => 'HAND OVER ORDER',
-      _ => 'BACK TO ORDERS',
+      'assigned' => _busy ? l.odAccepting : l.odAcceptOrder,
+      'accepted' || 'at_pickup' => l.odScanPickup,
+      'picked_up' => l.odContinueTrip,
+      'arrived' => l.odHandOver,
+      _ => l.odBackToOrders,
     };
 
     String? at(String key) {
@@ -258,7 +289,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       x: 240,
                       y: 60,
                       w: 152,
-                      label: statusLabel(status),
+                      label: _statusText(l, status),
                       bg: C.green,
                       fg: const Color(0xFFD6EE75),
                     ),
@@ -270,24 +301,26 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           const SizedBox(width: 14),
                           const Icon(LucideIcons.lock, size: 16, color: C.green),
                           const SizedBox(width: 8),
-                          const Text('Handover OTP', style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted)),
+                          Text(l.handoverOtp, maxLines: 1, style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted)),
                           const SizedBox(width: 10),
                           Text(handoverCode, style: const TextStyle(fontFamily: 'Inter', fontSize: 19, fontWeight: FontWeight.w700, color: C.ink, letterSpacing: 3)),
                         ]),
                       ),
                     Pill(
                       x: 20, y: 190, w: 170,
-                      label: '${asDouble(o['distanceKm'])} km · ${asInt(o['etaMinutes']) > 0 ? '${asInt(o['etaMinutes'])} min' : 'ETA n/a'}',
+                      label: asInt(o['etaMinutes']) > 0
+                          ? l.distanceEta(asDouble(o['distanceKm']).toStringAsFixed(1), asInt(o['etaMinutes']))
+                          : l.distanceEtaNa(asDouble(o['distanceKm']).toStringAsFixed(1)),
                       bg: Colors.white, fg: const Color(0xFF3A4A40), dot: const Color(0xFF555555),
                     ),
                     Positioned(
                       left: 259, top: 174,
-                      child: Btn(w: 133, h: 48, fs: 12, icon: LucideIcons.navigation, label: 'NAVIGATE', onTap: () => _navigate(o, current <= 1)),
+                      child: Btn(w: 133, h: 48, fs: 12, icon: LucideIcons.navigation, label: l.navigateBtn, onTap: () => _navigate(o, current <= 1)),
                     ),
 
-                    const DTxt('ORDER', x: 20, y: 248, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: .3),
-                    DTxt('#${asString(o['orderCode'])}', x: 20, y: 261, s: 28, wt: FontWeight.w700, lh: 38),
-                    const DTxt('You earn', x: 292, y: 247, w: 100, s: 12, lh: 16.8, c: C.muted, align: TextAlign.right),
+                    DTxt(l.orderUpper, x: 20, y: 248, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: .3),
+                    DTxt('#${asString(o['orderCode'])}', x: 20, y: 261, s: 28, wt: FontWeight.w700, lh: 38, maxLines: 1),
+                    DTxt(l.youEarn, x: 292, y: 247, w: 100, s: 12, lh: 16.8, c: C.muted, align: TextAlign.right),
                     DTxt(money(earning), x: 292, y: 266, w: 100, s: 24, wt: FontWeight.w700, lh: 32, c: C.accent, align: TextAlign.right),
 
                     DBox(x: 20, y: 314, w: 372, h: 262, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
@@ -302,19 +335,23 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         DBox(x: 43, y: 340 + i * 48 - 4, w: 8, h: 8, r: 4, bg: C.accent),
                       ] else
                         DBox(x: 41, y: 340 + i * 48 - 6, w: 12, h: 12, r: 6, bg: Colors.white, border: Border.all(color: const Color(0xFFC9D6C9), width: 2)),
-                      DTxt(_steps[i].$2, x: 69, y: 340 + i * 48 - 11, s: 14, wt: FontWeight.w700, lh: 19.6, c: (i < current || status == 'delivered' || i == current) ? C.ink : C.muted),
+                      DTxt(_stepTitle(l, _steps[i]), x: 69, y: 340 + i * 48 - 11, w: 300, s: 14, wt: FontWeight.w700, lh: 19.6, maxLines: 1, c: (i < current || status == 'delivered' || i == current) ? C.ink : C.muted),
                       DTxt(
-                        at(_steps[i].$1) != null ? '${_time(at(_steps[i].$1))}${i == 2 ? ' · ${crates.length} crates' : ''}' : _steps[i].$3,
+                        at(_steps[i]) != null
+                            ? (i == 2
+                                ? l.stepPickedAt(_time(at(_steps[i])), l.crates(crates.length))
+                                : _time(at(_steps[i])))
+                            : _stepSub(l, _steps[i]),
                         x: 69, y: 340 + i * 48 + 9, w: 300, s: 12, lh: 16.8, c: C.muted, maxLines: 1,
                       ),
                     ],
 
                     DBox(x: 20, y: 592, w: 372, h: 96, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
                     DBox(x: 37, y: 611, w: 48, h: 48, r: 24, gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF9CC42C), Color(0xFF247947)]),
-                      child: Center(child: Text(initials(asString(o['customerName'], 'Customer')), style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)))),
-                    DTxt(asString(o['customerName'], 'Customer'), x: 97, y: 608, w: 220, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
+                      child: Center(child: Text(initials(asString(o['customerName'], l.customerFallback)), style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)))),
+                    DTxt(asString(o['customerName'], l.customerFallback), x: 97, y: 608, w: 220, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
                     DTxt(asString(o['dropAddress']), x: 97, y: 628, w: 215, s: 12, lh: 18, c: C.muted, maxLines: 2),
-                    RoundBtn(icon: LucideIcons.phone, x: 328, y: 611, onTap: () => showToast(context, 'Calls connect through a masked number (${asString(o['customerPhoneMasked'])}). Coming soon.')),
+                    RoundBtn(icon: LucideIcons.phone, x: 328, y: 611, onTap: () => showToast(context, l.maskedCallsSoon(asString(o['customerPhoneMasked'])))),
 
                     DBox(x: 20, y: 704, w: 372, h: 78, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
                     const Positioned(left: 36, top: 719, child: Icon(LucideIcons.messageCircle, size: 16, color: Color(0xFF795109))),
@@ -322,8 +359,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       left: 65, top: 714, width: 310,
                       child: Text.rich(
                         TextSpan(children: [
-                          const TextSpan(text: 'Customer note: ', style: TextStyle(fontWeight: FontWeight.w700)),
-                          TextSpan(text: asString(o['dropInstructions']).isEmpty ? 'No special instructions.' : asString(o['dropInstructions'])),
+                          TextSpan(text: l.customerNotePrefix, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          TextSpan(text: asString(o['dropInstructions']).isEmpty ? l.noInstructions : asString(o['dropInstructions'])),
                         ]),
                         style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, color: Color(0xFF795109), height: 20 / 13.5),
                         maxLines: 3, overflow: TextOverflow.ellipsis,
@@ -331,10 +368,22 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     ),
 
                     DBox(x: 20, y: 798, w: 372, h: 118, r: 22, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-                    const DTxt('ORDER DETAILS', x: 36, y: 812, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: .3),
-                    DTxt('Crates: ${crates.isNotEmpty ? crates.length : asInt(o['crateCount'])}  •  Total weight: ${(crates.fold<int>(0, (p, c) => p + asInt(c['weightGrams'])) / 1000).toStringAsFixed(1)} kg', x: 36, y: 832, w: 340, s: 13, wt: FontWeight.w600, lh: 18, c: C.ink, maxLines: 2),
-                    DTxt('Pay: base ${money(asInt(o['payBasePaise']))}  + distance ${money(asInt(o['payDistancePaise']))}  + tip ${money(asInt(o['tipPaise']))}', x: 36, y: 858, w: 340, s: 12.5, lh: 18, c: C.muted, maxLines: 2),
-                    DTxt('Pickup: ${asString((o['pickup'] is Map) ? (o['pickup'] as Map)['name'] : o['hubName'])}', x: 36, y: 884, w: 340, s: 12.5, lh: 18, c: C.muted, maxLines: 1),
+                    DTxt(l.orderDetailsUpper, x: 36, y: 812, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: .3),
+                    DTxt(
+                      l.detailsCratesWeight(
+                        crates.isNotEmpty ? crates.length : asInt(o['crateCount']),
+                        (crates.fold<int>(0, (p, c) => p + asInt(c['weightGrams'])) / 1000).toStringAsFixed(1),
+                      ),
+                      x: 36, y: 832, w: 340, s: 13, wt: FontWeight.w600, lh: 18, c: C.ink, maxLines: 2,
+                    ),
+                    DTxt(
+                      l.detailsPay(money(asInt(o['payBasePaise'])), money(asInt(o['payDistancePaise'])), money(asInt(o['tipPaise']))),
+                      x: 36, y: 858, w: 340, s: 12.5, lh: 18, c: C.muted, maxLines: 2,
+                    ),
+                    DTxt(
+                      l.detailsPickup(asString((o['pickup'] is Map) ? (o['pickup'] as Map)['name'] : o['hubName'])),
+                      x: 36, y: 884, w: 340, s: 12.5, lh: 18, c: C.muted, maxLines: 1,
+                    ),
                   ],
                 ),
               ),
@@ -359,7 +408,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         behavior: HitTestBehavior.opaque,
                         onTap: _busy ? null : _reject,
                         child: Container(height: 52, alignment: Alignment.center, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(26), border: Border.all(color: C.danger, width: 1.5)),
-                          child: const Text('REJECT', style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.danger))),
+                          child: Text(l.rejectBtn, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.danger))),
                       )),
                       const SizedBox(width: 12),
                       Expanded(flex: 2, child: GestureDetector(
@@ -368,7 +417,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         child: Container(height: 52, alignment: Alignment.center, decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(26), boxShadow: sh(10, 18, .18)),
                           child: _busy
                               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
-                              : const Text('ACCEPT ORDER', style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white))),
+                              : Text(l.odAcceptOrder, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white))),
                       )),
                     ]),
                   ] else ...[
@@ -382,17 +431,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
                             : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                                 if (status == 'accepted' || status == 'at_pickup') ...[const Icon(LucideIcons.scanLine, size: 16, color: Colors.white), const SizedBox(width: 8)],
-                                Text(label, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+                                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
                               ]),
                       ),
                     ),
                   ],
                   const SizedBox(height: 8),
                   GestureDetector(
-                    onTap: () => showToast(context, 'Open Help & support from your profile'),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4),
-                      child: Text('Report a problem with this order', style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: C.green)),
+                    onTap: () => showToast(context, l.openSupportFromProfile),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(l.reportProblem, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: C.green)),
                     ),
                   ),
                 ],

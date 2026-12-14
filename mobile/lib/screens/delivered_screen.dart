@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
@@ -54,7 +55,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not wrap up this order');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errWrapUpOrder);
     }
   }
 
@@ -62,9 +63,9 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     setState(() => _fb = key);
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/feedback', body: {'dropOffEase': key});
-      if (mounted) showToast(context, 'Thanks for the feedback');
+      if (mounted) showToast(context, AppLocalizations.of(context).thanksFeedback);
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save feedback');
+      if (mounted) showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errSaveFeedback);
     }
   }
 
@@ -94,6 +95,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(child: Center(child: CircularProgressIndicator(color: C.green)));
@@ -119,7 +121,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             x: 121,
             y: 250,
             w: 170,
-            label: 'Delivered · ${deliveredAt.isEmpty ? '' : _time(deliveredAt.first['at'])}',
+            label: l.deliveredAt(deliveredAt.isEmpty ? '' : _time(context, deliveredAt.first['at'])),
             bg: pillOk.bg,
             fg: pillOk.fg,
             dot: pillOk.fg,
@@ -128,32 +130,37 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             left: 10,
             top: 280,
             width: 392,
-            child: Text.rich(
-              TextSpan(children: [
-                const TextSpan(text: 'Fresh, and '),
-                TextSpan(
-                  text: 'right on time',
-                  style: TextStyle(
-                    foreground: Paint()
-                      ..shader = const LinearGradient(
-                        colors: [Color(0xFF4F8A25), Color(0xFF8C7E0C)],
-                      ).createShader(const Rect.fromLTWH(0, 0, 200, 40)),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: l.freshAnd),
+                  TextSpan(
+                    text: l.rightOnTime,
+                    style: TextStyle(
+                      foreground: Paint()
+                        ..shader = const LinearGradient(
+                          colors: [Color(0xFF4F8A25), Color(0xFF8C7E0C)],
+                        ).createShader(const Rect.fromLTWH(0, 0, 200, 40)),
+                    ),
                   ),
+                  const TextSpan(text: '.'),
+                ]),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 29,
+                  fontWeight: FontWeight.w700,
+                  height: 40.6 / 29,
+                  color: C.ink,
                 ),
-                const TextSpan(text: '.'),
-              ]),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 29,
-                fontWeight: FontWeight.w700,
-                height: 40.6 / 29,
-                color: C.ink,
               ),
             ),
           ),
           DTxt(
-            '#${asString(o?['orderCode'])} handed to ${asString(o?['customerName'])}${tripMin != null ? ' · $tripMin min trip' : ''}',
+            tripMin != null
+                ? l.orderHandedToTrip('#${asString(o?['orderCode'])}', asString(o?['customerName']), tripMin)
+                : l.orderHandedTo('#${asString(o?['orderCode'])}', asString(o?['customerName'])),
             x: 20,
             y: 331,
             w: 372,
@@ -162,6 +169,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             lh: 20,
             c: C.muted,
             align: TextAlign.center,
+            maxLines: 2,
           ),
           DBox(x: 20, y: 372, w: 372, h: 187, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           DBox(
@@ -172,30 +180,32 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             r: 2,
             gradient: const LinearGradient(colors: [Color(0xFF247947), Color(0xFF9CC42C), Color(0xFFF8D92F)]),
           ),
-          const DTxt('You earned', x: 37, y: 405, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-          DTxt('+${money(earning)}', x: 175, y: 393, w: 200, s: 26, wt: FontWeight.w700, lh: 36, c: C.accent, align: TextAlign.right),
-          const DTxt('Base pay', x: 37, y: 448, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-          DTxt(money(asInt(o?['payBasePaise'])), x: 175, y: 447, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+          DTxt(l.youEarned, x: 37, y: 405, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt('+${money(earning)}', x: 175, y: 393, w: 200, s: 26, wt: FontWeight.w700, lh: 36, c: C.accent, align: TextAlign.right, maxLines: 1),
+          DTxt(l.basePay, x: 37, y: 448, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(money(asInt(o?['payBasePaise'])), x: 175, y: 447, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right, maxLines: 1),
           DTxt(
-            'Distance pay · ${asDouble(o?['distanceKm'])} km${tip > 0 ? ' · tip ${money(tip)}' : ''}',
+            tip > 0
+                ? '${l.distancePayKm(asDouble(o?['distanceKm']).toString())} · ${l.tipAmount(money(tip))}'
+                : l.distancePayKm(asDouble(o?['distanceKm']).toString()),
             x: 37,
             y: 481,
-            w: 200,
+            w: 240,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
             c: C.muted,
-            maxLines: 1,
+            maxLines: 2,
           ),
-          DTxt(money(asInt(o?['payDistancePaise']) + tip), x: 175, y: 480, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
-          DBox(x: 37, y: 511, w: 338, h: 1, bg: C.tint5),
-          const DTxt('Today so far', x: 37, y: 525, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
+          DTxt(money(asInt(o?['payDistancePaise']) + tip), x: 245, y: 480, w: 130, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right, maxLines: 1),
+          DBox(x: 37, y: 522, w: 338, h: 1, bg: C.tint5),
+          DTxt(l.todaySoFar, x: 37, y: 536, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
           DTxt(
             today == null
-                ? '…'
-                : '${asInt(today['deliveries'])} ${asInt(today['deliveries']) == 1 ? 'delivery' : 'deliveries'} · ${money(asInt(today['netPaise']))}',
+                ? l.ellipsis
+                : l.deliveriesAndAmount(asInt(today['deliveries']), money(asInt(today['netPaise']))),
             x: 175,
-            y: 524,
+            y: 535,
             w: 200,
             s: 14,
             wt: FontWeight.w700,
@@ -204,52 +214,60 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             align: TextAlign.right,
           ),
           DBox(x: 20, y: 578, w: 372, h: 69, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDFEBC3))),
-          const DTxt('Available to withdraw', x: 37, y: 594, s: 14, wt: FontWeight.w700, lh: 20),
-          DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
-          const DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617, w: 338, s: 12, lh: 17, c: C.muted),
-          const DTxt('How was the drop-off?', x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2),
-          for (var i = 0; i < 3; i++)
-            Positioned(
-              left: [20, 118, 246][i].toDouble(),
-              top: 689,
-              child: GestureDetector(
-                onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
-                child: IntrinsicWidth(
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
-                    ),
-                    child: Text(
-                      ['Smooth', 'Hard to find', 'Long wait'][i],
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+          DTxt(l.availableToWithdrawLabel, x: 37, y: 594, w: 190, s: 14, wt: FontWeight.w700, lh: 20, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right, maxLines: 1),
+          DTxt(l.weeklyOrInstant, x: 37, y: 615, w: 338, s: 11.5, lh: 15, c: C.muted, maxLines: 2, overflow: TextOverflow.ellipsis),
+          DTxt(l.howWasDropoff, x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2, maxLines: 1),
+          Positioned(
+            left: 20,
+            top: 689,
+            width: 372,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  GestureDetector(
+                    onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
+                    child: IntrinsicWidth(
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 15),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
+                        ),
+                        child: Text(
+                          [l.feedbackSmooth, l.feedbackHardToFind, l.feedbackLongWait][i],
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
-          Btn(y: 781, label: 'BACK TO ORDERS', onTap: _backToOrders),
-          DTxt('Back to home', x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
+          ),
+          Btn(y: 781, label: l.backToOrders, onTap: _backToOrders),
+          DTxt(l.backToHome, x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done, maxLines: 1),
         ],
       ),
     );
   }
 
-  static String _time(dynamic v) {
+  static String _time(BuildContext context, dynamic v) {
     final d = parseDate(v);
     if (d == null) return '';
-    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    final m = d.minute.toString().padLeft(2, '0');
-    return '$h:$m ${d.hour < 12 ? 'am' : 'pm'}';
+    return MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(d),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
   }
 }
 

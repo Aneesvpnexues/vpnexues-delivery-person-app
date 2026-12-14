@@ -1,9 +1,10 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'trip_screen.dart';
@@ -56,7 +57,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load crates');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLoadCrates);
     }
   }
 
@@ -67,16 +68,25 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
       if (!mounted) return;
       final crate = res is Map && res['crate'] is Map ? Map<String, dynamic>.from(res['crate'] as Map) : const <String, dynamic>{};
       HapticFeedback.mediumImpact();
-      showToast(context, 'Crate ${asInt(crate['position'])} of ${asInt(res is Map ? res['total'] : null)} verified • ${asString(crate['label'])}');
+      final l = AppLocalizations.of(context);
+      showToast(
+        context,
+        l.crateVerifiedToast(
+          asInt(crate['position']),
+          asInt(res is Map ? res['total'] : null),
+          asString(crate['label']),
+        ),
+      );
       setState(() { _manual = null; _manualError = null; });
       _code.clear();
       await _load();
     } catch (e) {
-      var msg = 'Could not verify this crate';
+      final l = AppLocalizations.of(context);
+      var msg = l.errVerifyCrate;
       if (e is ApiException) {
-        msg = e.message.isNotEmpty ? e.message : 'Could not verify this crate';
+        msg = e.message.isNotEmpty ? e.message : l.errVerifyCrate;
         if (e.code.isNotEmpty) {
-          msg = '$msg (${e.code})';
+          msg = l.errCodeSuffix(msg, e.code);
         }
       }
       if (mounted) {
@@ -91,7 +101,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     final crates = mapList(_order?['crates']);
     final next = crates.where((c) => !asBool(c['scanned'])).toList();
     if (next.isEmpty) {
-      showToast(context, 'All crates are scanned');
+      showToast(context, AppLocalizations.of(context).allCratesScanned);
       return;
     }
     // Verify the next crate immediately on tap: trial orders expose the code
@@ -106,12 +116,12 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/pickup', body: const <String, dynamic>{});
       if (!mounted) return;
-      showToast(context, 'Pickup confirmed. Trip started.');
+      showToast(context, AppLocalizations.of(context).pickupConfirmed);
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => TripScreen(state: widget.state, orderId: widget.orderId),
       ));
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not confirm pickup');
+      if (mounted) showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errConfirmPickup);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -119,6 +129,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(background: Color(0xFF142A1F), child: Center(child: CircularProgressIndicator(color: Color(0xFFB6DC45))));
@@ -168,7 +179,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
             onTap: () => Navigator.of(context).maybePop(),
             child: const Icon(LucideIcons.arrowLeft, size: 20, color: Colors.white),
           ),
-          const DTxt('Scan pickup QR', x: 70, y: 57, w: 272, s: 20, wt: FontWeight.w700, lh: 28, c: Colors.white, align: TextAlign.center),
+          DTxt(l.scanPickupQr, x: 70, y: 57, w: 272, s: 20, wt: FontWeight.w700, lh: 28, c: Colors.white, align: TextAlign.center, maxLines: 2),
           DBox(
             x: 344,
             y: 48,
@@ -240,15 +251,16 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
               child: const Icon(LucideIcons.check, size: 28, color: Colors.white),
             ),
           DTxt(
-            all ? 'All crates verified' : 'Point at the QR label on each crate',
+            all ? l.allCratesVerified : l.pointAtQr,
             x: 20,
             y: 379,
             w: 372,
             s: 14,
             wt: FontWeight.w600,
-            lh: 20,
+            lh: 21,
             c: const Color(0xFFB6DC45),
             align: TextAlign.center,
+            maxLines: 2,
           ),
 
           DBox(x: 20, y: 410, w: 372, h: 296, r: 28, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .06)),
@@ -256,12 +268,20 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
             x: 39,
             y: 426,
             w: all ? 110 : 136,
-            label: all ? 'QR verified' : 'Scanning crates',
+            label: all ? l.qrVerified : l.scanningCrates,
             bg: all ? pillOk.bg : pillWarn.bg,
             fg: all ? pillOk.fg : pillWarn.fg,
             dot: all ? pillOk.fg : pillWarn.fg,
           ),
-          DTxt('#${asString(o?['orderCode'])}${all ? ' matched' : ''}', x: 39, y: 456, w: 250, s: 20, wt: FontWeight.w700, lh: 28),
+          DTxt(
+            all ? l.orderMatched(asString(o?['orderCode'])) : '#${asString(o?['orderCode'])}',
+            x: 39,
+            y: 456,
+            w: 250,
+            s: 20,
+            wt: FontWeight.w700,
+            lh: 28,
+          ),
           DTxt('$scanned/${crates.length}', x: 300, y: 448, w: 74, s: 22, wt: FontWeight.w700, lh: 30, c: C.accent, align: TextAlign.right),
           DTxt(asString(pickup['name']), x: 39, y: 486, w: 334, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
           Positioned(
@@ -270,7 +290,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
             width: 334,
             height: 180,
             child: crates.isEmpty
-                ? const Center(child: Text('No crates found for this order.', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)))
+                ? Center(child: Text(l.noCratesFound, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)))
                 : ListView.separated(
                     padding: const EdgeInsets.only(top: 2, bottom: 4),
                     itemCount: crates.length,
@@ -292,9 +312,9 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                             child: Icon(scannedCrate ? LucideIcons.check : LucideIcons.package, size: 17, color: scannedCrate ? C.accent : C.green)),
                           const SizedBox(width: 10),
                           Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('Crate ${asInt(c['position'])} of ${crates.length}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w700, color: C.ink)),
+                            Text(l.crateOf(asInt(c['position']), crates.length), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w700, color: C.ink)),
                             const SizedBox(height: 2),
-                            Text('${asString(c['label'])} Â· ${(asInt(c['weightGrams']) / 1000).toStringAsFixed(1)} kg Â· ${scannedCrate ? 'verified' : (next ? 'scan next' : 'not scanned')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: C.muted)),
+                            Text(l.crateMeta(asString(c['label']), (asInt(c['weightGrams']) / 1000).toStringAsFixed(1), scannedCrate ? l.crateVerified : (next ? l.crateScanNext : l.crateNotScanned)), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: C.muted)),
                           ])),
                           Icon(scannedCrate ? LucideIcons.checkCircle2 : (next ? LucideIcons.scanLine : LucideIcons.circle), size: 18, color: scannedCrate ? C.accent : (next ? C.green : const Color(0xFFB7C4B7))),
                         ]),
@@ -304,26 +324,26 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
           ),
           DBox(x: 20, y: 714, w: 372, h: 68, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
           const Positioned(left: 36, top: 734, child: Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFF795109))),
-          const DTxt(
-            "Seal broken or crate damaged? Don't pick it up — report it to the hub first.",
+          DTxt(
+            l.damagedCrateWarning,
             x: 64,
             y: 724,
             w: 314,
             s: 12.5,
             lh: 17,
-            c: Color(0xFF795109),
+            c: const Color(0xFF795109),
             maxLines: 2,
           ),
 
           Btn(
             y: 792,
-            label: _busy ? 'PLEASE WAIT...' : all ? 'CONFIRM PICKUP & START TRIP' : 'SCAN ${crates.length - scanned} MORE CRATE${crates.length - scanned == 1 ? '' : 'S'}',
+            label: _busy ? l.pleaseWait : all ? l.confirmPickupStartTrip : l.scanMoreCrates(crates.length - scanned),
             kind: _busy ? BtnKind.muted : BtnKind.primary,
             disabled: _busy,
             onTap: _busy ? null : (all ? _confirm : _tapScan),
           ),
           DTxt(
-            'Enter crate code manually',
+            l.enterCrateCodeManually,
             x: 20,
             y: 850,
             w: 372,
@@ -341,11 +361,11 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Enter crate code',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
+                  Text(l.enterCrateCode,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
                   const SizedBox(height: 6),
-                  const Text('Type the code printed under the QR label.',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted, height: 19 / 13)),
+                  Text(l.typeCodeUnderQr,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.muted, height: 19 / 13)),
                   const SizedBox(height: 14),
                   Container(
                     height: 52,
@@ -367,7 +387,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               if (_manualError != null) setState(() => _manualError = null);
                             },
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               filled: false,
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
@@ -377,7 +397,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               focusedErrorBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'VPN-CRATE-1234',
+                              hintText: AppLocalizations.of(context).scanCodeHint,
                               hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.muted),
                             ),
                           ),
@@ -396,10 +416,10 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                   Btn(
                     w: 324,
                     h: 48,
-                    label: _busy ? 'CHECKINGâ€¦' : 'VERIFY CRATE',
+                    label: _busy ? l.checking : l.verifyCrate,
                     onTap: _busy ? null : () {
                       if (_code.text.trim().isEmpty) {
-                        showToast(context, 'Enter the crate code');
+                        showToast(context, l.enterCrateCodeToast);
                       } else {
                         _scan(_code.text);
                       }

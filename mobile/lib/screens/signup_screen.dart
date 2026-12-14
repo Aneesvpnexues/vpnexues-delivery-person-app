@@ -9,6 +9,8 @@ import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
 import '../core/cities.dart';
+import '../core/labels.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
@@ -244,6 +246,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> _sendOtp() async {
     FocusScope.of(context).unfocus();
+    final l = AppLocalizations.of(context);
     if (!_submittedOnce) setState(() => _submittedOnce = true);
 
     final name = _name.text.trim();
@@ -258,14 +261,14 @@ class _SignupScreenState extends State<SignupScreen> {
 
     if (name.length < 2) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your full name');
+      showToast(context, l.errEnterFullName);
       return;
     }
 
     final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
     if (internationalDigits.length < 8 || internationalDigits.length > 15) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid international mobile number');
+      showToast(context, l.errValidInternational);
       return;
     }
 
@@ -273,25 +276,25 @@ class _SignupScreenState extends State<SignupScreen> {
     if (_selectedCountryCode != '+91' ||
         !RegExp(r'^[6-9]\d{9}$').hasMatch(phoneNumber)) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid 10-digit Indian mobile number (+91)');
+      showToast(context, l.errInvalidIndianMobile);
       return;
     }
 
     if (city.isEmpty) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter or choose your city');
+      showToast(context, l.errEnterOrChooseCity);
       return;
     }
 
     if (_cityId == null) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Please select a city from the available city list');
+      showToast(context, l.errSelectCityFromList);
       return;
     }
 
     if (!_agree) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Please accept the partner terms to continue');
+      showToast(context, l.errAcceptTerms);
       return;
     }
 
@@ -373,7 +376,7 @@ class _SignupScreenState extends State<SignupScreen> {
         context,
         e is ApiException
             ? e.message
-            : 'Could not send the verification code. Please try again.',
+            : l.errSendCodeRetry,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -411,22 +414,24 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   String _firebaseErrorMessage(FirebaseAuthException error) {
+    final l = AppLocalizations.of(context);
     switch (error.code) {
       case 'invalid-phone-number':
-        return 'Please enter a valid mobile number.';
+        return l.errInvalidPhoneNumber;
       case 'too-many-requests':
-        return 'Too many attempts. Please try again later.';
+        return l.errTooManyAttempts;
       case 'quota-exceeded':
-        return 'SMS verification limit reached. Please try again later.';
+        return l.errSmsLimit;
       case 'app-not-authorized':
-        return 'This app is not authorised for Firebase phone verification.';
+        return l.errAppNotAuthorized;
       default:
-        return error.message ?? 'Unable to send the verification code.';
+        return error.message ?? l.errUnableSendCode;
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final media = MediaQuery.of(context);
     final keyboardInset = media.viewInsets.bottom;
     final bottomSafe = media.padding.bottom;
@@ -467,8 +472,8 @@ class _SignupScreenState extends State<SignupScreen> {
               child: Column(
                 children: [
                   _SignupTopBar(
-                    title: 'Create account',
-                    stepLabel: 'Step 1 of 5',
+                    title: l.signupCreateTitle,
+                    stepLabel: l.stepOf5(1),
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   const Padding(
@@ -545,7 +550,7 @@ class _SignupScreenState extends State<SignupScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _SignupPrimaryButton(
-                              label: _busy ? 'SENDING…' : 'SEND OTP',
+                              label: _busy ? l.sending : l.sendOtp,
                               busy: _busy,
                               onTap: _busy ? null : _sendOtp,
                             ),
@@ -561,15 +566,15 @@ class _SignupScreenState extends State<SignupScreen> {
                                     ),
                                   );
                                 },
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
                                     vertical: 10,
                                   ),
                                   child: Text(
-                                    'Already a partner? Log in',
+                                    l.alreadyPartnerLogin,
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontFamily: 'Inter',
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
@@ -594,12 +599,13 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildHeader() {
+    final l = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'JOIN THE HARVEST CREW',
-          style: TextStyle(
+        Text(
+          l.joinHarvestCrew,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 11,
             fontWeight: FontWeight.w700,
@@ -609,12 +615,12 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        const Wrap(
+        Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              'Ride with us. ',
-              style: TextStyle(
+              l.rideWithUs,
+              style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 28,
                 fontWeight: FontWeight.w700,
@@ -623,14 +629,14 @@ class _SignupScreenState extends State<SignupScreen> {
               ),
             ),
             GradientText(
-              'Earn fresh.',
-              style: TextStyle(
+              l.earnFresh,
+              style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 28,
                 fontWeight: FontWeight.w700,
                 height: 1.2,
               ),
-              gradient: LinearGradient(
+              gradient: const LinearGradient(
                 colors: [
                   Color(0xFF247947),
                   Color(0xFF8A7600),
@@ -642,9 +648,9 @@ class _SignupScreenState extends State<SignupScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        const Text(
-          'Takes about 5 minutes. Keep your Aadhaar, driving licence and bank details ready.',
-          style: TextStyle(
+        Text(
+          l.signupTimeNote,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 13.2,
             fontWeight: FontWeight.w500,
@@ -657,14 +663,15 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildNameField() {
+    final l = AppLocalizations.of(context);
     final hasError = _submittedOnce && _name.text.trim().length < 2;
     return Column(
       key: _nameKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Full name',
-          style: TextStyle(
+        Text(
+          l.fullName,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -701,21 +708,21 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Enter your full legal name',
-              hintStyle: TextStyle(
+              hintText: l.enterFullLegalName,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
@@ -732,6 +739,7 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildMobileField() {
+    final l = AppLocalizations.of(context);
     final digits = _mobile.text.replaceAll(RegExp(r'\\D'), '');
     final fullDigits =
         '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\\D'), '');
@@ -742,9 +750,9 @@ class _SignupScreenState extends State<SignupScreen> {
       key: _mobileKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Mobile number',
-          style: TextStyle(
+        Text(
+          l.mobileNumber,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -799,7 +807,6 @@ class _SignupScreenState extends State<SignupScreen> {
                           Flexible(
                             child: Text(
                               dialCode,
-                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 14,
@@ -831,7 +838,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: l.searchCountryHint,
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -906,28 +913,28 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
-              hintStyle: TextStyle(
+              hintText: l.mobileNumber,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 15,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
         const SizedBox(height: 6),
-        const Text(
-          'Include your number without the country code.',
-          style: TextStyle(
+        Text(
+          l.includeWithoutCode,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 12,
             fontWeight: FontWeight.w500,
@@ -937,9 +944,9 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
         if (hasError) ...[
           const SizedBox(height: 4),
-          const Text(
-            'Enter a valid mobile number with 8–15 digits including the country code.',
-            style: TextStyle(
+          Text(
+            l.errValidMobile8to15,
+            style: const TextStyle(
               fontFamily: 'Inter',
               fontSize: 11,
               color: Color(0xFFB3261E),
@@ -951,15 +958,16 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildCityField() {
+    final l = AppLocalizations.of(context);
     final hasError = _submittedOnce && _cityCtl.text.trim().isEmpty;
 
     return Column(
       key: _cityKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'City',
-          style: TextStyle(
+        Text(
+          l.cityLabel,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -1029,21 +1037,21 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Type or choose your city',
-              hintStyle: TextStyle(
+              hintText: l.cityHint,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
               ),
-              contentPadding: EdgeInsets.symmetric(vertical: 16),
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
         ),
@@ -1058,6 +1066,7 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildCityDropdown() {
+    final l = AppLocalizations.of(context);
     final st = widget.state;
     final visible = _visibleCities;
     final query = _cityCtl.text.trim();
@@ -1083,10 +1092,10 @@ class _SignupScreenState extends State<SignupScreen> {
               color: const Color(0xFFFFF7E6),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      "Couldn't refresh cities — using the saved list.",
-                      style: TextStyle(
+                      l.citiesRefreshFailed,
+                      style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -1096,9 +1105,9 @@ class _SignupScreenState extends State<SignupScreen> {
                   ),
                   GestureDetector(
                     onTap: () => st.loadCities(),
-                    child: const Text(
-                      'Retry',
-                      style: TextStyle(
+                    child: Text(
+                      l.retryBtn,
+                      style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1111,11 +1120,11 @@ class _SignupScreenState extends State<SignupScreen> {
               ),
             ),
           if (loading)
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Text(
-                'Loading cities…',
-                style: TextStyle(
+                l.loadingCities,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
@@ -1145,7 +1154,6 @@ class _SignupScreenState extends State<SignupScreen> {
                     Expanded(
                       child: Text(
                         city['name'].toString(),
-                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 15,
@@ -1156,13 +1164,15 @@ class _SignupScreenState extends State<SignupScreen> {
                     ),
                     if (city['state'] != null &&
                         city['state'].toString().trim().isNotEmpty)
-                      Text(
-                        city['state'].toString(),
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: C.muted,
+                      Flexible(
+                        child: Text(
+                          city['state'].toString(),
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: C.muted,
+                          ),
                         ),
                       ),
                   ],
@@ -1179,7 +1189,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 child: Text.rich(
                   TextSpan(
                     children: [
-                      const TextSpan(text: 'Use custom city: '),
+                      TextSpan(text: l.useCustomCityPrefix),
                       TextSpan(
                         text: query,
                         style: const TextStyle(
@@ -1199,11 +1209,11 @@ class _SignupScreenState extends State<SignupScreen> {
               ),
             ),
           if (visible.isEmpty && query.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Text(
-                'Start typing your city name',
-                style: TextStyle(
+                l.startTypingCity,
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 14,
                   color: C.muted,
@@ -1216,12 +1226,13 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildVehicleSection() {
+    final l = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'How will you deliver?',
-          style: TextStyle(
+        Text(
+          l.howWillDeliver,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -1236,7 +1247,7 @@ class _SignupScreenState extends State<SignupScreen> {
           children: [
             for (final v in vehicles)
               _VehicleChip(
-                label: v.$1,
+                label: vehicleText(l, v.$2),
                 selected: _vehicle == v.$1,
                 onTap: _busy
                     ? null
@@ -1252,13 +1263,14 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildReferralField() {
+    final l = AppLocalizations.of(context);
     return Column(
       key: _refKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Referral code (optional)',
-          style: TextStyle(
+        Text(
+          l.referralOptional,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -1293,14 +1305,14 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'e.g. VPN-ANNA25',
-              hintStyle: TextStyle(
+              hintText: l.referralExample,
+              hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
@@ -1312,12 +1324,13 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        const Text(
-          'Leave blank if you don’t have a code.',
-          style: TextStyle(
+        Text(
+          l.leaveBlankNoCode,
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 12,
             fontWeight: FontWeight.w500,
+            height: 1.4,
             color: C.muted,
           ),
         ),
@@ -1326,6 +1339,7 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildTermsRow() {
+    final l = AppLocalizations.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: _busy
@@ -1359,22 +1373,22 @@ class _SignupScreenState extends State<SignupScreen> {
                   : null,
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Text.rich(
                 TextSpan(
                   children: [
-                    TextSpan(text: 'I agree to the '),
+                    TextSpan(text: l.agreeToPrefix),
                     TextSpan(
-                      text: 'Partner terms',
-                      style: TextStyle(
+                      text: l.partnerTerms,
+                      style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         color: C.ink,
                       ),
                     ),
-                    TextSpan(text: ' and '),
+                    TextSpan(text: l.andWord),
                     TextSpan(
-                      text: 'Privacy policy',
-                      style: TextStyle(
+                      text: l.privacyPolicy,
+                      style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         color: C.ink,
                       ),
@@ -1382,7 +1396,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     TextSpan(text: '.'),
                   ],
                 ),
-                style: TextStyle(
+                style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12.5,
                   color: C.muted,
@@ -1436,13 +1450,14 @@ class _SignupTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 20, 8),
       child: Row(
         children: [
           Semantics(
             button: true,
-            label: 'Back',
+            label: l.backLabel,
             child: InkResponse(
               onTap: onBack,
               radius: 24,
@@ -1461,8 +1476,6 @@ class _SignupTopBar extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 18,

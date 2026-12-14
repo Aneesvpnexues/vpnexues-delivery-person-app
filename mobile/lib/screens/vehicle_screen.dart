@@ -3,6 +3,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/labels.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
@@ -18,8 +20,8 @@ class VehicleScreen extends StatefulWidget {
 }
 
 class _VehicleScreenState extends State<VehicleScreen> {
-  static const _vtypes = [('Motorbike', 'motorbike'), ('Scooter', 'scooter'), ('Electric scooter', 'electric_scooter'), ('Bicycle', 'bicycle')];
-  static const _fuels = [('Petrol', 'petrol'), ('Electric', 'electric'), ('CNG', 'cng'), ('None', 'none')];
+  static const _vtypes = ['motorbike', 'scooter', 'electric_scooter', 'bicycle'];
+  static const _fuels = ['petrol', 'electric', 'cng', 'none'];
 
   Map<String, dynamic>? _vehicle;
   Map<String, dynamic>? _docs;
@@ -62,7 +64,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load your vehicle');
+      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLoadVehicle);
     }
   }
 
@@ -85,8 +87,9 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _save() async {
+    final l = AppLocalizations.of(context);
     if (_reg.text.trim().isEmpty) {
-      showToast(context, 'Enter the registration number');
+      showToast(context, l.errEnterReg);
       return;
     }
     setState(() => _saving = true);
@@ -100,11 +103,11 @@ class _VehicleScreenState extends State<VehicleScreen> {
         'fuel': _fuel,
       });
       if (!mounted) return;
-      showToast(context, 'Vehicle saved');
+      showToast(context, l.vehicleSaved);
       setState(() => _edit = false);
       await _load();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save the vehicle');
+      if (mounted) showToast(context, e is ApiException ? e.message : l.errSaveVehicle);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -117,24 +120,28 @@ class _VehicleScreenState extends State<VehicleScreen> {
     if (ok == true) _load();
   }
 
-  static String _label(List<(String, String)> list, String? v) {
-    for (final e in list) {
-      if (e.$2 == v) return e.$1;
-    }
-    return '–';
-  }
+  static String _fuelText(AppLocalizations l, String? v) => switch (v) {
+        'petrol' => l.fuelPetrol,
+        'electric' => l.fuelElectric,
+        'cng' => l.fuelCng,
+        'none' => l.fuelNone,
+        _ => l.dash,
+      };
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final v = _vehicle;
     final me = widget.state.partner ?? {};
+    final typeLabel = v == null ? l.dash : vehicleText(l, asString(v['type'], 'motorbike'));
+    final fuelLabel = _fuelText(l, v == null ? null : asString(v['fuel'], 'petrol'));
     final specs = [
-      ('MAKE & MODEL', asString(v?['makeModel'], '–')),
-      ('YEAR', v?['year'] == null ? '–' : asString(v!['year'])),
-      ('COLOUR', asString(v?['colour'], '–')),
-      ('FUEL', _label(_fuels, asString(v?['fuel']))),
-      ('OWNER', widget.state.name),
-      ('TYPE', _label(_vtypes, asString(v?['type']))),
+      (l.specMakeModel, asString(v?['makeModel'], l.dash)),
+      (l.specYear, v?['year'] == null ? l.dash : asString(v!['year'])),
+      (l.specColour, asString(v?['colour'], l.dash)),
+      (l.specFuel, fuelLabel),
+      (l.specOwner, widget.state.name),
+      (l.specType, typeLabel),
     ];
     final insurance = _doc('vehicle_insurance');
 
@@ -142,7 +149,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'My vehicle'),
+          BackBar(title: l.myVehicleTitle),
           RoundBtn(icon: LucideIcons.pencil, x: 344, y: 41, onTap: _openEdit),
           DBox(x: 20, y: 102, w: 372, h: 253, r: 28, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
           DImg('assets/art/rider.png', x: 100, y: 118, w: 215, h: 135),
@@ -168,9 +175,9 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       borderRadius: BorderRadius.horizontal(left: Radius.circular(4)),
                     ),
                     alignment: Alignment.center,
-                    child: const RotatedBox(
+                    child: RotatedBox(
                       quarterTurns: 3,
-                      child: Text('IND',
+                      child: Text(l.ind,
                           style: TextStyle(fontFamily: 'Inter', fontSize: 7, fontWeight: FontWeight.w700, color: Colors.white)),
                     ),
                   ),
@@ -183,7 +190,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                     height: 38,
                     child: Center(
                       child: Text(
-                        v == null ? (_loading ? '…' : 'Tap to add') : asString(v['registrationNumber']),
+                        v == null ? (_loading ? l.ellipsis : l.tapToAdd) : asString(v['registrationNumber']),
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: v == null ? 13 : 20,
@@ -200,8 +207,12 @@ class _VehicleScreenState extends State<VehicleScreen> {
           ),
           DTxt(
             v == null
-                ? 'Add your vehicle to start delivering'
-                : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : 'Pending approval'}',
+                ? l.addVehicleToStart
+                : l.vehicleSummary(
+                    typeLabel,
+                    fuelLabel,
+                    asString(me['status']) == 'active' ? l.activeForDeliveries : l.pendingApproval,
+                  ),
             x: 20,
             y: 317,
             w: 372,
@@ -210,6 +221,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
             lh: 18.2,
             c: const Color(0xFF224A36),
             align: TextAlign.center,
+            maxLines: 2,
           ),
 
           DBox(x: 20, y: 370, w: 372, h: 165, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
@@ -245,14 +257,12 @@ class _VehicleScreenState extends State<VehicleScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            docLabel(['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
+                            docText(l, ['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            DocsScreen.subFor(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            DocsScreen.subFor(context, _doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                           ),
                         ],
@@ -270,7 +280,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
             y: 755,
             w: 372,
             h: 52,
-            label: insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
+            label: insurance == null ? l.uploadInsuranceBtn : l.renewInsuranceBtn,
             onTap: () => _upload('vehicle_insurance'),
           ),
           Btn(
@@ -278,7 +288,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
             y: 815,
             w: 372,
             h: 52,
-            label: v == null ? 'ADD VEHICLE DETAILS' : 'EDIT VEHICLE DETAILS',
+            label: v == null ? l.addVehicleDetailsBtn : l.editVehicleDetailsBtn,
             onTap: _openEdit,
           ),
 
@@ -290,29 +300,29 @@ class _VehicleScreenState extends State<VehicleScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Vehicle details',
-                        style: TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
+                    Text(l.vehicleDetailsTitle,
+                        style: const TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink)),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final t in _vtypes) _chip(t.$1, _type == t.$2, () => setState(() => _type = t.$2)),
+                        for (final t in _vtypes) _chip(vehicleText(l, t), _type == t, () => setState(() => _type = t)),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Field(w: 324, label: 'Registration number', controller: _reg, placeholder: 'TN 02 AB 4821', h: 48),
+                    Field(w: 324, label: l.registrationNumber, controller: _reg, placeholder: l.registrationHint, h: 48),
                     const SizedBox(height: 10),
-                    Field(w: 324, label: 'Make & model', controller: _model, placeholder: 'e.g. TVS Raider 125', h: 48),
+                    Field(w: 324, label: l.specMakeModel, controller: _model, placeholder: l.makeModelHint, h: 48),
                     const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
-                          child: Field(w: 157, label: 'Year', controller: _year, keyboard: TextInputType.number, placeholder: '2022', h: 48),
+                          child: Field(w: 157, label: l.specYear, controller: _year, keyboard: TextInputType.number, placeholder: '2022', h: 48),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Field(w: 157, label: 'Colour', controller: _colour, placeholder: 'Green', h: 48),
+                          child: Field(w: 157, label: l.specColour, controller: _colour, placeholder: l.colourHint, h: 48),
                         ),
                       ],
                     ),
@@ -321,11 +331,11 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final f in _fuels) _chip(f.$1, _fuel == f.$2, () => setState(() => _fuel = f.$2)),
+                        for (final f in _fuels) _chip(_fuelText(l, f), _fuel == f, () => setState(() => _fuel = f)),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    Btn(w: 324, h: 48, label: _saving ? 'SAVING…' : 'SAVE VEHICLE', onTap: _saving ? null : _save),
+                    Btn(w: 324, h: 48, label: _saving ? l.savingEllipsis : l.saveVehicleBtn, onTap: _saving ? null : _save),
                   ],
                 ),
               ),
@@ -356,7 +366,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
       );
 
   Widget _pill(Map<String, dynamic>? d) {
-    final p = DocsScreen.pillFor(d);
+    final p = DocsScreen.pillFor(AppLocalizations.of(context), d);
     return Pill(label: p.$1, bg: p.$2, fg: p.$3, dot: p.$3);
   }
 }
