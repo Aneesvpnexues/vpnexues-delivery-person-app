@@ -149,7 +149,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
             PrimaryButton(
               y: 839,
-              label: _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
+              label: _loading ? 'PLEASE WAITΓÇª' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
               onTap: _loading ? null : (_sent ? _reset : _send),
             ),
             if (_sent)

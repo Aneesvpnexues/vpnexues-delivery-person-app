@@ -2,64 +2,46 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 
-/// Result of a real Firebase Phone Authentication sign-in.
-///
-/// The Firebase ID token is intentionally not exposed. It is obtained only to
-/// confirm that a usable token exists for future Spring Boot integration.
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
-    required this.currentUserAvailable,
-    required this.idTokenAvailable,
+    required this.idToken,
+    required this.phoneNumber,
+    this.verificationId,
   });
 
-  final bool currentUserAvailable;
-  final bool idTokenAvailable;
+  final String idToken;
+  final String phoneNumber;
+  final String? verificationId;
 
-  bool get isComplete => currentUserAvailable && idTokenAvailable;
+  bool get isComplete => idToken.isNotEmpty && phoneNumber.isNotEmpty;
 }
 
-/// Testable boundary around Firebase Phone Authentication.
-abstract class PhoneOtpService {
-  Future<void> sendCode({
-    required String phoneNumber,
-    int? resendToken,
-    required void Function(String verificationId, int? resendToken) onCodeSent,
-    required void Function(String message) onError,
-    required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
-    void Function(String verificationId)? onTimeout,
+class FirebasePhoneSendResult {
+  const FirebasePhoneSendResult({
+    required this.verificationId,
+    this.resendToken,
   });
 
-  Future<FirebasePhoneOtpResult> verifyCode(
-    String verificationId,
-    String smsCode,
-  );
-
-  Future<void> signOut();
-
-  bool get isSignedIn;
+  final String verificationId;
+  final int? resendToken;
 }
 
-/// Real Firebase Auth implementation for Android phone OTP verification.
-class FirebasePhoneOtpService implements PhoneOtpService {
-  FirebasePhoneOtpService({FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance;
+class PhoneOtpService {
+  PhoneOtpService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
   bool _autoSignInStarted = false;
 
-  @override
   bool get isSignedIn => _auth.currentUser != null;
 
-  @override
-  Future<void> sendCode({
+  Future<FirebasePhoneSendResult> sendCode({
     required String phoneNumber,
     int? resendToken,
-    required void Function(String verificationId, int? resendToken) onCodeSent,
-    required void Function(String message) onError,
-    required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
-    void Function(String verificationId)? onTimeout,
+    void Function(FirebasePhoneOtpResult result)? onAutoVerified,
   }) async {
     _autoSignInStarted = false;
+    final completer = Completer<FirebasePhoneSendResult>();
+
     await _auth.verifyPhoneNumber(
       phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
       timeout: const Duration(seconds: 60),
@@ -70,95 +52,131 @@ class FirebasePhoneOtpService implements PhoneOtpService {
         unawaited(() async {
           try {
             final result = await _completeSignIn(credential);
-            onAutoSignedIn(result);
-          } catch (e) {
-            onError(firebasePhoneOtpMessage(e));
+            onAutoVerified?.call(result);
+          } catch (_) {
+            // Manual code entry remains available.
           }
         }());
       },
-      verificationFailed: (error) => onError(firebasePhoneOtpMessage(error)),
-      codeSent: (verificationId, token) => onCodeSent(verificationId, token),
-      codeAutoRetrievalTimeout: (verificationId) =>
-          onTimeout?.call(verificationId),
+      verificationFailed: (error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      },
+      codeSent: (verificationId, token) {
+        if (!completer.isCompleted) {
+          completer.complete(FirebasePhoneSendResult(verificationId: verificationId, resendToken: token));
+        }
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        if (!completer.isCompleted) {
+          completer.complete(FirebasePhoneSendResult(verificationId: verificationId, resendToken: resendToken));
+        }
+      },
     );
+
+    return completer.future;
   }
 
-  @override
-  Future<FirebasePhoneOtpResult> verifyCode(
-    String verificationId,
-    String smsCode,
-  ) async {
-    final credential = PhoneAuthProvider.credential(
-      verificationId: verificationId.trim(),
-      smsCode: smsCode.trim(),
-    );
-    return _completeSignIn(credential);
+  Future<FirebasePhoneOtpResult> verifyCode(String verificationId, String smsCode) async {
+    final vid = verificationId.trim();
+    final code = smsCode.trim();
+    if (vid.isEmpty) {
+      throw StateError('Verification session expired. Please request a new code.');
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      throw ArgumentError('Enter the 6-digit verification code.');
+    }
+    final credential = PhoneAuthProvider.credential(verificationId: vid, smsCode: code);
+    return _completeSignIn(credential, verificationId: vid);
   }
 
-  Future<FirebasePhoneOtpResult> _completeSignIn(
-    PhoneAuthCredential credential,
-  ) async {
+  Future<FirebasePhoneOtpResult> _completeSignIn(PhoneAuthCredential credential, {String? verificationId}) async {
     final userCredential = await _auth.signInWithCredential(credential);
     final user = _auth.currentUser ?? userCredential.user;
     if (user == null) {
-      throw FirebaseAuthException(
-        code: 'user-not-found',
-        message: 'Firebase sign-in did not return a current user.',
-      );
+      throw FirebaseAuthException(code: 'user-not-found', message: 'Firebase sign-in did not return a user.');
     }
-
-    // Obtain the token without returning, persisting or logging it.
-    final idToken = await user.getIdToken(false);
+    final idToken = await user.getIdToken(true);
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(code: 'id-token-unavailable', message: 'Firebase did not return an ID token.');
+    }
+    final phoneNumber = user.phoneNumber;
+    if (phoneNumber == null || phoneNumber.isEmpty) {
+      throw FirebaseAuthException(code: 'phone-number-unavailable', message: 'Firebase did not return the verified phone number.');
+    }
     return FirebasePhoneOtpResult(
-      currentUserAvailable: true,
-      idTokenAvailable: (idToken ?? '').isNotEmpty,
+      idToken: idToken,
+      phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
+      verificationId: verificationId,
     );
   }
 
-  @override
   Future<void> signOut() => _auth.signOut();
 }
 
-/// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
-/// leaving already-prefixed numbers unchanged.
 String normalizeFirebasePhoneNumber(String input) {
-  final raw = input.trim();
-  final digits = raw.replaceAll(RegExp(r'\D'), '');
-  if (raw.startsWith('+')) return '+$digits';
-  if (digits.startsWith('00')) return '+${digits.substring(2)}';
-  if (digits.length == 10) return '+91$digits';
-  if (digits.length == 12 && digits.startsWith('91')) return '+$digits';
-  return '+$digits';
+  final raw = input.trim().replaceAll(RegExp(r'[\s-()]'), '');
+  if (!raw.startsWith('+')) {
+    throw const FormatException('Phone number must include the selected country calling code.');
+  }
+  final phone = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
+    throw const FormatException('Enter a valid international mobile number.');
+  }
+  return phone;
 }
 
-/// Maps Firebase Auth error codes to safe, user-facing messages.
-/// Raw Firebase messages and credentials are never logged or displayed.
-String firebasePhoneOtpMessage(Object error) {
+String firebasePhoneOtpMessage(Object error, {String? packageName, String? firebaseProjectId}) {
+  if (error is FormatException || error is ArgumentError || error is StateError) {
+    final msg = error.toString();
+    return msg.replaceFirst('FormatException: ', '').replaceFirst('Bad state: ', '').replaceFirst('Invalid argument(s): ', '');
+  }
   if (error is FirebaseAuthException) {
     switch (error.code) {
       case 'invalid-phone-number':
         return 'Enter a valid mobile number with country code.';
+      case 'missing-phone-number':
+        return 'Enter your mobile number first.';
       case 'operation-not-allowed':
-        return 'Phone sign-in is not enabled in Firebase Console.';
+        return 'Phone sign-in is not enabled in Firebase Console for this project.';
       case 'network-request-failed':
-        return 'Check your connection and try again.';
+        return 'Check your internet connection and try again.';
       case 'too-many-requests':
         return 'Too many attempts. Please wait before trying again.';
       case 'quota-exceeded':
-        return 'Firebase SMS quota is exhausted. Please try again later.';
+        return 'SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
-      case 'code-expired':
+        return 'The verification code is incorrect.';
+      case 'invalid-verification-id':
       case 'session-expired':
-        return 'That code is invalid or expired. Request a new one.';
+      case 'code-expired':
+        return 'This verification code expired. Please request a new one.';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'This number is already linked to another sign-in method.';
       case 'user-disabled':
-        return 'This Firebase account is disabled. Contact support.';
+        return 'This account is disabled. Contact support.';
       case 'app-not-authorized':
       case 'invalid-app-credential':
-        return 'This app is not authorized for Firebase Phone Authentication.';
+      case 'app-not-verified':
+      case 'play-integrity-token-fetch-failed':
+        final pkg = packageName ?? 'com.vpnexues.vpnexues_partner';
+        final proj = firebaseProjectId ?? 'vpnexues-otp-and-img-s';
+        return 'Firebase app verification failed for this build (SHA/app certificate mismatch). Add the app SHA-1 and SHA-256 for $pkg in Firebase project $proj (Project settings > Your apps > Android), then download the updated google-services.json and reinstall the app.';
+      case 'captcha-check-failed':
+        return 'App verification failed. Please try again.';
+      case 'id-token-unavailable':
+        return 'Could not obtain a Firebase verification token. Please try again.';
+      default:
+        final message = (error.message ?? '').toLowerCase();
+        if (message.contains('sha') || message.contains('cert') || message.contains('app verification')) {
+          final pkg = packageName ?? 'com.vpnexues.vpnexues_partner';
+          final proj = firebaseProjectId ?? 'vpnexues-otp-and-img-s';
+          return 'Firebase app verification failed for this build (SHA/app certificate mismatch). Add the app SHA-1 and SHA-256 for $pkg in Firebase project $proj, then reinstall the app.';
+        }
+        return error.message?.isNotEmpty == true
+            ? error.message!
+            : 'Phone verification failed. Please try again.';
     }
   }
-  return 'Firebase phone verification failed. Please try again.';
+  return 'Phone verification failed. Please try again.';
 }

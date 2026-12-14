@@ -245,7 +245,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                   icon: const Icon(LucideIcons.chevronDown, size: 15, color: C.muted),
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
                   items: [
-                    const DropdownMenuItem(value: '', child: Text('–')),
+                    const DropdownMenuItem(value: '', child: Text('ΓÇô')),
                     for (final b in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'])
                       DropdownMenuItem(value: b, child: Text(b)),
                   ],
@@ -312,7 +312,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                         Text(
                           _ec == null
                               ? 'Not added yet'
-                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
+                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) ┬╖ ${_mask(asString(_ec!['phone']))}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: Color(0xFF333333)),
@@ -329,7 +329,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             ),
           ),
 
-          Btn(y: 840, label: _busy ? 'SAVING…' : 'SAVE CHANGES', onTap: _busy ? null : _save),
+          Btn(y: 840, label: _busy ? 'SAVINGΓÇª' : 'SAVE CHANGES', onTap: _busy ? null : _save),
         ],
       ),
     );
@@ -338,6 +338,6 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   static String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) return phone;
-    return '+91 ••••• ${digits.substring(digits.length - 5)}';
+    return '+91 ΓÇóΓÇóΓÇóΓÇóΓÇó ${digits.substring(digits.length - 5)}';
   }
 }

@@ -520,7 +520,7 @@ class _DocsScreenState extends State<DocsScreen> {
           Expanded(
             child: Text(
               _loading
-                  ? 'Loading your documents…'
+                  ? 'Loading your documentsΓÇª'
                   : 'All your documents are up to date.',
               style: const TextStyle(
                 fontFamily: 'Inter',

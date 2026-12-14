@@ -268,7 +268,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVING…'
+                              ? 'SAVINGΓÇª'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -322,7 +322,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'You’ll use it with your mobile number to log in.',
+                'YouΓÇÖll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,

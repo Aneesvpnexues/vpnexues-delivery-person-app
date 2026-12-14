@@ -167,7 +167,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
                       ],
                     ),
                     _section(
-                      '9. Children’s Privacy',
+                      '9. ChildrenΓÇÖs Privacy',
                       const [
                         _Body(
                           'The App is intended for delivery partners who are legally eligible to work. We do not knowingly collect personal information from children.',

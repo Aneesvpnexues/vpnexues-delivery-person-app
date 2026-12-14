@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'otp_screen.dart';
@@ -31,6 +33,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final _scrollController = ScrollController();
 
+  String _selectedCountryCode = '+91';
+  String _selectedCountryIso = 'IN';
   String _tab = 'password';
   bool _show = false;
   bool _keep = true;
@@ -80,13 +84,17 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _submittedOnce = true);
     }
 
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    if (phone.length < 10) {
+    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0+'), '');
+    final phone = '$_selectedCountryCode$nationalNumber';
+    String normalizedPhone;
+    try {
+      normalizedPhone = normalizeFirebasePhoneNumber(phone);
+    } catch (_) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your 10-digit mobile number');
+      showToast(context, 'Enter a valid international mobile number');
       return;
     }
-    if (_tab == 'password' && _password.text.isEmpty) {
+    if (_tab == 'password' && _password.text.trim().isEmpty) {
       HapticFeedback.lightImpact();
       showToast(context, 'Enter your password');
       return;
@@ -96,34 +104,37 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       if (_tab == 'password') {
-        // Dev mode: log in locally without calling the server.
-        await widget.state.loginLocally(phone);
-        await widget.state.saveLoginPhone(phone);
+        await widget.state.login(normalizedPhone, _password.text.trim());
+        await widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
-        // Dev mode: go straight to the OTP screen without calling the server.
-        await widget.state.saveLoginPhone(phone);
+        final otpService = PhoneOtpService();
+        final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
+        await widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => OtpScreen(
               state: widget.state,
-              phone: phone,
+              phone: normalizedPhone,
               purpose: 'login',
-              devCode: AppState.devOtpCode,
+              verificationId: sent.verificationId,
+              resendToken: sent.resendToken,
             ),
           ),
         );
       }
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not log you in');
+      final msg = e is ApiException
+          ? e.message
+          : firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s');
+      showToast(context, msg);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
@@ -271,7 +282,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAITâ€¦'
+                                  ? 'PLEASE WAIT…'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),
@@ -280,45 +291,45 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             if (keyboardInset == 0) ...[
                               const SizedBox(height: 12),
-                              // Center(
-                              //   child: InkWell(
-                              //     borderRadius: BorderRadius.circular(12),
-                              //     onTap: () {
-                              //       HapticFeedback.selectionClick();
-                              //       showToast(
-                              //         context,
-                              //         'Fingerprint login arrives in a later version. Use your password for now.',
-                              //       );
-                              //     },
-                              //     child: const Padding(
-                              //       padding: EdgeInsets.symmetric(
-                              //         horizontal: 14,
-                              //         vertical: 8,
-                              //       ),
-                              //       child: Row(
-                              //         mainAxisSize: MainAxisSize.min,
-                              //         children: [
-                              //           _LoginDesignAsset(
-                              //             'assets/ui/fingerprint.svg',
-                              //             width: 17,
-                              //             height: 17,
-                              //           ),
-                              //           SizedBox(width: 8),
-                              //           Text(
-                              //             'Log in with fingerprint',
-                              //             style: TextStyle(
-                              //               fontFamily: 'Inter',
-                              //               fontSize: 15,
-                              //               fontWeight: FontWeight.w700,
-                              //               height: 1.4,
-                              //               color: C.green,
-                              //             ),
-                              //           ),
-                              //         ],
-                              //       ),
-                              //     ),
-                              //   ),
-                              // ),
+                              Center(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    showToast(
+                                      context,
+                                      'Fingerprint login arrives in a later version. Use your password for now.',
+                                    );
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _LoginDesignAsset(
+                                          'assets/ui/fingerprint.svg',
+                                          width: 17,
+                                          height: 17,
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Log in with fingerprint',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.4,
+                                            color: C.green,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                               const SizedBox(height: 12),
                               const Row(
                                 children: [
@@ -527,22 +538,138 @@ class _LoginScreenState extends State<LoginScreen> {
         _LoginInputContainer(
           focused: _mobileFocus.hasFocus,
           hasError: hasError,
+          leadingGap: 8,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                '+91',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: C.ink,
+              SizedBox(
+                width: 82,
+                child: CountryCodePicker(
+                  initialSelection: _selectedCountryIso,
+                  favorite: const ['+91', '+94', '+1', '+44'],
+                  showCountryOnly: false,
+                  showOnlyCountryWhenClosed: false,
+                  showFlag: true,
+                  showDropDownButton: false,
+                  flagWidth: 20,
+                  alignLeft: true,
+                  padding: EdgeInsets.zero,
+                  builder: (countryCode) {
+                    final flagUri = countryCode?.flagUri;
+                    final dialCode =
+                        countryCode?.dialCode ?? _selectedCountryCode;
+
+                    return SizedBox(
+                      height: 44,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (flagUri != null && flagUri.isNotEmpty)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(3),
+                              child: Image.asset(
+                                flagUri,
+                                package: 'country_code_picker',
+                                width: 20,
+                                height: 15,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              dialCode,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: C.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  onChanged: (country) {
+                    final newCode = country.dialCode ?? '+91';
+                    final newIso = country.code ?? 'IN';
+
+                    setState(() {
+                      _selectedCountryCode = newCode;
+                      _selectedCountryIso = newIso;
+
+                      // Keep the typed national number while respecting E.164.
+                      final currentDigits =
+                          _mobile.text.replaceAll(RegExp(r'\D'), '');
+                      final maxDigits = (15 -
+                              newCode.replaceAll(RegExp(r'\D'), '').length)
+                          .clamp(1, 15)
+                          .toInt();
+                      if (currentDigits.length > maxDigits) {
+                        _mobile.text = currentDigits.substring(0, maxDigits);
+                        _mobile.selection = TextSelection.collapsed(
+                          offset: _mobile.text.length,
+                        );
+                      }
+                      if (_submittedOnce) _submittedOnce = false;
+                    });
+                    HapticFeedback.selectionClick();
+                  },
+                  dialogSize: Size(
+                    MediaQuery.sizeOf(context).width * 0.9,
+                    MediaQuery.sizeOf(context).height * 0.72,
+                  ),
+                  searchDecoration: InputDecoration(
+                    hintText: 'Search country or calling code',
+                    hintStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF8A978F),
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: Color(0xFF718078),
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 46,
+                      minHeight: 48,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFFF7F9F5),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: Color(0xFFDCE4D9),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF247947),
+                        width: 1.4,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 18,
+                color: C.muted,
+              ),
+              const SizedBox(width: 8),
               Container(
                 width: 1,
-                height: 22,
+                height: 24,
                 color: C.line,
               ),
             ],
@@ -557,7 +684,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 _tab == 'password' ? TextInputAction.next : TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(10),
+              LengthLimitingTextInputFormatter(
+                (15 - _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length)
+                    .clamp(1, 15)
+                    .toInt(),
+              ),
             ],
             onSubmitted: (_) {
               if (_tab == 'password') {
@@ -584,7 +715,7 @@ class _LoginScreenState extends State<LoginScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: '10-digit number',
+              hintText: 'Mobile number',
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -624,7 +755,7 @@ class _LoginScreenState extends State<LoginScreen> {
               borderRadius: BorderRadius.circular(8),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                   builder: (_) => ResetPasswordScreen(state: widget.state),
+                  builder: (_) => ResetPasswordScreen(state: widget.state),
                 ),
               ),
               child: const Padding(
@@ -863,6 +994,7 @@ class _LoginInputContainer extends StatelessWidget {
     required this.child,
     this.leading,
     this.trailing,
+    this.leadingGap = 12,
   });
 
   final bool focused;
@@ -870,6 +1002,7 @@ class _LoginInputContainer extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final Widget child;
+  final double leadingGap;
 
   @override
   Widget build(BuildContext context) {
@@ -907,7 +1040,7 @@ class _LoginInputContainer extends StatelessWidget {
         children: [
           if (leading != null) ...[
             leading!,
-            const SizedBox(width: 12),
+            SizedBox(width: leadingGap),
           ],
           Expanded(child: child),
           if (trailing != null) ...[
@@ -1109,14 +1242,7 @@ class _LoginPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-  colors: [
-    Color(0xFF064E32), // Dark green
-    Color(0xFF0B6B43), // Slightly lighter green
-  ],
-  begin: Alignment.topLeft,
-  end: Alignment.bottomRight,
-),
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(
@@ -1210,3 +1336,6 @@ class _LoginOutlineButton extends StatelessWidget {
     );
   }
 }
+
+
+

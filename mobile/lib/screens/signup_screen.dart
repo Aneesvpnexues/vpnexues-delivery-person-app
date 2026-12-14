@@ -1,7 +1,14 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:country_code_picker/country_code_picker.dart';
 
+import '../core/api_client.dart';
 import '../core/cities.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -47,6 +54,9 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _pickCity = false;
 
   String _vehicle = 'Motorbike';
+  // The partner API accepts Indian mobile numbers (+91).
+  String _selectedCountryCode = '+91';
+  String _selectedCountryIso = 'IN';
   bool _agree = true;
   bool _busy = false;
   bool _submittedOnce = false;
@@ -84,17 +94,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
     // The draft restored in [initState] may pre-date the city list, so match
     // it as soon as `GET /v1/cities` answers.
-    if (_cityId == null) {
-      final name = _selectedCity?.trim().toLowerCase();
-      if (name != null && name.isNotEmpty) {
-        for (final c in widget.state.cities) {
-          if (c['name'].toString().trim().toLowerCase() == name) {
-            _cityId = _asCityId(c['id']);
-            break;
-          }
-        }
-      }
-    }
+    _resolveCityIdFromSelection();
 
     setState(() {});
   }
@@ -110,6 +110,27 @@ class _SignupScreenState extends State<SignupScreen> {
       if (_asCityId(c['id']) == _cityId) return c;
     }
     return null;
+  }
+
+  int? _resolveCityIdByName(String name) {
+    final needle = name.trim().toLowerCase();
+    if (needle.isEmpty) return null;
+    for (final c in widget.state.cities) {
+      if (c['name'].toString().trim().toLowerCase() == needle) {
+        return _asCityId(c['id']);
+      }
+    }
+    return null;
+  }
+
+  void _resolveCityIdFromSelection() {
+    if (_cityId != null) return;
+    final name = (_selectedCity ?? _cityCtl.text).trim();
+    if (name.isEmpty) return;
+    final resolved = _resolveCityIdByName(name);
+    if (resolved != null) {
+      _cityId = resolved;
+    }
   }
 
   void _handleFocus(FocusNode node, GlobalKey fieldKey) {
@@ -137,7 +158,12 @@ class _SignupScreenState extends State<SignupScreen> {
     if (draft.isEmpty) return;
 
     _name.text = draft['fullName']?.toString() ?? '';
-    _mobile.text = draft['phone']?.toString() ?? '';
+    _selectedCountryCode = draft['countryCode']?.toString() ?? '+91';
+    _selectedCountryIso = draft['countryIso']?.toString() ?? 'IN';
+    final savedPhone = draft['phone']?.toString() ?? '';
+    _mobile.text = savedPhone.startsWith(_selectedCountryCode)
+        ? savedPhone.substring(_selectedCountryCode.length).replaceAll(RegExp(r'\D'), '')
+        : savedPhone.replaceAll(RegExp(r'\D'), '');
     _ref.text = draft['referralCode']?.toString() ?? '';
 
     if (draft['vehicleType'] != null) {
@@ -169,16 +195,12 @@ class _SignupScreenState extends State<SignupScreen> {
     super.dispose();
   }
 
-  /// Cities offered by the picker.
-  ///
-  /// Prefers the backend list (`GET /v1/cities`) so the sign-up payload can
-  /// carry a real `cityId`, and falls back to the bundled list while the API
-  /// has not answered yet or is unreachable.
+  /// Cities offered by the picker (limited to 3 options).
   List<Map<String, dynamic>> get _visibleCities {
     final List<Map<String, dynamic>> source = widget.state.cities.isNotEmpty
-        ? widget.state.cities
+        ? widget.state.cities.take(3).toList()
         : <Map<String, dynamic>>[
-            for (final name in availableCities)
+            for (final name in availableCities.take(3))
               {'id': null, 'name': name, 'state': ''},
           ];
 
@@ -189,6 +211,7 @@ class _SignupScreenState extends State<SignupScreen> {
         .where((c) =>
             c['name'].toString().toLowerCase().contains(query) ||
             c['state'].toString().toLowerCase().contains(query))
+        .take(3)
         .toList();
   }
 
@@ -206,13 +229,18 @@ class _SignupScreenState extends State<SignupScreen> {
     HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
     final name = city['name'].toString();
+    final resolvedId = _asCityId(city['id']) ?? _resolveCityIdByName(name);
     setState(() {
       _selectedCity = name;
-      _cityId = _asCityId(city['id']);
+      _cityId = resolvedId;
       _cityCtl.text = name;
       _cityCtl.selection = TextSelection.collapsed(offset: name.length);
       _pickCity = false;
     });
+    if (resolvedId == null && widget.state.cities.isEmpty && !widget.state.citiesLoading) {
+      // The fallback list has no IDs; fetch backend cities so we can resolve.
+      widget.state.loadCities();
+    }
   }
 
   /// Accepts free text typed by the partner as a custom city.
@@ -230,23 +258,30 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> _sendOtp() async {
     FocusScope.of(context).unfocus();
-    if (!_submittedOnce) {
-      setState(() => _submittedOnce = true);
-    }
+    if (!_submittedOnce) setState(() => _submittedOnce = true);
 
     final name = _name.text.trim();
-    final phone = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    var phoneNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    // Most country calling codes expect the national trunk prefix to be omitted
+    // when constructing an E.164 number (for example, +94 77..., not +94 077...).
+    if (phoneNumber.startsWith('0')) {
+      phoneNumber = phoneNumber.substring(1);
+    }
+    final rawPhone = '$_selectedCountryCode$phoneNumber';
     final city = _cityCtl.text.trim();
 
     if (name.length < 2) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your full name as on Aadhaar');
+      showToast(context, 'Enter your full name');
       return;
     }
 
-    if (phone.length != 10) {
+    String phone;
+    try {
+      phone = normalizeFirebasePhoneNumber(rawPhone);
+    } catch (_) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your 10-digit mobile number');
+      showToast(context, 'Enter a valid international mobile number');
       return;
     }
 
@@ -254,6 +289,11 @@ class _SignupScreenState extends State<SignupScreen> {
       HapticFeedback.lightImpact();
       showToast(context, 'Enter or choose your city');
       return;
+    }
+
+    // Resolve city ID when possible (optional); selection by name is enough.
+    if (_cityId == null) {
+      _resolveCityIdFromSelection();
     }
 
     if (!_agree) {
@@ -265,40 +305,22 @@ class _SignupScreenState extends State<SignupScreen> {
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
 
-    // Prefer the real sign-up endpoint so the backend owns the OTP. When the
-    // server cannot be reached (local / offline builds) fall back to the
-    // locally stored draft and the development code.
-    var serverCode = AppState.devOtpCode;
-    var usedBackend = false;
-    if (_cityId != null) {
-      try {
-        final res = await widget.state.signupStart(
-          fullName: name,
-          phone: phone,
-          cityId: _cityId!,
-          vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-          referralCode: _ref.text.trim(),
-        );
-        usedBackend = true;
-        final code = res['devCode']?.toString();
-        serverCode = (code == null || code.isEmpty)
-            ? AppState.devOtpCode
-            : code;
-      } catch (e) {
-        debugPrint('signupStart failed, falling back to local draft: $e');
-      }
-    }
-
     try {
       await widget.state.saveSignupDraft({
         'fullName': name,
-        'phone': phone,
+        'phone': phoneNumber,
+        'phoneE164': phone,
+        'countryCode': _selectedCountryCode,
+        'countryIso': _selectedCountryIso,
         'cityId': _cityId,
         'cityName': city,
         'vehicleType': vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
         'referralCode': _ref.text.trim(),
+        'acceptedTerms': _agree,
       });
 
+      final otpService = PhoneOtpService();
+      final sent = await otpService.sendCode(phoneNumber: phone);
       if (!mounted) return;
 
       Navigator.of(context).push(
@@ -307,31 +329,71 @@ class _SignupScreenState extends State<SignupScreen> {
             state: widget.state,
             phone: phone,
             purpose: 'signup',
-            devCode: usedBackend ? serverCode : AppState.devOtpCode,
-            onResend: () async {
-              if (_cityId == null) {
-                return {'devCode': AppState.devOtpCode};
-              }
-              try {
-                return await widget.state.signupStart(
-                  fullName: name,
-                  phone: phone,
-                  cityId: _cityId!,
-                  vehicleType: vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-                  referralCode: _ref.text.trim(),
-                );
-              } catch (_) {
-                return {'devCode': AppState.devOtpCode};
-              }
-            },
+            verificationId: sent.verificationId,
+            resendToken: sent.resendToken,
           ),
         ),
       );
-    } catch (_) {
+    } on FirebaseAuthException catch (e) {
       if (!mounted) return;
-      showToast(context, 'Could not save signup information');
+      debugPrint('Firebase phone verification failed: ${e.code} ${e.message}');
+      showToast(context, firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'));
+    } catch (e) {
+      if (!mounted) return;
+      debugPrint('Signup OTP request failed: $e');
+      showToast(
+        context,
+        e is ApiException
+            ? e.message
+            : firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<(String, int?)> _requestFirebaseOtp(
+    String phone, {
+    int? forceResendingToken,
+  }) async {
+    final completer = Completer<(String, int?)>();
+
+    await FirebaseAuth.instance.verifyPhoneNumber(
+      phoneNumber: phone,
+      timeout: const Duration(seconds: 60),
+      forceResendingToken: forceResendingToken,
+      verificationCompleted: (PhoneAuthCredential credential) {
+        // Keep manual code entry available. Firebase may also auto-verify on
+        // supported Android devices; the user can still continue via the code.
+      },
+      verificationFailed: (FirebaseAuthException error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      },
+      codeSent: (String verificationId, int? resendToken) {
+        if (!completer.isCompleted) {
+          completer.complete((verificationId, resendToken));
+        }
+      },
+      codeAutoRetrievalTimeout: (String verificationId) {
+        // The current verification ID remains valid for manual SMS entry.
+      },
+    );
+
+    return completer.future;
+  }
+
+  String _firebaseErrorMessage(FirebaseAuthException error) {
+    switch (error.code) {
+      case 'invalid-phone-number':
+        return 'Please enter a valid mobile number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please try again later.';
+      case 'quota-exceeded':
+        return 'SMS verification limit reached. Please try again later.';
+      case 'app-not-authorized':
+        return 'This app is not authorised for Firebase phone verification.';
+      default:
+        return error.message ?? 'Unable to send the verification code.';
     }
   }
 
@@ -573,7 +635,7 @@ class _SignupScreenState extends State<SignupScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Full name (as on Aadhaar)',
+          'Full name',
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
@@ -617,7 +679,7 @@ class _SignupScreenState extends State<SignupScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'As printed on your Aadhaar',
+              hintText: 'Enter your full legal name',
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -633,9 +695,20 @@ class _SignupScreenState extends State<SignupScreen> {
     );
   }
 
+  /// Maximum national-number digits allowed by the E.164 limit (15 digits,
+  /// including the selected country calling code).
+  int get _maxNationalNumberDigits {
+    final callingCodeDigits =
+        _selectedCountryCode.replaceAll(RegExp(r'\\D'), '').length;
+    return (15 - callingCodeDigits).clamp(1, 15).toInt();
+  }
+
   Widget _buildMobileField() {
-    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final hasError = _submittedOnce && digits.length != 10;
+    final digits = _mobile.text.replaceAll(RegExp(r'\\D'), '');
+    final fullDigits =
+        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\\D'), '');
+    final hasError = _submittedOnce &&
+        (fullDigits.length < 8 || fullDigits.length > 15);
 
     return Column(
       key: _mobileKey,
@@ -655,22 +728,127 @@ class _SignupScreenState extends State<SignupScreen> {
         _SignupInputContainer(
           focused: _mobileFocus.hasFocus,
           hasError: hasError,
+          leadingGap: 8,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                '+91',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: C.ink,
+              SizedBox(
+                width: 82,
+                child: CountryCodePicker(
+                  initialSelection: _selectedCountryIso,
+                  favorite: const ['+91', 'IN'],
+                  showCountryOnly: false,
+                  showOnlyCountryWhenClosed: false,
+                  showFlag: true,
+                  showDropDownButton: false,
+                  flagWidth: 20,
+                  alignLeft: true,
+                  padding: EdgeInsets.zero,
+                  builder: (countryCode) {
+                    final flagUri = countryCode?.flagUri;
+                    final dialCode =
+                        countryCode?.dialCode ?? _selectedCountryCode;
+
+                    return SizedBox(
+                      height: 44,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (flagUri != null && flagUri.isNotEmpty)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(3),
+                              child: Image.asset(
+                                flagUri,
+                                package: 'country_code_picker',
+                                width: 20,
+                                height: 15,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              dialCode,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: C.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  onChanged: (country) {
+                    final newCode = country.dialCode ?? '+94';
+                    final newIso = country.code ?? 'LK';
+
+                    setState(() {
+                      _selectedCountryCode = newCode;
+                      _selectedCountryIso = newIso;
+                      // Clear the number when the selected country changes.
+                      _mobile.clear();
+                      if (_submittedOnce) _submittedOnce = false;
+                    });
+
+                    HapticFeedback.selectionClick();
+                  },
+                  dialogSize: Size(
+                    MediaQuery.sizeOf(context).width * 0.9,
+                    MediaQuery.sizeOf(context).height * 0.72,
+                  ),
+                  searchDecoration: InputDecoration(
+                    hintText: 'Search country or calling code',
+                    hintStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF8A978F),
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: Color(0xFF718078),
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 46,
+                      minHeight: 48,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFFF7F9F5),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: Color(0xFFDCE4D9),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF247947),
+                        width: 1.4,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 18,
+                color: C.muted,
+              ),
+              const SizedBox(width: 8),
               Container(
                 width: 1,
-                height: 22,
+                height: 24,
                 color: C.line,
               ),
             ],
@@ -684,7 +862,7 @@ class _SignupScreenState extends State<SignupScreen> {
             textInputAction: TextInputAction.next,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(10),
+              LengthLimitingTextInputFormatter(_maxNationalNumberDigits),
             ],
             onSubmitted: (_) => _cityFocus.requestFocus(),
             onChanged: (_) {
@@ -705,10 +883,10 @@ class _SignupScreenState extends State<SignupScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: '10-digit number',
+              hintText: 'Mobile number',
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: FontWeight.w500,
                 height: 1.25,
                 color: Color(0xFF9AA69E),
@@ -719,7 +897,7 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'We will send a 6-digit OTP to this number.',
+          'Include your number without the country code.',
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 12,
@@ -728,6 +906,17 @@ class _SignupScreenState extends State<SignupScreen> {
             color: C.muted,
           ),
         ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          const Text(
+            'Enter a valid mobile number with 8–15 digits including the country code.',
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 11,
+              color: Color(0xFFB3261E),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -795,7 +984,7 @@ class _SignupScreenState extends State<SignupScreen> {
               setState(() {
                 _pickCity = true;
                 _selectedCity = typed.isEmpty ? null : typed;
-                if (!stillMatches) _cityId = null;
+                _cityId = stillMatches ? _cityId : _resolveCityIdByName(typed);
               });
             },
             onSubmitted: (_) {
@@ -840,10 +1029,8 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildCityDropdown() {
-    final st = widget.state;
     final visible = _visibleCities;
     final query = _cityCtl.text.trim();
-    final loading = st.citiesLoading && st.cities.isEmpty;
 
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -859,52 +1046,6 @@ class _SignupScreenState extends State<SignupScreen> {
         shrinkWrap: true,
         padding: EdgeInsets.zero,
         children: [
-          if (st.citiesFailed)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-              color: const Color(0xFFFFF7E6),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Couldn't refresh cities — using the saved list.",
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF8A6D3B),
-                      ),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => st.loadCities(),
-                    child: const Text(
-                      'Retry',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: C.green,
-                        decoration: TextDecoration.underline,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (loading)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Loading cities…',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: C.muted,
-                ),
-              ),
-            ),
           for (final city in visible)
             InkWell(
               onTap: () => _pick(city),
@@ -1091,6 +1232,16 @@ class _SignupScreenState extends State<SignupScreen> {
               ),
               contentPadding: EdgeInsets.symmetric(vertical: 16),
             ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Leave blank if you don’t have a code.',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: C.muted,
           ),
         ),
       ],
@@ -1306,6 +1457,7 @@ class _SignupInputContainer extends StatelessWidget {
     required this.child,
     this.leading,
     this.trailing,
+    this.leadingGap = 12,
   });
 
   final bool focused;
@@ -1313,6 +1465,7 @@ class _SignupInputContainer extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final Widget child;
+  final double leadingGap;
 
   @override
   Widget build(BuildContext context) {
@@ -1350,7 +1503,7 @@ class _SignupInputContainer extends StatelessWidget {
         children: [
           if (leading != null) ...[
             leading!,
-            const SizedBox(width: 12),
+            SizedBox(width: leadingGap),
           ],
           Expanded(child: child),
           if (trailing != null) ...[
@@ -1438,22 +1591,15 @@ class _SignupPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-  colors: [
-    Color(0xFF064E32), // Dark green
-    Color(0xFF0B6B43), // Slightly lighter green
-  ],
-  begin: Alignment.topLeft,
-  end: Alignment.bottomRight,
-),
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(18),
-//               boxShadow: [
-//                 BoxShadow(
-//   color: const Color(0xFF064E32).withValues(alpha: 0.30),
-//   blurRadius: 16,
-//   offset: const Offset(0, 6),
-// ),
-//               ],
+              boxShadow: [
+                BoxShadow(
+                  color: C.green.withValues(alpha: 0.24),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
             child: InkWell(
               onTap: onTap,

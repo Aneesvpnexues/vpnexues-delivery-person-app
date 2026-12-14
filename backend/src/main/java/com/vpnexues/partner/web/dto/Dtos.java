@@ -29,6 +29,26 @@ public final class Dtos {
 
     public record SignupVerify(@NotBlank String phone, @NotBlank String code) {}
 
+    public record FirebaseSignup(
+            @NotBlank String idToken,
+            @NotBlank String fullName,
+            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone,
+            @NotNull Integer cityId,
+            @NotBlank String vehicleType,
+            String referralCode,
+            Boolean acceptedTerms) {}
+
+    /** Firebase SMS OTP login: client verifies phone with Firebase, backend verifies ID token and issues session. */
+    public record FirebaseLogin(
+            @NotBlank String idToken,
+            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone) {}
+
+    /** Firebase SMS OTP password reset: client verifies phone with Firebase, backend verifies ID token and sets password. */
+    public record FirebasePasswordReset(
+            @NotBlank String idToken,
+            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone,
+            @NotBlank String password) {}
+
     public record PasswordBody(@NotBlank String password) {}
 
     public record LoginBody(@NotBlank String phone, @NotBlank String password) {}

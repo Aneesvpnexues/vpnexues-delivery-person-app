@@ -99,7 +99,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
 
           const DTxt('MY ZONE', x: 20, y: 334, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
           DTxt(
-            hubName.isNotEmpty ? hubName : (_loading ? 'Loading…' : 'No hub assigned'),
+            hubName.isNotEmpty ? hubName : (_loading ? 'LoadingΓÇª' : 'No hub assigned'),
             x: 20,
             y: 349,
             w: 260,
@@ -140,7 +140,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  '${asString(_zone?['city'], '…')} · Change city / hub',
+                  '${asString(_zone?['city'], 'ΓÇª')} ┬╖ Change city / hub',
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                 ),
               ),
@@ -185,7 +185,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
               ),
             ),
           DTxt(
-            recommended > 0 ? 'Recommended for this hub: $recommended km.' : 'Pick the distance you’re comfortable riding.',
+            recommended > 0 ? 'Recommended for this hub: $recommended km.' : 'Pick the distance youΓÇÖre comfortable riding.',
             x: 36,
             y: 645,
             w: 335,
@@ -228,7 +228,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
               ),
             ),
           ),
-          Btn(y: 806, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
+          Btn(y: 806, label: _busy ? 'SAVINGΓÇª' : 'SAVE RADIUS', onTap: _busy ? null : _save),
           DTxt(
             'Change city or request a different hub',
             x: 20,
@@ -335,7 +335,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
           const DTxt('Choose your delivery city', x: 20, y: 122, s: 22, wt: FontWeight.w700, lh: 30),
           DTxt('Current city: $city', x: 20, y: 164, s: 13, lh: 18.2, c: C.muted),
           if (_loading)
-            const DTxt('Loading cities…', x: 20, y: 201, s: 13, c: C.muted)
+            const DTxt('Loading citiesΓÇª', x: 20, y: 201, s: 13, c: C.muted)
           else
             for (var i = 0; i < (_cities.length > 3 ? 3 : _cities.length); i++)
               DBox(
@@ -370,7 +370,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
           DBox(x: 20, y: 400, w: 372, h: 172, r: 22, bg: Colors.white, border: Border.all(color: C.line)),
           const DTxt('Delivery hub', x: 38, y: 421, s: 15, wt: FontWeight.w700, lh: 21),
           DTxt(
-            hub.isNotEmpty ? hub : '${selected.isNotEmpty ? asString(selected.first['name']) : 'This city'} · hub to be confirmed',
+            hub.isNotEmpty ? hub : '${selected.isNotEmpty ? asString(selected.first['name']) : 'This city'} ┬╖ hub to be confirmed',
             x: 38,
             y: 456,
             w: 340,
@@ -401,7 +401,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
             c: const Color(0xFF333333),
           ),
 
-          Btn(y: 784, label: _sending ? 'SENDING…' : 'SEND REQUEST TO SUPPORT', onTap: _sending ? null : _request),
+          Btn(y: 784, label: _sending ? 'SENDINGΓÇª' : 'SEND REQUEST TO SUPPORT', onTap: _sending ? null : _request),
           DTxt(
             'Keep my current location',
             x: 20,

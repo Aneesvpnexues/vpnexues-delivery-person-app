@@ -33,7 +33,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     _DocItem(
       id: 'aadhaar',
       title: 'Aadhaar card',
-      subtitle: 'Number + photo · e-KYC',
+      subtitle: 'Number + photo ┬╖ e-KYC',
       actionLabel: 'UPLOAD',
       icon: Icons.badge_outlined,
       isSelfie: false,
@@ -306,7 +306,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                         children: [
                           _DocsPrimaryButton(
                             label: _busy
-                                ? 'CONTINUING…'
+                                ? 'CONTINUINGΓÇª'
                                 : 'CONTINUE TO BANK DETAILS',
                             busy: _busy,
                             onTap: _busy ? null : _continueToNext,
@@ -471,7 +471,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                 children: [
                   TextSpan(text: 'Verification usually takes '),
                   TextSpan(
-                    text: '2–24 hours.',
+                    text: '2ΓÇô24 hours.',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   TextSpan(
@@ -580,7 +580,7 @@ class _DocUploadCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        uploaded ? 'Uploaded · Tap to replace' : doc.subtitle,
+                        uploaded ? 'Uploaded ┬╖ Tap to replace' : doc.subtitle,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 12.5,
@@ -659,7 +659,7 @@ class _DocUploadCard extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        gradient: kGrad,
+        gradient: kDarkGreenGrad,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -904,7 +904,7 @@ class _DocsPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(28),
               boxShadow: [
                 BoxShadow(
