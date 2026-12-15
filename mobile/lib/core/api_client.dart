@@ -27,10 +27,15 @@ class ApiClient {
        _http = httpClient ?? http.Client();
 
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:8080`.
-  /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
+  /// Android (physical device / release) defaults to the hosted API so a plain
+  /// `flutter run` on a real phone works. For the Android emulator against a
+  /// local backend pass `--dart-define=API_BASE_URL=http://10.0.2.2:8080`.
+  /// Web/desktop default to `localhost`.
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
-  static const Duration _defaultTimeout = Duration(seconds: 25);
-  static const Duration _authTimeout = Duration(seconds: 15);
+  // Render free instances spin down and can take ~50s to wake; allow enough
+  // time for the first (cold) request instead of failing as a timeout.
+  static const Duration _defaultTimeout = Duration(seconds: 60);
+  static const Duration _authTimeout = Duration(seconds: 60);
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) {
@@ -40,7 +45,7 @@ class ApiClient {
       return 'http://localhost:8080';
     }
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:8080';
+      return 'https://vpnexues-partner-api.onrender.com';
     }
     return 'http://localhost:8080';
   }

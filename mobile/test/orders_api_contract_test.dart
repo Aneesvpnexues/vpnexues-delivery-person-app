@@ -37,7 +37,9 @@ void main() {
         query: {'tab': 'active', 'range': 'today', 'limit': '4'});
 
     expect(seen!.path, '/v1/orders');
-    expect(seen!.port, 8080);
+    // Android default is now the hosted HTTPS API (443); local dev overrides
+    // via API_BASE_URL use 8080.
+    expect(seen!.port, anyOf(8080, 443));
     expect(seen!.queryParameters, {
       'tab': 'active',
       'range': 'today',

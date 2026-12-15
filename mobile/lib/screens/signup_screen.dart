@@ -114,6 +114,27 @@ class _SignupScreenState extends State<SignupScreen> {
     setState(() => _pickCity = true);
   }
 
+  Map<String, dynamic>? _exactTypedCity() {
+    final typed = _cityCtl.text.trim().toLowerCase();
+    if (typed.isEmpty) return null;
+    for (final c in widget.state.cities.where(
+      (city) =>
+          city['countryCode']?.toString().toUpperCase() ==
+          _selectedCountryCode,
+    )) {
+      if (c['name']?.toString().trim().toLowerCase() == typed) return c;
+    }
+    return null;
+  }
+
+  bool _resolveTypedCity() {
+    if (_cityId != null) return true;
+    final match = _exactTypedCity();
+    if (match == null) return false;
+    _cityId = match['id'] as int;
+    return true;
+  }
+
   void _pick(Map<String, dynamic> c) {
     FocusScope.of(context).unfocus();
     setState(() {
@@ -148,6 +169,8 @@ class _SignupScreenState extends State<SignupScreen> {
         _showError('Enter a valid mobile number for the selected country');
         return;
       }
+      // A typed exact city name (e.g. "Bengaluru") counts as selecting it.
+      _resolveTypedCity();
       if (_cityRequired && _cityId == null) {
         _showError('Choose your city');
         return;
@@ -434,9 +457,9 @@ class _SignupScreenState extends State<SignupScreen> {
                 onTap: _openCityPicker,
                 onChanged: (_) => setState(() {
                   _pickCity = true;
-                  if (_cityCtl.text.trim() !=
-                      (_selectedCity?['name']?.toString() ?? ''))
-                    _cityId = null;
+                  // Keep/set the id only for an exact city name match;
+                  // partial typing clears any previous selection.
+                  _cityId = _exactTypedCity()?['id'] as int?;
                 }),
                 cursorColor: C.green,
                 style: const TextStyle(
