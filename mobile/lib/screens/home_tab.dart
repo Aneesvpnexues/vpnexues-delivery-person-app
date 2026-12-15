@@ -29,7 +29,7 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
-  bool _creating = false;
+  Timer? _unreadPoll;
 
   late final AnimationController _enterCtrl;
   late final AnimationController _pulseCtrl;
@@ -47,6 +47,13 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     )..repeat();
     widget.state.addListener(_onAppStateChanged);
     _load();
+    // Keep the bell badge, active orders, and today's earnings fresh.
+    _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        widget.state.refreshUnread();
+        _load();
+      }
+    });
   }
 
   void _onAppStateChanged() {
@@ -67,11 +74,31 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     _enterCtrl.dispose();
     _pulseCtrl.dispose();
     widget.state.removeListener(_onAppStateChanged);
+    _unreadPoll?.cancel();
     super.dispose();
   }
 
   Future<void> _load() async {
-    // Temporary dev mode: no server calls from splash to home screen.
+    if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      try {
+        final results = await Future.wait<dynamic>([
+          widget.state.refreshEarnings(range: 'today'),
+          widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
+        ]);
+        final ordersRes = results[1];
+        if (ordersRes is List) {
+          _orders
+            ..clear()
+            ..addAll(
+              ordersRes
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e)),
+            );
+        }
+      } catch (_) {
+        // Keep last known orders/earnings if offline.
+      }
+    }
     if (!mounted) return;
     setState(() => _loading = false);
   }
@@ -81,76 +108,28 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       MaterialPageRoute(
         builder: (_) => BankPayoutScreen(
           state: widget.state,
-          availableBalancePaise: widget.state.demoAvailableEarnings,
+          availableBalancePaise: widget.state.availableBalancePaise,
         ),
       ),
     );
+    await _load();
   }
 
   Future<void> _toggleOnline(bool value) async {
-    // Going online is not available yet. Keep the partner offline and
-    // show an informational message instead of calling the API.
-    if (value == true) {
-      showToast(context, 'Going online is under development.');
-      return;
-    }
-
     try {
       await widget.state.toggleOnline(value);
-      if (value == false && mounted) {
+      if (!mounted) return;
+      if (value == false) {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
+      } else {
+        // Coming online must immediately pull any orders already waiting.
+        await _load();
       }
     } catch (e) {
       if (mounted) {
         showToast(context,
             e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
       }
-    }
-  }
-
-  Future<void> _createDemo() async {
-    if (_creating) return;
-
-    setState(() => _creating = true);
-
-    // Local preview order: this does not require a backend request.
-    final demoOrder = <String, dynamic>{
-      'id': 'DEMO-VPN-2025',
-      'orderCode': 'VPN-2025',
-      'status': 'assigned',
-      'distanceKm': 3.2,
-      'etaMinutes': 18,
-      'payBasePaise': 8500,
-      'payDistancePaise': 0,
-      'tipPaise': 0,
-      'customerName': 'Priya Sharma',
-      'customerPhoneMasked': 'XXXXXX',
-      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
-      'dropInstructions': 'Ring the bell twice. Leave with security if not home.',
-      'dropLat': 0,
-      'dropLng': 0,
-      'pickup': <String, dynamic>{'lat': 0, 'lng': 0},
-      'crates': <Map<String, dynamic>>[],
-      'timeline': <Map<String, dynamic>>[
-        <String, dynamic>{
-          'status': 'assigned',
-          'at': DateTime.now().toIso8601String(),
-        },
-      ],
-    };
-
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => OrderDetailScreen(
-            state: widget.state,
-            orderId: 'DEMO-VPN-2025',
-            demoOrder: demoOrder,
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _creating = false);
     }
   }
 

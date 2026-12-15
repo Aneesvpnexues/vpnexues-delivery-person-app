@@ -1,15 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'about_screen.dart';
-import 'reset_password_screen.dart';
 import 'zone_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -43,14 +38,6 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   }
 
   Future<void> _load() async {
-    if (widget.state.isLocalizationTestMode) {
-      setState(() {
-        _s = Map<String, dynamic>.from(widget.state.settings);
-        _loading = false;
-      });
-      return;
-    }
-
     try {
       final res = await widget.state.api.get('/v1/me/settings');
       if (!mounted) return;
@@ -61,70 +48,32 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : AppLocalizations.of(context).errLoadSettings,
-      );
+      showToast(context, e is ApiException ? e.message : 'Could not load settings');
     }
   }
 
   bool _b(String key) => asBool(_s?[key]);
 
   Future<void> _update(String key, dynamic value) async {
-    final previous = _s;
-    setState(() {
-      _s = {
-        ...?_s,
-        key: value,
-      };
-    });
-
-    if (widget.state.isLocalizationTestMode) {
-      widget.state.updateLocalSettings({key: value});
-      return;
-    }
-
+    final prev = _s;
+    setState(() => _s = {...?_s, key: value});
     try {
       await widget.state.api.patch('/v1/me/settings', body: {key: value});
-      widget.state.updateLocalSettings({key: value});
     } catch (e) {
       if (!mounted) return;
-      setState(() => _s = previous);
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : AppLocalizations.of(context).errSaveSetting,
-      );
-    }
-  }
-
-  Future<void> _pushAndRefresh(Widget screen) async {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
-    if (mounted) {
-      setState(() {});
-      _load();
+      setState(() => _s = prev);
+      showToast(context, e is ApiException ? e.message : 'Could not save that setting');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
-
-    final city =
-        me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final hub = me['hub'] is Map
-        ? asString((me['hub'] as Map)['name'], l.noHub)
-        : l.noHub;
+    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
+    final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name'], 'No hub') : 'No hub';
     final km = asInt(me['deliveryRadiusKm'], 5);
     final navApp = asString(_s?['navigationApp'], 'google_maps');
-    final lang = asString(
-      widget.state.settings['language'],
-      asString(me['language'], 'en'),
-    );
+    final lang = asString(me['language'], 'en');
 
     Widget toggle(String key) => ToggleSwitch(
           on: _b(key),
@@ -132,25 +81,79 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
           onChanged: (v) => _update(key, v),
         );
 
-    return Scaffold(
-      backgroundColor: C.bg,
-      body: SingleChildScrollView(
-        physics: const ClampingScrollPhysics(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return DesignCanvas(
+      child: Stack(
+        children: [
+          const Backdrop(),
+          const BackBar(title: 'Settings'),
+
+          const DTxt('DELIVERIES', x: 20, y: 100, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DBox(x: 20, y: 125, w: 372, h: 180, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          _row(0, icon: LucideIcons.zap, title: 'Auto-accept nearby orders', sub: 'Within 2 km of your location', right: toggle('autoAcceptNearby')),
+          _row(1, icon: LucideIcons.mapPin, title: 'City, hub & delivery radius', sub: '$city ┬╖ $hub ┬╖ $km km',
+              right: const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)))),
+          _row(2, icon: LucideIcons.navigation, title: 'Navigation',
+              sub: navApp == 'in_app' ? 'In-app maps' : 'Google Maps ┬╖ turn-by-turn',
+              right: ToggleSwitch(on: navApp != 'in_app', onColor: C.green, onChanged: (v) => _update('navigationApp', v ? 'google_maps' : 'in_app'))),
+
+          const DTxt('ALERTS', x: 20, y: 317, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DBox(x: 20, y: 342, w: 372, h: 169, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          _row(0, base: 342, h: 56.3, icon: LucideIcons.volume1, title: 'New order sound', sub: 'Plays even on silent', right: toggle('newOrderSound')),
+          _row(1, base: 342, h: 56.3, icon: LucideIcons.wallet, title: 'Payout & bonus alerts', right: toggle('payoutAlerts')),
+          _row(2, base: 342, h: 56.3, icon: LucideIcons.star, title: 'Offers & campaigns', right: toggle('offersCampaigns')),
+
+          const DTxt('APP', x: 20, y: 523, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DBox(x: 20, y: 549, w: 372, h: 168, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          _row(0, base: 549, h: 56, icon: LucideIcons.globe, title: 'Language',
+              right: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(langLabel(lang), style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.muted)),
+                const SizedBox(width: 4),
+                const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+              ]),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LanguageScreen(state: widget.state)))),
+          _row(1, base: 549, h: 56, icon: LucideIcons.moon, title: 'Dark mode for night shifts', right: toggle('darkModeAtNight')),
+          _row(2, base: 549, h: 56, icon: LucideIcons.activity, title: 'Data saver', sub: 'Lighter maps on 3G / weak signal', right: toggle('dataSaver')),
+
+          const DTxt('SECURITY', x: 20, y: 728, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DBox(x: 20, y: 754, w: 372, h: 63, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          _row(0, base: 754, h: 63, icon: LucideIcons.shield, title: 'Fingerprint unlock', right: toggle('fingerprintUnlock')),
+
+          if (_loading) const DTxt('Loading settingsΓÇª', x: 80, y: 78, s: 11, lh: 15, c: C.muted),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(
+    int i, {
+    double base = 125,
+    required IconData icon,
+    required String title,
+    String? sub,
+    required Widget right,
+    double h = 60,
+    VoidCallback? onTap,
+  }) {
+    return Positioned(
+      left: 36,
+      top: base + i * h,
+      width: 340,
+      height: h,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Row(
           children: [
-            _SettingsHeader(
-              title: l.settingsTitle,
-              subtitle: _loading ? l.loadingSettings : null,
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: Center(child: Icon(icon, size: 16, color: C.green)),
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                22,
-                20,
-                28 + MediaQuery.of(context).padding.bottom,
-              ),
+            const SizedBox(width: 12),
+            Expanded(
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Deliveries
@@ -386,10 +389,11 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         ],
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
+            const SizedBox(width: 8),
+            right,
           ],
         ),
       ),
@@ -408,12 +412,12 @@ class LanguageScreen extends StatefulWidget {
 
 class _LanguageScreenState extends State<LanguageScreen> {
   static const _langs = [
-    ('Aa', 'English', 'Default', 'en'),
-    ('த', 'தமிழ்', 'Tamil', 'ta'),
-    ('हि', 'हिन्दी', 'Hindi', 'hi'),
-    ('മ', 'മലയാളം', 'Malayalam', 'ml'),
-    ('తె', 'తెలుగు', 'Telugu', 'te'),
-    ('ಕ', 'ಕನ್ನಡ', 'Kannada', 'kn'),
+    ('Aa', 'English', 'Default', 'en', false),
+    ('α«ñ', 'α«ñα««α«┐α«┤α»ì', 'Tamil', 'ta', false),
+    ('αñ╣αñ┐', 'αñ╣αñ┐αñ¿αÑìαñªαÑÇ', 'Hindi', 'hi', false),
+    ('α┤«', 'α┤«α┤▓α┤»α┤╛α┤│α┤é', 'Malayalam', 'ml', false),
+    ('α░ñα▒å', 'α░ñα▒åα░▓α▒üα░ùα▒ü', 'Telugu ┬╖ coming soon', 'te', true),
+    ('α▓ò', 'α▓òα▓¿α│ìα▓¿α▓í', 'Kannada ┬╖ coming soon', 'kn', true),
   ];
 
   String _sel = 'en';
@@ -423,34 +427,15 @@ class _LanguageScreenState extends State<LanguageScreen> {
   @override
   void initState() {
     super.initState();
-    _sel = asString(
-      widget.state.isLocalizationTestMode
-          ? widget.state.settings['language']
-          : widget.state.partner?['language'],
-      'en',
-    );
-    if (!_langs.any((language) => language.$4 == _sel)) {
-      _sel = 'en';
-    }
-    _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
+    _sel = asString(widget.state.partner?['language'], 'en');
     _load();
   }
 
   Future<void> _load() async {
-    if (widget.state.isLocalizationTestMode) {
-      if (!mounted) return;
-      setState(() {
-        _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
-      });
-      return;
-    }
-
     try {
       final res = await widget.state.api.get('/v1/me/settings');
       if (!mounted) return;
-      final m = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
+      final m = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
       if (m.containsKey('voiceNavigation')) {
         setState(() => _voice = asBool(m['voiceNavigation']));
       }
@@ -460,35 +445,13 @@ class _LanguageScreenState extends State<LanguageScreen> {
   Future<void> _apply() async {
     setState(() => _busy = true);
     try {
-      if (widget.state.isLocalizationTestMode) {
-        widget.state.updateLocalSettings({
-          'language': _sel,
-          'voiceNavigation': _voice,
-        });
-      } else {
-        await widget.state.api.patch('/v1/me', body: {'language': _sel});
-        await widget.state.api.patch(
-          '/v1/me/settings',
-          body: {'voiceNavigation': _voice},
-        );
-        await widget.state.loadMe();
-      }
-
+      await widget.state.api.patch('/v1/me/settings', body: {'language': _sel, 'voiceNavigation': _voice});
+      await widget.state.loadMe();
       if (!mounted) return;
-      showToast(
-        context,
-        AppLocalizations.of(context).languageSetTo(langLabel(_sel)),
-      );
+      showToast(context, 'Language set to ${langLabel(_sel)}');
       Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted) {
-        showToast(
-          context,
-          e is ApiException
-              ? e.message
-              : AppLocalizations.of(context).errChangeLanguage,
-        );
-      }
+      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not change the language');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -496,12 +459,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final cs = Theme.of(context).colorScheme;
-
-    return Scaffold(
-      backgroundColor: C.bg,
-      body: Column(
+    return DesignCanvas(
+      child: Stack(
         children: [
           Expanded(
             child: SingleChildScrollView(
@@ -923,55 +882,42 @@ class _SettingsCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFFD9E8BE)),
                           ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            rows[i].icon,
-                            size: 17,
-                            color: C.green,
+                          child: Text(
+                            _langs[i].$1,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: _sel == _langs[i].$4 ? Colors.white : C.green,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 14),
                         Expanded(
                           child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                rows[i].title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: cs.onSurface,
-                                ),
-                              ),
-                              if (rows[i].sub != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  rows[i].sub!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 11.5,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                              Text(_langs[i].$2,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 17, fontWeight: FontWeight.w700, color: C.ink)),
+                              Text(_langs[i].$3,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted)),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        rows[i].right,
+                        if (_sel == _langs[i].$4) const Icon(LucideIcons.check, size: 16, color: C.green),
                       ],
                     ),
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
+              ),
+            ),
+          DBox(x: 20, y: 663, w: 372, h: 65, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
+          const DTxt('Voice navigation in same language', x: 36, y: 677, s: 14, wt: FontWeight.w700, lh: 20),
+          const DTxt('Turn-by-turn directions', x: 36, y: 698, s: 12, lh: 16.8),
+          ToggleSwitch(x: 325, y: 681, on: _voice, onColor: C.green, onChanged: (v) => setState(() => _voice = v)),
+          Btn(y: 839, label: _busy ? 'SAVINGΓÇª' : 'APPLY', onTap: _busy ? null : _apply),
+        ],
       ),
     );
   }

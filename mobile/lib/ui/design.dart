@@ -36,6 +36,15 @@ const kGrad = LinearGradient(
   colors: [Color(0xFF247947), Color(0xFF9CC42C)],
 );
 
+const kDarkGreenGrad = LinearGradient(
+  colors: [
+    Color(0xFF064E32),
+    Color(0xFF0B6B43),
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
+
 List<BoxShadow> sh(double y, double blur, double opacity, [double x = 0]) => [
       BoxShadow(
         color: C.green.withValues(alpha: opacity),
@@ -98,7 +107,7 @@ class DesignCanvas extends StatelessWidget {
                 ),
               ),
             ),
-            if (bottomNav != null) bottomNav!,
+            ?bottomNav,
           ],
         ),
       );
@@ -362,7 +371,10 @@ class BackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    // Tolerate contexts without an AppLocalizations ancestor (e.g. standalone
+    // widgets/tests); fall back to a plain "Step X of 5" label.
+    final AppLocalizations? l =
+        Localizations.of<AppLocalizations>(context, AppLocalizations);
     return Stack(
       children: [
         Positioned(
@@ -384,7 +396,7 @@ class BackBar extends StatelessWidget {
         if (title != null)
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
-          DTxt(l.stepOf5(step!), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
         if (right != null) right!,
       ],
     );
@@ -859,11 +871,15 @@ class BottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    // Keep the same visual size/placement as profile: respect safe area on
+    // devices that have it, and use the original canvas bottom offset otherwise.
+    final bottom = bottomInset > 0 ? 16.0 + bottomInset : 31.0;
 
     return Positioned(
       left: 20,
       right: 20,
-      bottom: 16 + MediaQuery.of(context).padding.bottom,
+      bottom: bottom,
       child: Material(
         type: MaterialType.transparency,
         child: Container(

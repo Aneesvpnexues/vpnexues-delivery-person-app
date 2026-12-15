@@ -37,15 +37,48 @@ class _RootGateState extends State<RootGate> {
   Widget build(BuildContext context) {
     final state = widget.state;
 
-    // Authenticated user goes straight to HomeShell. Everyone else sees the
-    // welcome splash immediately: the boot check runs in the background, so
-    // login is never blocked by loading or API-connect errors.
+    // While restoring a saved session, show a branded loading screen so
+    // logged-in users don't see the login screen flash on restart.
+    if (state.booting) {
+      return const _BootSplash();
+    }
+
     if (state.loggedIn) {
       return HomeShell(state: state);
     }
 
     // Unauthenticated user sees welcome screen.
     return SplashScreen(state: state);
+  }
+}
+
+class _BootSplash extends StatelessWidget {
+  const _BootSplash();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Colors.white,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 72,
+              height: 72,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Logo(x: 0, y: 0, s: 72),
+                ],
+              ),
+            ),
+            SizedBox(height: 20),
+            CircularProgressIndicator(color: C.green, strokeWidth: 2.6),
+          ],
+        ),
+      ),
+    );
   }
 }
 

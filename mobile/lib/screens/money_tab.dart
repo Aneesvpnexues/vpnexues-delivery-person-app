@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -23,7 +25,13 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   bool _withdraw = false;
   late final AnimationController _enterCtrl;
 
-  static const _periods = [('Today', 'today'), ('Weekly', 'week'), ('Monthly', 'month'), ('Yearly', 'year')];
+  static const _periods = [
+    ('Today', 'today'),
+    ('Yesterday', 'yesterday'),
+    ('Weekly', 'week'),
+    ('Monthly', 'month'),
+    ('Yearly', 'year'),
+  ];
   static const _hours = [7, 9, 11, 13, 15, 17, 19];
   static const _hourLabels = ['7a', '9a', '11a', '1p', '3p', '5p', '7p'];
 
@@ -36,6 +44,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
     )..forward();
     widget.state.addListener(_onAppStateChanged);
     _load();
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
   }
 
   @override
@@ -59,69 +68,31 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   }
 
   Future<void> _load() async {
+    await widget.state.refreshEarnings(range: _range);
     if (mounted) setState(() => _loading = false);
   }
 
-  Map<String, dynamic>? get _summary {
-    // The local demo flow does not create backend transactions. Build the
-    // selected period directly from the same completed orders shown in Orders.
-    if (widget.state.demoOrders.isEmpty) return null;
-
-    final range = _range;
-    final orders = widget.state.demoDeliveredOrdersFor(range);
-    final base = widget.state.demoBasePayFor(range);
-    final distance = widget.state.demoDistancePayFor(range);
-    final extras = widget.state.demoExtrasFor(range);
-    final total = base + distance + extras;
-    // This chart is intentionally a Today-by-hour chart. Keep it tied to
-    // today's delivered orders even when the earnings period selector changes.
-    final hourly = <int, int>{};
-    final todayOrders = widget.state.demoDeliveredOrdersFor('today');
-    for (final order in todayOrders) {
-      DateTime? deliveredAt;
-      final raw = order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
-      if (raw is DateTime) {
-        deliveredAt = raw;
-      } else {
-        deliveredAt = DateTime.tryParse(asString(raw));
-      }
-      if (deliveredAt == null) {
-        final timeline = mapList(order['timeline']);
-        for (final event in timeline.reversed) {
-          if (asString(event['status']).toLowerCase() == 'delivered') {
-            final at = event['at'];
-            deliveredAt = at is DateTime ? at : DateTime.tryParse(asString(at));
-            break;
-          }
-        }
-      }
-      if (deliveredAt != null) {
-        final hour = deliveredAt.hour;
-        hourly[hour] = (hourly[hour] ?? 0) + widget.state.demoOrderEarning(order);
-      }
-    }
-
-    return {
-      'basePaise': base,
-      'distancePaise': distance,
-      'extrasPaise': extras,
-      'netPaise': total,
-      'deliveries': orders.length,
-      'availableBalancePaise': widget.state.demoAvailableEarnings,
-      'byHour': hourly.entries.map((entry) => {'hour': entry.key, 'paise': entry.value}).toList(),
-      'nextWeeklyPayoutAt': null,
-    };
-  }
+  Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
 
   String get _tag {
     final now = DateTime.now();
+    final yesterday = now.subtract(const Duration(days: 1));
     return switch (_range) {
       'today' => 'TODAY · ${_wd(now.weekday)} ${now.day} ${_mon(now.month)}'.toUpperCase(),
+      'yesterday' => 'YESTERDAY · ${_wd(yesterday.weekday)} ${yesterday.day} ${_mon(yesterday.month)}'.toUpperCase(),
       'week' => 'THIS WEEK',
       'month' => '${_mon(now.month)} ${now.year}'.toUpperCase(),
       _ => 'YEAR ${now.year}',
     };
   }
+
+  String get _chartTitle => switch (_range) {
+        'today' => 'Today by hour',
+        'yesterday' => 'Yesterday by hour',
+        'week' => 'This week by hour',
+        'month' => 'This month by hour',
+        _ => 'This year by hour',
+      };
 
   static String _wd(int d) => const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][d - 1];
   static String _mon(int m) => const ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][m - 1];
@@ -134,11 +105,21 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
     final extras = asInt(d?['extrasPaise']);
     final total = base + dist + extras;
     final rawHours = mapList(d?['byHour']);
-    final buckets = _hours.map((h) {
-      var sum = 0;
-      for (final x in rawHours) {
-        final hr = asInt(x['hour']);
-        if (hr >= h && hr < h + 2) sum += asInt(x['paise']);
+    final buckets = List<int>.filled(_hours.length, 0);
+    for (final x in rawHours) {
+      final hr = asInt(x['hour']);
+      final paise = asInt(x['paise']);
+      if (hr < _hours[1]) {
+        buckets[0] += paise;
+      } else if (hr >= _hours.last) {
+        buckets[buckets.length - 1] += paise;
+      } else {
+        for (var i = 1; i < _hours.length - 1; i++) {
+          if (hr >= _hours[i] && hr < _hours[i] + 2) {
+            buckets[i] += paise;
+            break;
+          }
+        }
       }
       return sum;
     }).toList();
@@ -151,12 +132,10 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
     final periodIndex = _periods.indexWhere((p) => p.$2 == _range);
 
     return DesignCanvas(
-      bottomNav: _withdraw
-          ? null
-          : BottomNav(
-              active: 'earnings',
-              onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
-            ),
+      bottomNav: BottomNav(
+        active: 'earnings',
+        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
+      ),
       child: Stack(
         children: [
           const Backdrop(),
