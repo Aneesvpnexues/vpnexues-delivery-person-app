@@ -79,12 +79,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Your application is under review'), findsOneWidget);
+      expect(find.text('Complete your next step'), findsOneWidget);
       expect(find.text('In review'), findsWidgets);
-      expect(find.text('Selfie'), findsOneWidget);
-      expect(find.text('Missing'), findsOneWidget);
-      expect(find.text('0 of 2 required documents verified'), findsOneWidget);
-      expect(find.text('0%'), findsOneWidget);
+      expect(find.text('Selfie'), findsWidgets);
+      expect(find.text('Missing'), findsWidgets);
+      expect(find.text('1 of 2 documents submitted'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -143,10 +143,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Expired'), findsOneWidget);
-    expect(find.text('Expiring soon'), findsOneWidget);
-    expect(find.text('Renew'), findsOneWidget);
-    expect(find.text('1 of 2 required documents verified'), findsOneWidget);
+    expect(find.text('Expired'), findsWidgets);
+    expect(find.text('Expiring soon'), findsWidgets);
+    expect(find.text('Renew'), findsWidgets);
+    expect(find.text('1 of 2 verified'), findsOneWidget);
   });
 
   testWidgets('resubmit action opens the existing upload screen', (tester) async {

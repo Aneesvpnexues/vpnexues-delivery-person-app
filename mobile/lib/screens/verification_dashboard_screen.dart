@@ -372,12 +372,15 @@ class _VerificationDashboardScreenState
     ));
   }
 
-  Widget _documentGroup(List<VerificationDocument> documents) => _glass(child: Column(children: [
-    for (var i = 0; i < documents.length; i++) ...[
-      if (i > 0) const Divider(height: 1, indent: 52, endIndent: 12, color: Color(0xFFE7EDE1)),
-      _documentTile(documents[i]),
-    ],
-  ]));
+  Widget _documentGroup(List<VerificationDocument> documents) => _glass(child: Material(
+    type: MaterialType.transparency,
+    child: Column(children: [
+      for (var i = 0; i < documents.length; i++) ...[
+        if (i > 0) const Divider(height: 1, indent: 52, endIndent: 12, color: Color(0xFFE7EDE1)),
+        _documentTile(documents[i]),
+      ],
+    ]),
+  ));
 
   Widget _documentTile(VerificationDocument document) => ListTile(
     key: ValueKey('verification-${document.type}'),

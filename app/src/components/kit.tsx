@@ -4,7 +4,7 @@ import { ArrowLeft as ArrowLeftIcon, Bell, Home, Package, User, Wallet, type Luc
 import Phone from './Phone'
 import { Backdrop, Box, C, Img, T } from './ui'
 import outline from '../assets/ui/outline.svg'
-import logo from '../assets/logo.png'
+import logo from '../assets/logo.jpeg'
 import { screens } from '../nav'
 import { useSession } from '../api/session'
 
