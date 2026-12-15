@@ -308,7 +308,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
 
   Future<void> _request() async {
     if (_cityId == null) {
-      showTopValidationMessage(context, 'Choose a city');
+      showToast(context, 'Choose a city');
       return;
     }
     setState(() => _sending = true);

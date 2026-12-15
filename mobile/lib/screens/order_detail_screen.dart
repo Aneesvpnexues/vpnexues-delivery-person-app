@@ -114,9 +114,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         updatedOrder['status'] = 'accepted';
         updatedOrder['timeline'] = updatedTimeline;
 
-        // Persist in AppState so Orders/other screens reflect acceptance.
-        widget.state.upsertDemoOrder(updatedOrder);
-
         if (!mounted) return;
         setState(() {
           _order = updatedOrder;
@@ -127,7 +124,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           PickupQrScreen(
             state: widget.state,
             orderId: widget.orderId,
-            demoOrder: _order ?? o,
+            demoOrder: o,
           ),
         );
       } else {

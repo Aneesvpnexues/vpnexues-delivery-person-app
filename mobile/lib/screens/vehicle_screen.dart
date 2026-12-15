@@ -105,19 +105,9 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _save() async {
-<<<<<<< ours
     FocusScope.of(context).unfocus();
     if (_reg.text.trim().isEmpty) {
       showToast(context, 'Enter the registration number');
-=======
-    final bad = Validators.vehicleReg(_reg.text) ??
-        Validators.year(_year.text) ??
-        (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
-            ? 'Enter a valid make & model'
-            : null);
-    if (bad != null) {
-      showTopValidationMessage(context, bad);
->>>>>>> theirs
       return;
     }
     setState(() => _saving = true);

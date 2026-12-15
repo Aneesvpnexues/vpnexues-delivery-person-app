@@ -83,9 +83,6 @@ class ApiClient {
   /// Development sessions use a local token and do not require the API.
   bool get isLocalSession => accessToken?.startsWith('dev-') ?? false;
 
-  /// When true, network calls return safe local fallbacks for UI review.
-  bool reviewMode = false;
-
   bool get splashSeen => _prefs.getBool(_kSplashSeen) ?? false;
   Future<void> markSplashSeen() => _prefs.setBool(_kSplashSeen, true);
 
@@ -209,44 +206,6 @@ class ApiClient {
 
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
-  dynamic _reviewMock(String method, String path) {
-    // Safe local fallbacks for UI review (no backend). Keep minimal.
-    if (path == '/v1/me') {
-      return {
-        'id': 'review-partner',
-        'fullName': 'Review Partner',
-        'phone': '+919999999999',
-        'isOnline': true,
-        'kycStatus': 'verified',
-        'language': 'en',
-        'city': {'id': 1, 'name': 'Review City'},
-        'hub': {'id': 1, 'name': 'Review Hub'},
-        'vehicleType': 'motorbike',
-        'rating': 4.8,
-        'deliveries': 128,
-        'partnerSince': '2025-01-01T00:00:00Z',
-      };
-    }
-    if (path == '/v1/me/settings') return {'language': 'en', 'darkModeAtNight': false};
-    if (path == '/v1/cities') return [
-      {'id': 1, 'name': 'Bengaluru'},
-      {'id': 2, 'name': 'Mysuru'},
-    ];
-    if (path == '/v1/notifications') return {'unreadCount': 2, 'items': []};
-    if (path == '/v1/orders') return [];
-    if (path.startsWith('/v1/orders/')) return {'id': path.split('/').last, 'status': 'assigned', 'orderCode': 'ORD-1001', 'customerName': 'Asha Rao', 'pickupAddress': '12 MG Road, Bengaluru', 'dropAddress': '221 Indiranagar 5th Main, Bengaluru', 'timeline': []};
-    if (path == '/v1/earnings/summary') return {'netPaise': 84500, 'deliveries': 7, 'availableBalancePaise': 126500, 'grossPaise': 91000, 'tipsPaise': 1500, 'distanceKm': 24.3};
-    if (path == '/v1/payout-methods') return [];
-    if (path == '/v1/vehicle') return {'registrationNumber': 'KA-01-AB-1234', 'vehicleType': 'motorbike'};
-    if (path == '/v1/documents') return {'missing': [], 'documents': []};
-    if (path == '/v1/demo-order') return {'orderId': 'demo-order-1'};
-    if (path == '/v1/me/online' || method == 'PUT' || method == 'PATCH' || method == 'POST' || method == 'DELETE') {
-      // Generic success for mutations during review.
-      return {'ok': true, 'online': true};
-    }
-    return {'ok': true};
-  }
-
   Future<dynamic> _send(
     String method,
     String path, {
@@ -257,15 +216,7 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
-<<<<<<< ours
     final base = Uri.parse('$baseUrl$path');
-=======
-    if (reviewMode) {
-      // No real network/auth in review mode.
-      return _reviewMock(method, path);
-    }
-    final base = Uri.parse('$effectiveBaseUrl$path');
->>>>>>> theirs
     final uri = query == null
         ? base
         : base.replace(queryParameters: {...base.queryParameters, ...query});

@@ -333,16 +333,10 @@ Future<void> _sendHapticPattern() async {
 
   Future<void> _saveContact() async {
     FocusScope.of(context).unfocus();
-<<<<<<< ours
     final name = _name.text.trim();
     final phone = _phone.text.trim();
     if (name.isEmpty || phone.replaceAll(RegExp(r'\D'), '').length < 10) {
       showToast(context, 'Enter a name and a valid phone number');
-=======
-    if (_name.text.trim().isEmpty ||
-        _phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
-      showTopValidationMessage(context, 'Enter a name and a valid phone number');
->>>>>>> theirs
       return;
     }
     setState(() => _saving = true);

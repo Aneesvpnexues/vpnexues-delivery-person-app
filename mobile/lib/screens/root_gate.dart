@@ -44,11 +44,6 @@ class _RootGateState extends State<RootGate> {
       return HomeShell(state: state);
     }
 
-    // Review mode: skip auth screens and go straight into the app shell.
-    if (state.reviewMode) {
-      return HomeShell(state: state);
-    }
-
     // Unauthenticated user sees welcome screen.
     return SplashScreen(state: state);
   }

@@ -11,24 +11,16 @@ import 'screens/root_gate.dart';
 import 'state/app_state.dart';
 import 'ui/theme.dart';
 
-const bool kSkipAuthForReview = bool.fromEnvironment('SKIP_AUTH_FOR_REVIEW', defaultValue: false);
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 2. Initialize Firebase
-  // In review mode we skip Firebase/network auth dependencies where possible.
-  if (!kSkipAuthForReview) {
-    await Firebase.initializeApp();
-  }
+  await Firebase.initializeApp();
   final prefs = await SharedPreferences.getInstance();
-  final api = ApiClient(prefs)..reviewMode = kSkipAuthForReview;
-  final state = AppState(api, reviewMode: kSkipAuthForReview);
+  final api = ApiClient(prefs);
+  final state = AppState(api);
   runApp(PartnerApp(state: state));
-  if (kSkipAuthForReview) {
-    state.startReviewSession();
-  } else {
-    state.boot();
-  }
+  state.boot();
+  
 }
 
 class PartnerApp extends StatelessWidget {

@@ -336,21 +336,12 @@ class LanguageScreen extends StatefulWidget {
 
 class _LanguageScreenState extends State<LanguageScreen> {
   static const _langs = [
-<<<<<<< ours
     ('Aa', 'English', 'Default', 'en'),
     ('த', 'தமிழ்', 'Tamil', 'ta'),
     ('हि', 'हिन्दी', 'Hindi', 'hi'),
     ('മ', 'മലയാളം', 'Malayalam', 'ml'),
     ('తె', 'తెలుగు', 'Telugu', 'te'),
     ('ಕ', 'ಕನ್ನಡ', 'Kannada', 'kn'),
-=======
-    ('Aa', 'English', 'Default', 'en', false),
-    ('த', 'தமிழ்', 'Tamil', 'ta', false),
-    ('हि', 'हिन्दी', 'Hindi', 'hi', false),
-    ('മ', 'മലയാളം', 'Malayalam', 'ml', false),
-    ('తെ', 'తెలుగు', 'Telugu · coming soon', 'te', true),
-    ('ಕ', 'ಕನ್ನಡ', 'Kannada · coming soon', 'kn', true),
->>>>>>> theirs
   ];
 
   String _sel = 'en';
@@ -397,7 +388,6 @@ class _LanguageScreenState extends State<LanguageScreen> {
   Future<void> _apply() async {
     setState(() => _busy = true);
     try {
-<<<<<<< ours
       if (widget.state.isLocalizationTestMode) {
         widget.state.updateLocalSettings({
           'language': _sel,
@@ -412,14 +402,6 @@ class _LanguageScreenState extends State<LanguageScreen> {
         await widget.state.loadMe();
       }
 
-=======
-      await widget.state.api.patch('/v1/me/settings', body: {'language': _sel, 'voiceNavigation': _voice});
-      await widget.state.loadMe();
-      // In local review mode (no real backend/session), ensure the locale
-      // still updates immediately for manual UI review.
-      widget.state.applyLocalLanguage(_sel);
-      widget.state.updateLocalSettings({'voiceNavigation': _voice});
->>>>>>> theirs
       if (!mounted) return;
       showToast(
         context,

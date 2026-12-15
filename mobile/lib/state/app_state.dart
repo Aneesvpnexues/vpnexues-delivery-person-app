@@ -6,9 +6,8 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
-  AppState(this.api, {this.reviewMode = false}) {
+  AppState(this.api) {
     api.onSessionExpired = () {
-      if (reviewMode) return;
       partner = null;
       settings = {};
       unread = 0;
@@ -20,7 +19,6 @@ class AppState extends ChangeNotifier {
   }
 
   final ApiClient api;
-  final bool reviewMode;
 
   bool booting = true;
   bool offline = false;
@@ -31,23 +29,6 @@ class AppState extends ChangeNotifier {
   // Frontend-only document selections shared by signup and My Documents.
   // These remain in memory for the current app session; no files are sent to an API.
   final Map<String, Map<String, dynamic>> localDocuments = {};
-
-  // Review/demo-only in-memory orders used when SKIP_AUTH_FOR_REVIEW=true.
-  final List<Map<String, dynamic>> _demoOrders = [];
-
-  List<Map<String, dynamic>> get demoOrders => List.unmodifiable(_demoOrders);
-
-  void upsertDemoOrder(Map<String, dynamic> order) {
-    final id = asString(order['id']);
-    final idx = _demoOrders.indexWhere((o) => asString(o['id']) == id);
-    final copy = Map<String, dynamic>.from(order);
-    if (idx >= 0) {
-      _demoOrders[idx] = copy;
-    } else {
-      _demoOrders.insert(0, copy);
-    }
-    if (!_disposed) notifyListeners();
-  }
 
   static String documentTypeKey(String type) {
     switch (type) {
@@ -323,106 +304,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() {
     return _bootFuture ??= _runBoot();
-  }
-
-  Future<void> startReviewSession() async {
-    booting = true;
-    offline = false;
-    _notify();
-    try {
-      settings = api.getLocalSettings();
-      // Use a local-only token so screens don't attempt real backend calls.
-      await api.setTokens(const {
-        'accessToken': 'dev-review-access',
-        'refreshToken': 'dev-review-refresh',
-        'expiresInSeconds': 86400,
-      });
-      partner = <String, dynamic>{
-        'id': 'review-partner',
-        'fullName': 'Review Partner',
-        'phone': '+919999999999',
-        'isOnline': true,
-        'kycStatus': 'verified',
-        'language': 'en',
-        'city': {'id': 1, 'name': 'Review City'},
-        'hub': {'id': 1, 'name': 'Review Hub'},
-        'vehicleType': 'motorbike',
-        'rating': 4.8,
-        'deliveries': 128,
-        'partnerSince': '2025-01-01T00:00:00Z',
-      };
-      await api.saveLocalPartner(partner!);
-      _seedReviewData();
-    } finally {
-      booting = false;
-      _notify();
-    }
-  }
-
-  void _seedReviewData() {
-    cities = [
-      {'id': 1, 'name': 'Bengaluru'},
-      {'id': 2, 'name': 'Mysuru'},
-    ];
-    unread = 2;
-    earningsByRange['today'] = {
-      'netPaise': 84500,
-      'deliveries': 7,
-      'availableBalancePaise': 126500,
-      'grossPaise': 91000,
-      'tipsPaise': 1500,
-      'distanceKm': 24.3,
-    };
-    earningsByRange['week'] = {
-      'netPaise': 452000,
-      'deliveries': 38,
-      'availableBalancePaise': 126500,
-    };
-    _demoOrders
-      ..clear()
-      ..addAll([
-        {
-          'id': 'demo-order-1',
-          'orderCode': 'ORD-1001',
-          'status': 'assigned',
-          'customerName': 'Asha Rao',
-          'pickupName': 'VP Nexues Hub',
-          'pickupAddress': '12 MG Road, Bengaluru',
-          'dropName': 'Asha Rao',
-          'dropAddress': '221 Indiranagar 5th Main, Bengaluru',
-          'distanceKm': 3.2,
-          'payBasePaise': 6000,
-          'payDistancePaise': 2500,
-          'tipPaise': 0,
-          'earningPaise': 8500,
-          'createdAt': DateTime.now().subtract(const Duration(minutes: 20)).toIso8601String(),
-          'timeline': [
-            {'status': 'assigned', 'at': DateTime.now().subtract(const Duration(minutes: 20)).toIso8601String()},
-          ],
-        },
-        {
-          'id': 'demo-order-2',
-          'orderCode': 'ORD-1000',
-          'status': 'delivered',
-          'customerName': 'Rahul Menon',
-          'pickupName': 'VP Nexues Hub',
-          'pickupAddress': '12 MG Road, Bengaluru',
-          'dropName': 'Rahul Menon',
-          'dropAddress': '8 Koramangala 4th Block, Bengaluru',
-          'distanceKm': 5.1,
-          'payBasePaise': 7000,
-          'payDistancePaise': 3500,
-          'tipPaise': 1000,
-          'earningPaise': 11500,
-          'createdAt': DateTime.now().subtract(const Duration(hours: 2)).toIso8601String(),
-          'deliveredAt': DateTime.now().subtract(const Duration(hours: 1, minutes: 30)).toIso8601String(),
-          'timeline': [
-            {'status': 'assigned', 'at': DateTime.now().subtract(const Duration(hours: 2)).toIso8601String()},
-            {'status': 'picked_up', 'at': DateTime.now().subtract(const Duration(hours: 1, minutes: 45)).toIso8601String()},
-            {'status': 'delivered', 'at': DateTime.now().subtract(const Duration(hours: 1, minutes: 30)).toIso8601String()},
-          ],
-        },
-      ]);
   }
 
   Future<void> _runBoot() async {
@@ -857,35 +738,6 @@ class AppState extends ChangeNotifier {
   // --------------------------------------------------
 
   Future<void> logout() async {
-    if (reviewMode) {
-      await api.clear();
-      await api.clearLocalPartner();
-      _clearSessionState();
-      _seedReviewData();
-      partner = <String, dynamic>{
-        'id': 'review-partner',
-        'fullName': 'Review Partner',
-        'phone': '+919999999999',
-        'isOnline': true,
-        'kycStatus': 'verified',
-        'language': 'en',
-        'city': {'id': 1, 'name': 'Review City'},
-        'hub': {'id': 1, 'name': 'Review Hub'},
-        'vehicleType': 'motorbike',
-        'rating': 4.8,
-        'deliveries': 128,
-        'partnerSince': '2025-01-01T00:00:00Z',
-      };
-      await api.setTokens(const {
-        'accessToken': 'dev-review-access',
-        'refreshToken': 'dev-review-refresh',
-        'expiresInSeconds': 86400,
-      });
-      await api.saveLocalPartner(partner!);
-      _notify();
-      return;
-    }
-
     final token = api.refreshToken;
     if (token != null) {
       try {

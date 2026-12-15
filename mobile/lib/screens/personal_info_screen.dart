@@ -97,18 +97,10 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     final email = _email.text.trim();
-<<<<<<< ours
 
     if (email.isNotEmpty &&
         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       showToast(context, 'Enter a valid email address');
-=======
-    final bad = Validators.email(email) ??
-        Validators.dob(_dob) ??
-        Validators.address(_addr.text);
-    if (bad != null) {
-      showTopValidationMessage(context, bad);
->>>>>>> theirs
       return;
     }
 

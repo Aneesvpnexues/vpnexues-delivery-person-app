@@ -115,7 +115,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
       final expectedCode = asString(crates[nextIndex]['trialQr']);
       if (code.trim().toUpperCase() != expectedCode.toUpperCase()) {
-        showTopValidationMessage(context, 'That crate code does not match the demo crate.');
+        showToast(context, 'That crate code does not match the demo crate.');
         return;
       }
 
@@ -486,7 +486,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                     label: _busy ? 'CHECKING…' : 'VERIFY CRATE',
                     onTap: _busy ? null : () {
                       if (_code.text.trim().isEmpty) {
-                        showTopValidationMessage(context, 'Enter the crate code');
+                        showToast(context, 'Enter the crate code');
                       } else {
                         _scan(_code.text);
                       }
