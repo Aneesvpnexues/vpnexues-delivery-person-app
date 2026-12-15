@@ -347,7 +347,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       // request after idle can 502/time out while it wakes (~70s boot).
       // Retry transient failures with the same verified token instead of
       // forcing a fresh OTP (which also spams SMS/rate limits).
-      for (var attempt = 0; attempt < 3 && !exchanged; attempt++) {
+      for (var attempt = 0; attempt < 5 && !exchanged; attempt++) {
         try {
           if (widget.isSignup) {
             final profile = widget.signupProfile!;
@@ -375,13 +375,15 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
             break;
           }
           lastError = e;
-          if (!_isRetryableExchangeError(e) || attempt == 2) break;
+          // Window must outlast a cold boot (~70s) plus request time.
+          if (!_isRetryableExchangeError(e) || attempt == 4) break;
           if (!mounted) return;
           setState(() {
             _status =
-                'Server is waking up, retrying… (${attempt + 1}/3)';
+                'Server is waking up, retrying… (${attempt + 1}/5)';
           });
-          await Future<void>.delayed(Duration(seconds: attempt == 0 ? 3 : 6));
+          const delays = [3, 8, 15, 25];
+          await Future<void>.delayed(Duration(seconds: delays[attempt]));
           if (!mounted) return;
         }
       }
