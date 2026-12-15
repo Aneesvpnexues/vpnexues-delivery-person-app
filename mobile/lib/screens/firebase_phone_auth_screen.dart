@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -72,6 +73,10 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   bool _sendingCode = false;
   bool _backendExchangeInProgress = false;
   bool _firebaseVerified = false;
+  // Retained only while a transient (5xx/network) exchange failure may be
+  // retried with the same verified token; cleared on success/non-retryable.
+  String? _pendingIdToken;
+  bool _exchangeRetryable = false;
   int _sendGeneration = 0;
   String? _phoneE164;
   bool _phoneValid = false;
@@ -306,7 +311,20 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       return;
     }
     _firebaseVerified = true;
+    _pendingIdToken = result.idToken;
+    _exchangeRetryable = false;
     unawaited(_exchange(result.idToken));
+  }
+
+  static bool _isRetryableExchangeError(Object e) {
+    if (e is ApiException) {
+      return e.status == 0 ||
+          e.code == 'NETWORK' ||
+          e.status == 502 ||
+          e.status == 504 ||
+          (e.status == 503 && e.code != 'FIREBASE_AUTH_UNAVAILABLE');
+    }
+    return e.toString().toLowerCase().contains('timeout');
   }
 
   /// Navigates only after the backend has issued and stored a partner session.
@@ -318,27 +336,63 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _busy = true;
       _backendExchangeInProgress = true;
       _error = null;
+      _exchangeRetryable = false;
       _status =
           'Exchanging verified Firebase identity for your partner session…';
     });
     try {
-      if (widget.isSignup) {
-        final profile = widget.signupProfile!;
-        await widget.state.signupWithFirebaseIdToken(
-          idToken,
-          fullName: profile.fullName,
-          cityId: profile.cityId,
-          vehicleType: profile.vehicleType,
-          referralCode: profile.referralCode,
-        );
-      } else {
-        await widget.state.loginWithFirebaseIdToken(idToken);
+      Object? lastError;
+      var exchanged = false;
+      // The hosted API runs on a free instance that spins down; the first
+      // request after idle can 502/time out while it wakes (~70s boot).
+      // Retry transient failures with the same verified token instead of
+      // forcing a fresh OTP (which also spams SMS/rate limits).
+      for (var attempt = 0; attempt < 3 && !exchanged; attempt++) {
+        try {
+          if (widget.isSignup) {
+            final profile = widget.signupProfile!;
+            await widget.state.signupWithFirebaseIdToken(
+              idToken,
+              fullName: profile.fullName,
+              cityId: profile.cityId,
+              vehicleType: profile.vehicleType,
+              referralCode: profile.referralCode,
+            );
+          } else {
+            await widget.state.loginWithFirebaseIdToken(idToken);
+          }
+          exchanged = true;
+        } catch (e) {
+          // A signup retry can only see PHONE_TAKEN if attempt 0 actually
+          // created the account but its response was lost. The verified
+          // token owns that phone, so complete via login instead.
+          if (widget.isSignup &&
+              attempt > 0 &&
+              e is ApiException &&
+              e.code == 'PHONE_TAKEN') {
+            await widget.state.loginWithFirebaseIdToken(idToken);
+            exchanged = true;
+            break;
+          }
+          lastError = e;
+          if (!_isRetryableExchangeError(e) || attempt == 2) break;
+          if (!mounted) return;
+          setState(() {
+            _status =
+                'Server is waking up, retrying… (${attempt + 1}/3)';
+          });
+          await Future<void>.delayed(Duration(seconds: attempt == 0 ? 3 : 6));
+          if (!mounted) return;
+        }
       }
+      if (!exchanged) throw lastError ?? 'Exchange failed';
       // Firebase sign-out is best-effort after backend authorisation; a local
       // sign-out failure must not strand an already-approved partner.
       try {
         await _service.signOut();
       } catch (_) {}
+      _pendingIdToken = null;
+      _exchangeRetryable = false;
       _clearExchangeToken();
       if (!mounted) return;
       setState(() {
@@ -351,8 +405,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       // setup stage after the backend session and profile have been loaded.
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
-      // The Firebase token is short-lived and must not survive a failed
-      // backend exchange. A retry requires a fresh verification.
+      final retryable = _isRetryableExchangeError(e);
+      _exchangeRetryable = retryable && _pendingIdToken != null;
+      if (!retryable) _pendingIdToken = null;
       _clearExchangeToken();
       _firebaseVerified = false;
       if (!mounted) return;
@@ -400,6 +455,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _wait = 30;
       _verificationId = null;
       _resendToken = null;
+      _pendingIdToken = null;
+      _exchangeRetryable = false;
       _firebaseVerified = false;
       _clearCode();
     });
@@ -429,6 +486,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
         _clearCode();
         _verificationId = null;
         _resendToken = null;
+        _pendingIdToken = null;
+        _exchangeRetryable = false;
         _firebaseVerified = false;
         _backendExchangeInProgress = false;
         _sendingCode = false;
@@ -982,12 +1041,16 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
           ? (widget.isSignup ? 'CREATING ACCOUNT…' : 'SIGNING IN…')
           : _error == null
           ? 'SIGN OUT OF FIREBASE'
-          : 'REQUEST A NEW CODE',
+          : (_exchangeRetryable && _pendingIdToken != null
+                ? 'TRY AGAIN'
+                : 'REQUEST A NEW CODE'),
       onTap: _busy
           ? null
           : _error == null
           ? _signOut
-          : _retryWithNewCode,
+          : (_exchangeRetryable && _pendingIdToken != null
+                ? () => unawaited(_exchange(_pendingIdToken!))
+                : _retryWithNewCode),
     ),
     OutlineButton(
       y: 620,
