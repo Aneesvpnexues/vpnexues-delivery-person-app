@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -946,6 +947,57 @@ void showToast(BuildContext context, String message) {
         duration: const Duration(seconds: 3),
       ),
     );
+}
+
+Timer? _validationBannerDismissTimer;
+int _validationBannerGeneration = 0;
+
+/// Top-of-screen temporary message for client-side validation only.
+/// Do not use for backend/API/network errors or success confirmations.
+void showTopValidationMessage(BuildContext context, String message) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+
+  _validationBannerDismissTimer?.cancel();
+  final generation = ++_validationBannerGeneration;
+
+  messenger
+    ..hideCurrentMaterialBanner()
+    ..showMaterialBanner(
+      MaterialBanner(
+        elevation: 2,
+        backgroundColor: const Color(0xFFFDEAE8),
+        surfaceTintColor: const Color(0xFFFDEAE8),
+        leading: const Icon(LucideIcons.circleAlert, size: 18, color: Color(0xFFB3261E)),
+        content: Text(
+          message,
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF7A1F1B),
+            height: 1.35,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _validationBannerDismissTimer?.cancel();
+              _validationBannerDismissTimer = null;
+              _validationBannerGeneration++;
+              messenger.hideCurrentMaterialBanner();
+            },
+            child: const Text('Dismiss', style: TextStyle(color: Color(0xFF7A1F1B), fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+
+  _validationBannerDismissTimer = Timer(const Duration(seconds: 3), () {
+    if (!messenger.mounted || generation != _validationBannerGeneration) return;
+    messenger.hideCurrentMaterialBanner();
+    _validationBannerDismissTimer = null;
+  });
 }
 
 class GradientText extends StatelessWidget {

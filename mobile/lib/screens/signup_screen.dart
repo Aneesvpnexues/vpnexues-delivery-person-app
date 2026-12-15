@@ -392,20 +392,24 @@ class _SignupScreenState extends State<SignupScreen> {
 
     if (name.length < 2) {
       HapticFeedback.lightImpact();
+<<<<<<< ours
       showToast(context, 'Enter your full name as on Aadhaar');
+=======
+      showTopValidationMessage(context, 'Enter your full name');
+>>>>>>> theirs
       return;
     }
 
     final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
     if (internationalDigits.length < 8 || internationalDigits.length > 15) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid international mobile number');
+      showTopValidationMessage(context, 'Enter a valid international mobile number');
       return;
     }
 
     if (city.isEmpty) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter or choose your city');
+      showTopValidationMessage(context, 'Enter or choose your city');
       return;
     }
 
@@ -416,7 +420,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
     if (!_agree) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Please accept the partner terms to continue');
+      showTopValidationMessage(context, 'Please accept the partner terms to continue');
       return;
     }
 

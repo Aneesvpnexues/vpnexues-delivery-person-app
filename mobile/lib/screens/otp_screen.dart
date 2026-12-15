@@ -142,7 +142,11 @@ class _OtpScreenState extends State<OtpScreen> {
 
     if (!RegExp(r'^\d{6}$').hasMatch(_code)) {
       HapticFeedback.lightImpact();
+<<<<<<< ours
       showToast(context, 'Enter all 6 digits');
+=======
+      showTopValidationMessage(context, 'Enter all 6 digits');
+>>>>>>> theirs
       return;
     }
 

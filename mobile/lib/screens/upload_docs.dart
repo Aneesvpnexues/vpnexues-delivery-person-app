@@ -200,8 +200,16 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         fileName: file.name,
       );
 
+<<<<<<< ours
       _markUploaded(doc);
       showToast(
+=======
+    // Every document is required before the partner can move on.
+    final missing = _docs.where((d) => _uploaded[d.id] != true).toList();
+    if (missing.isNotEmpty) {
+      HapticFeedback.lightImpact();
+      showTopValidationMessage(
+>>>>>>> theirs
         context,
         doc.isSelfie
             ? 'Live selfie selected and captured on this device session'

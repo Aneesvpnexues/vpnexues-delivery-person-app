@@ -52,10 +52,24 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
+<<<<<<< ours
     if (_name.text.trim().length < 2) return _fail('Enter the account holder’s name');
     if (_acc.text.length < 9) return _fail('Account number must be 9–18 digits');
     if (_acc.text != _acc2.text) return _fail('The account numbers don’t match');
     if (!_ifscOk) return _fail('Enter a valid 11-character IFSC');
+=======
+    final nameErr = Validators.name(_name.text, what: 'the account holderΓÇÖs name');
+    if (nameErr != null) return _validation(nameErr);
+    final accErr = Validators.accountNumber(_acc.text);
+    if (accErr != null) return _validation(accErr);
+    if (_acc2.text.isEmpty) return _validation('Re-enter your account number');
+    if (_acc.text != _acc2.text) return _validation('The account numbers donΓÇÖt match');
+    final ifscErr = Validators.ifsc(_ifsc.text);
+    if (ifscErr != null) return _validation(ifscErr);
+    if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
+      return _validation('Enter a valid bank name');
+    }
+>>>>>>> theirs
     setState(() {
       _busy = true;
     });
@@ -81,7 +95,12 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   Future<void> _saveUpi() async {
+<<<<<<< ours
     if (!_upiOk) return _fail('Enter a valid UPI ID, like name@okhdfcbank');
+=======
+    final upiErr = Validators.upi(_upi.text);
+    if (upiErr != null) return _validation(upiErr);
+>>>>>>> theirs
     setState(() {
       _busy = true;
     });
@@ -104,6 +123,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
 
   void _fail(String message) {
     showToast(context, message);
+  }
+
+  void _validation(String message) {
+    showTopValidationMessage(context, message);
   }
 
   void _switch(String mode) {

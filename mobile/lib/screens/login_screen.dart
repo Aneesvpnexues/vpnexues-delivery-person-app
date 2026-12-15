@@ -113,17 +113,21 @@ class _LoginScreenState extends State<LoginScreen> {
         (internationalDigits.length < 8 || internationalDigits.length > 15);
     if (invalidIndia || invalidInternational) {
       HapticFeedback.lightImpact();
+<<<<<<< ours
       showToast(
         context,
         _selectedCountryCode == '+91'
             ? 'Enter your 10-digit mobile number'
             : 'Enter a valid international mobile number',
       );
+=======
+      showTopValidationMessage(context, 'Enter a valid international mobile number');
+>>>>>>> theirs
       return;
     }
     if (_tab == 'password' && _password.text.isEmpty) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Enter your password');
+      showTopValidationMessage(context, 'Enter your password');
       return;
     }
 

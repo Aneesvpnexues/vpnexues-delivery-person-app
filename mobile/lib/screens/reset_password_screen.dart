@@ -33,7 +33,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   Future<void> _send() async {
     final phone = _phone.text.trim();
     if (phone.replaceAll(RegExp(r'\D'), '').length != 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
+      showTopValidationMessage(context, 'Enter your 10-digit mobile number');
       return;
     }
     setState(() => _loading = true);
@@ -58,7 +58,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final phone = _phone.text.trim();
     final code = _code.text.trim();
     if (code.length != 6) {
-      showToast(context, 'Enter the 6-digit code');
+      showTopValidationMessage(context, 'Enter the 6-digit code');
       return;
     }
     final pw = _password.text;
@@ -66,7 +66,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         !RegExp(r'[A-Z]').hasMatch(pw) ||
         !RegExp(r'\d').hasMatch(pw) ||
         !RegExp(r'[^A-Za-z0-9]').hasMatch(pw)) {
-      showToast(context, 'Use 8+ characters with an uppercase letter, a number and a symbol');
+      showTopValidationMessage(context, 'Use 8+ characters with an uppercase letter, a number and a symbol');
       return;
     }
     setState(() => _loading = true);

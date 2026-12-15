@@ -97,7 +97,11 @@ class _OrdersTabState extends State<OrdersTab> {
 
   Future<void> _open(Map<String, dynamic> o) async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(o['id'])),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: asString(o['id']),
+        demoOrder: o,
+      ),
     ));
     await _load();
   }

@@ -121,12 +121,12 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     if (_score < 4) {
       HapticFeedback.lightImpact();
-      showToast(context, 'Your password needs all four items in the checklist');
+      showTopValidationMessage(context, 'Your password needs all four items in the checklist');
       return;
     }
     if (!_passwordsMatch) {
       HapticFeedback.lightImpact();
-      showToast(context, "The two passwords don't match");
+      showTopValidationMessage(context, "The two passwords don't match");
       return;
     }
 

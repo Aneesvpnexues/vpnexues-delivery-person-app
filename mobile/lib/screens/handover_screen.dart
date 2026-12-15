@@ -96,12 +96,12 @@ class _HandOverScreenState extends State<HandOverScreen> {
   Future<void> _confirm() async {
     final code = _controllers.map((c) => c.text).join();
     if (!RegExp(r'^\d{4}$').hasMatch(code)) {
-      showToast(context, 'Enter the 4-digit code from the customer');
+      showTopValidationMessage(context, 'Enter the 4-digit code from the customer');
       return;
     }
     if (widget.isDemo) {
       if (code != '7391') {
-        showToast(context, 'Demo delivery code is incorrect. Use 7391.');
+        showTopValidationMessage(context, 'Demo delivery code is incorrect. Use 7391.');
         for (final controller in _controllers) {
           controller.clear();
         }
