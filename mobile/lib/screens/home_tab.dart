@@ -253,7 +253,11 @@ class _HomeTabState extends State<HomeTab> {
                 const Logo(s: 44),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
+                  // Shrinks the text to fit when a translation is long or tall.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -280,6 +284,7 @@ class _HomeTabState extends State<HomeTab> {
                             color: C.ink),
                       ),
                     ],
+                  ),
                   ),
                 ),
                 GestureDetector(
@@ -543,7 +548,26 @@ class _HomeTabState extends State<HomeTab> {
           // secondary card
           DBox(x: 20, y: 556, w: 372, h: 157, r: 24, bg: Colors.white, shadow: sh(8, 22, .05)),
           if (next != null) ...[
-            DTxt(l.thenDeliverTo, x: 37, y: 574, s: 16, wt: FontWeight.w700, lh: 22.4),
+            // Stops before the status pill at x 240.
+            Positioned(
+              left: 37,
+              top: 574,
+              width: 196,
+              height: 23,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.thenDeliverTo,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
             Pill(x: 240, y: 572, w: 135, label: _status(l, asString(next['status']))),
             const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
             DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
