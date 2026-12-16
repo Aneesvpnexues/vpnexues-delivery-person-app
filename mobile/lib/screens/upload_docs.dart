@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 /// Shown right after the mobile number is verified during signup.
 class UploadDocsScreen extends StatefulWidget {
@@ -33,7 +34,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     _DocItem(
       id: 'aadhaar',
       title: 'Aadhaar card',
-      subtitle: 'Number + photo ┬╖ e-KYC',
+      subtitle: 'Number + photo · e-KYC',
       actionLabel: 'UPLOAD',
       icon: Icons.badge_outlined,
       isSelfie: false,
@@ -306,7 +307,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                         children: [
                           _DocsPrimaryButton(
                             label: _busy
-                                ? 'CONTINUINGΓÇª'
+                                ? 'CONTINUING…'
                                 : 'CONTINUE TO BANK DETAILS',
                             busy: _busy,
                             onTap: _busy ? null : _continueToNext,
@@ -453,7 +454,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFCFE8FA)),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
@@ -469,13 +470,13 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: 'Verification usually takes '),
+                  TextSpan(text: tr(context, 'Verification usually takes ')),
                   TextSpan(
-                    text: '2ΓÇô24 hours.',
+                    text: tr(context, '2–24 hours.'),
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   TextSpan(
-                    text: " We'll notify you as each document is approved.",
+                    text: tr(context, " We'll notify you as each document is approved."),
                   ),
                 ],
               ),
@@ -580,7 +581,7 @@ class _DocUploadCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        uploaded ? 'Uploaded ┬╖ Tap to replace' : doc.subtitle,
+                        uploaded ? 'Uploaded · Tap to replace' : doc.subtitle,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 12.5,

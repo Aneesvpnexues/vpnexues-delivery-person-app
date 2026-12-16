@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
   const ResetPasswordScreen({super.key, required this.state});
@@ -149,7 +150,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
             PrimaryButton(
               y: 839,
-              label: _loading ? 'PLEASE WAITΓÇª' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
+              label: _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
               onTap: _loading ? null : (_sent ? _reset : _send),
             ),
             if (_sent)

@@ -173,9 +173,12 @@ class AppState extends ChangeNotifier {
   bool get isLocalizationTestMode => partner?['id'] == 999;
 
   Locale get locale {
-    final String lang = isLocalizationTestMode
-        ? asString(settings['language'], 'en')
-        : asString(partner?['language'], asString(settings['language'], 'en'));
+    // The language picked on this phone wins over the server value.
+    final String lang = asString(
+        settings['appLanguage'],
+        isLocalizationTestMode
+            ? asString(settings['language'], 'en')
+            : asString(partner?['language'], asString(settings['language'], 'en')));
     switch (lang) {
       case 'en': return const Locale('en');
       case 'ta': return const Locale('ta');
@@ -205,7 +208,7 @@ class AppState extends ChangeNotifier {
 
   void applyLocalLanguage(String code) {
     if (partner != null) partner = {...partner!, 'language': code};
-    settings = {...settings, 'language': code};
+    settings = {...settings, 'language': code, 'appLanguage': code};
     api.saveLocalSettings(settings);
     _notify();
   }
@@ -218,7 +221,9 @@ class AppState extends ChangeNotifier {
 
   void _clearSessionState() {
     partner = null;
-    settings = {};
+    final lang = settings['appLanguage'];
+    settings = {if (lang != null) 'appLanguage': lang};
+    api.saveLocalSettings(settings);
     unread = 0;
   }
 
@@ -433,7 +438,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveSettings(Map<String, dynamic> patch) async {
     final res = await api.patch('/v1/me/settings', body: patch);
-    settings = res is Map ? Map<String, dynamic>.from(res) : {...settings, ...patch};
+    settings = {
+      ...settings,
+      ...patch,
+      if (res is Map) ...Map<String, dynamic>.from(res),
+    };
     await api.saveLocalSettings(settings);
     if (!_disposed) notifyListeners();
   }

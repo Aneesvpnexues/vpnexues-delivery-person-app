@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +10,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'support_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SosScreen extends StatefulWidget {
   const SosScreen({super.key, required this.state});
@@ -28,7 +29,7 @@ late AnimationController _idleWaveController;
 // Pressed SOS wave animation
 late AnimationController _pressWaveController;
 
-// Hold progress (0 ΓåÆ 1 over 3 seconds). Drives the ring and the countdown,
+// Hold progress (0 → 1 over 3 seconds). Drives the ring and the countdown,
 // so the screen is only rebuilt when the visible second changes instead of
 // 20 times a second like the old Timer.periodic loop did.
 late AnimationController _holdController;
@@ -117,11 +118,11 @@ void dispose() {
     }
   }
 
-  // ΓöÇΓöÇ Hold-to-send ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+  // ── Hold-to-send ─────────────────────────────────────────────────────
   //
   // Raw pointer events are used on purpose: a GestureDetector only wins the
   // gesture arena when the finger lifts, so any movement past the ~18px touch
-  // slop ΓÇö even a sideways jiggle that wouldn't scroll anything ΓÇö used to
+  // slop — even a sideways jiggle that wouldn't scroll anything — used to
   // reject the tap, fire onTapCancel and silently kill the hold (and with it
   // every haptic). A Listener keeps receiving events for the whole pointer
   // lifetime, so we decide ourselves what should abort the hold.
@@ -167,7 +168,7 @@ void dispose() {
   _holdOrigin = e.position;
 
   // Immediate feedback so the button never feels dead, plus a tick for the
-  // "Sending in 3ΓÇª" the label is about to show.
+  // "Sending in 3…" the label is about to show.
   HapticFeedback.lightImpact();
 
   setState(() {
@@ -182,8 +183,8 @@ void dispose() {
 }
 
 // Fires on every animation frame while holding. The ring is painted straight
-// from the controller, so the only setState here is the countdown label ΓÇö
-// which is also what drives the tick haptics (3 ΓåÆ 2 ΓåÆ 1).
+// from the controller, so the only setState here is the countdown label —
+// which is also what drives the tick haptics (3 → 2 → 1).
 void _onHoldTick() {
   if (!_holding) return;
 
@@ -294,7 +295,7 @@ Future<void> _sendHapticPattern() async {
     showToast(
       context,
       kind == 'sos'
-          ? 'SOS sent to the safety team. Stay where you are if itΓÇÖs safe.'
+          ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
           : 'Incident reported. The safety team will contact you.',
     );
 
@@ -383,7 +384,7 @@ Future<void> _sendHapticPattern() async {
   String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 4) return phone;
-    return 'ΓÇóΓÇóΓÇóΓÇóΓÇóΓÇó ${digits.substring(digits.length - 4)}';
+    return '•••••• ${digits.substring(digits.length - 4)}';
   }
 
   @override
@@ -468,7 +469,7 @@ AnimatedBuilder(
     );
   },
 ),
-                              // Hold progress ring ΓÇö driven straight off the
+                              // Hold progress ring — driven straight off the
                               // animation controller so it stays smooth
                               // without rebuilding this whole screen.
                               AnimatedBuilder(
@@ -830,7 +831,7 @@ AnimatedBuilder(
                             const SizedBox(height: 10),
                             if (_loading)
                               const Text(
-                                'LoadingΓÇª',
+                                'Loading…',
                                 style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12.5,
@@ -842,7 +843,7 @@ AnimatedBuilder(
                                 children: [
                                   const Expanded(
                                     child: Text(
-                                      'Add someone we should call if youΓÇÖre in an accident.',
+                                      'Add someone we should call if you’re in an accident.',
                                       style: TextStyle(
                                         fontFamily: 'Inter',
                                         fontSize: 12.5,
@@ -868,6 +869,8 @@ AnimatedBuilder(
                                     ),
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: C.green,
+                                      minimumSize: const Size(0, 44),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                       side: const BorderSide(color: C.green),
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(14),
@@ -920,7 +923,7 @@ AnimatedBuilder(
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                '${asString(_contacts[i]['name'])} ┬╖ ${asString(_contacts[i]['relationship'])}',
+                                                '${asString(_contacts[i]['name'])} · ${asString(_contacts[i]['relationship'])}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
@@ -1082,7 +1085,7 @@ AnimatedBuilder(
                           ),
                         ),
                         child: Text(
-                          _saving ? 'SAVINGΓÇª' : 'SAVE CONTACT',
+                          _saving ? 'SAVING…' : 'SAVE CONTACT',
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 14,
@@ -1288,7 +1291,7 @@ class _SosModalField extends StatelessWidget {
             decoration: InputDecoration(
               border: InputBorder.none,
               isDense: true,
-              hintText: placeholder,
+              hintText: tr(context, placeholder),
               hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 14.5,

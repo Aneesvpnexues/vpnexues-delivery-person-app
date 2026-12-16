@@ -16,6 +16,7 @@ import 'settings_screen.dart';
 import 'sos_screen.dart';
 import 'support_screen.dart';
 import 'vehicle_screen.dart';
+import '../i18n/tr_text.dart';
 
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key, required this.state, required this.onOpenTab});

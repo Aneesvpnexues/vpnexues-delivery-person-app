@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import 'bank_screen.dart';
+import '../i18n/tr_text.dart';
 
 class BankPayoutScreen extends StatefulWidget {
   const BankPayoutScreen({
@@ -85,7 +86,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       return;
     }
     if (_amountRupees < 100) {
-      setState(() => _error = 'Minimum instant payout amount is Γé╣100.');
+      setState(() => _error = 'Minimum instant payout amount is ₹100.');
       return;
     }
     if (_amountRupees > _balanceRupees) {
@@ -180,8 +181,8 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                             _payoutChoice(
                               selected: !_instant,
                               title: 'Weekly payout',
-                              subtitle: 'Free ┬╖ lands Monday by 6 PM',
-                              badge: 'ΓùÅ  Free',
+                              subtitle: 'Free · lands Monday by 6 PM',
+                              badge: '●  Free',
                               badgeColor: const Color(0xFFDDF1E7),
                               badgeText: _green,
                               onTap: () => setState(() { _instant = false; _error = null; }),
@@ -190,8 +191,8 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                             _payoutChoice(
                               selected: _instant,
                               title: 'Instant payout',
-                              subtitle: 'Within 30 min ┬╖ min Γé╣100',
-                              badge: 'ΓùÅ  Γé╣10 fee',
+                              subtitle: 'Within 30 min · min ₹100',
+                              badge: '●  ₹10 fee',
                               badgeColor: const Color(0xFFFFF0C9),
                               badgeText: const Color(0xFF8B6412),
                               onTap: () => setState(() { _instant = true; _error = null; }),
@@ -201,14 +202,14 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                             const SizedBox(height: 17),
                             _accountCard(),
                             const SizedBox(height: 17),
-                            _summaryRow('Amount', 'Γé╣${_amountRupees.toStringAsFixed(2)}'),
+                            _summaryRow('Amount', '₹${_amountRupees.toStringAsFixed(2)}'),
                             const SizedBox(height: 9),
                             _summaryRow(
                               _instant ? 'Instant fee (from balance)' : 'Payout fee',
-                              _instant ? 'Γé╣${_feeRupees.toStringAsFixed(2)}' : 'Γé╣0.00',
+                              _instant ? '₹${_feeRupees.toStringAsFixed(2)}' : '₹0.00',
                             ),
                             const SizedBox(height: 9),
-                            _summaryRow('You receive', 'Γé╣${_receiveRupees.toStringAsFixed(2)}', emphasize: true),
+                            _summaryRow('You receive', '₹${_receiveRupees.toStringAsFixed(2)}', emphasize: true),
                             if (_error != null) ...[
                               const SizedBox(height: 7),
                               Text(_error!, maxLines: 2,
@@ -230,7 +231,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                 child: _busy
                                   ? const SizedBox(width: 21, height: 21,
                                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                  : Text(_instant ? 'TRANSFER Γé╣$_amountRupees NOW' : 'WEEKLY PAYOUT SELECTED',
+                                  : Text(_instant ? 'TRANSFER ₹$_amountRupees NOW' : 'WEEKLY PAYOUT SELECTED',
                                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
                               ),
                             ),
@@ -293,7 +294,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Γé╣${_balanceRupees.toStringAsFixed(2)}',
+            '₹${_balanceRupees.toStringAsFixed(2)}',
             textAlign: TextAlign.left,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -393,7 +394,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           child: Row(
             children: [
               const Text(
-                'Γé╣',
+                '₹',
                 style: TextStyle(
                   fontSize: 25,
                   height: 1.0,
@@ -434,11 +435,11 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           height: 34,
           child: Row(
             children: [
-              Expanded(child: _quickAmount('Γé╣500', 500)),
+              Expanded(child: _quickAmount('₹500', 500)),
               const SizedBox(width: 5),
-              Expanded(child: _quickAmount('Γé╣1,000', 1000)),
+              Expanded(child: _quickAmount('₹1,000', 1000)),
               const SizedBox(width: 5),
-              Expanded(child: _quickAmount('Γé╣2,000', 2000)),
+              Expanded(child: _quickAmount('₹2,000', 2000)),
               const SizedBox(width: 5),
               Expanded(
                 child: ActionChip(

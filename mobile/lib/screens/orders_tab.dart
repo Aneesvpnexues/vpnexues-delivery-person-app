@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
 import 'zone_screen.dart';
+import '../i18n/tr_text.dart';
 
 class OrdersTab extends StatefulWidget {
   const OrdersTab({super.key, required this.state, required this.onOpenTab});
@@ -347,7 +348,12 @@ class _OrdersTabState extends State<OrdersTab> {
             Positioned(
               left: 20,
               top: 263,
-              child: Row(
+              width: 374,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final r in _ranges)
                     Padding(
@@ -376,6 +382,7 @@ class _OrdersTabState extends State<OrdersTab> {
                 ],
               ),
             ),
+            ),
             if (_searchOpen)
               Positioned(
                 left: 110,
@@ -389,7 +396,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: C.ink),
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Search order or customer',
+                    hintText: tr(context, 'Search order or customer'),
                     hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     filled: true,

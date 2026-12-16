@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class PersonalInfoScreen extends StatefulWidget {
   const PersonalInfoScreen({super.key, required this.state});
@@ -310,7 +311,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
               controller: _addr,
               maxLines: 3,
               style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.ink, height: 22 / 15),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -320,7 +321,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 filled: false,
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(vertical: 8),
-                hintText: 'House, street, area, city, PIN',
+                hintText: tr(context, 'House, street, area, city, PIN'),
                 hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.muted),
               ),
             ),

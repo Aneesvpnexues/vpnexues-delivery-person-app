@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
+import '../i18n/tr_text.dart';
 
 class DocsScreen extends StatefulWidget {
   const DocsScreen({super.key, required this.state});
@@ -247,7 +248,7 @@ class _DocsScreenState extends State<DocsScreen> {
                       crossAxisCount: 2,
                       crossAxisSpacing: 12,
                       mainAxisSpacing: 12,
-                      childAspectRatio: 0.82,
+                      childAspectRatio: 0.78,
                     ),
                     itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
                   ),

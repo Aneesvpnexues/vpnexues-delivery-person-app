@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
 import 'docs_screen.dart';
+import '../i18n/tr_text.dart';
 
 class VehicleScreen extends StatefulWidget {
   const VehicleScreen({super.key, required this.state});
