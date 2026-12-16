@@ -146,9 +146,23 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _bootFuture;
 
+  static String displayNameFrom(String? raw, {String? phone, String fallback = 'Partner'}) {
+    final name = (raw ?? '').trim();
+    if (name.isEmpty) return fallback;
+    final nameDigits = name.replaceAll(RegExp(r'\D'), '');
+    final phoneDigits = (phone ?? '').replaceAll(RegExp(r'\D'), '');
+    if (nameDigits.length >= 10 &&
+        (phoneDigits.isNotEmpty && (nameDigits == phoneDigits || phoneDigits.endsWith(nameDigits) || nameDigits.endsWith(phoneDigits)))) {
+      return fallback;
+    }
+    // If name is just digits and looks like a phone number, don't show it as a name.
+    if (RegExp(r'^\+?[\d\s-]{8,}$').hasMatch(name)) return fallback;
+    return name;
+  }
+
   bool get loggedIn => partner != null;
   bool get online => asBool(partner?['isOnline']);
-  String get name => asString(partner?['fullName'], 'Partner');
+  String get name => displayNameFrom(asString(partner?['fullName']), phone: asString(partner?['phone']));
   String get kycStatus => asString(partner?['kycStatus'], 'not_started');
 
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};

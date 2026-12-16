@@ -87,9 +87,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -113,7 +114,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  void _save() {
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
@@ -624,16 +625,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
-    super.key,
     required this.width,
     required this.height,
-    this.opacity = 1,
   });
 
   final String asset;
   final double width;
   final double height;
-  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -643,7 +641,7 @@ class _DesignAsset extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height, opacity: opacity),
+          DSvg(asset, x: 0, y: 0, w: width, h: height),
         ],
       ),
     );

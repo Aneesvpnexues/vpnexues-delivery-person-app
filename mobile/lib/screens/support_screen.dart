@@ -33,17 +33,17 @@ class _SupportScreenState extends State<SupportScreen> {
     (
       LucideIcons.fileText,
       'Why is my document still in review?',
-      'Reviews take 2ΓÇô24 hours. YouΓÇÖll get a notification as each document is approved.',
+      'Reviews take 2–24 hours. You’ll get a notification as each document is approved.',
     ),
     (
       LucideIcons.lock,
       'Customer has no delivery code',
-      'Ask them to open the order in their app or check SMS. If it still fails, tap ΓÇ£Contact supportΓÇ¥ on the hand-over screen.',
+      'Ask them to open the order in their app or check SMS. If it still fails, tap “Contact support” on the hand-over screen.',
     ),
     (
       LucideIcons.mapPin,
       'Changing my delivery zone',
-      'Open Settings ΓåÆ City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.',
+      'Open Settings → City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.',
     ),
     (
       LucideIcons.shield,
@@ -800,7 +800,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('earning') ||
         text.contains('bank') ||
         text.contains('withdraw')) {
-      return 'VP Nexues weekly earnings (MonΓÇôSun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
+      return 'VP Nexues weekly earnings (Mon–Sun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
     }
 
     if (text.contains('verif') ||
@@ -1009,7 +1009,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       'id': '0',
       'sender': 'bot',
       'body':
-          'Hi ${firstName(asString(me['fullName']))}! Welcome to VP Nexues Partner Support. Ask about a vegetable/grocery delivery, hub delay, OTP, documents, or payouts ΓÇö weΓÇÖll reply right away.',
+          'Hi ${firstName(asString(me['fullName']))}! Welcome to VP Nexues Partner Support. Ask about a vegetable/grocery delivery, hub delay, OTP, documents, or payouts — we’ll reply right away.',
       'createdAt': '',
     };
     final all = [greeting, ..._messages];

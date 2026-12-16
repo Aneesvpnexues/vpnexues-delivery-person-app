@@ -23,6 +23,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  bool _loadingInFlight = false;
   Timer? _poll;
 
   static const _periods = [
@@ -64,8 +65,14 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   Future<void> _load() async {
-    await widget.state.refreshEarnings(range: _range);
-    if (mounted) setState(() => _loading = false);
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
+    try {
+      await widget.state.refreshEarnings(range: _range);
+      if (mounted) setState(() => _loading = false);
+    } finally {
+      _loadingInFlight = false;
+    }
   }
 
   Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);

@@ -415,8 +415,9 @@ class ApiClient {
     final access = decoded['accessToken'] as String?;
     final rotated = decoded['refreshToken'] as String?;
     if (access == null || access.isEmpty) return false;
-    if (requireRefreshToken && (rotated == null || rotated.isEmpty))
+    if (requireRefreshToken && (rotated == null || rotated.isEmpty)) {
       return false;
+    }
 
     final refresh = (rotated != null && rotated.isNotEmpty)
         ? rotated

@@ -60,12 +60,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _open(Map<String, dynamic> x) async {
     if (asString(x['readAt']).isEmpty) {
-      widget.state.api.post('/v1/notifications/${asString(x['id'])}/read').catchError((_) => <String, dynamic>{});
+      final id = asString(x['id']);
+      widget.state.api.post('/v1/notifications/$id/read').catchError((_) => <String, dynamic>{});
       widget.state.refreshUnread();
-      setState(() => _items = [
-            for (final i in _items)
-              asString(i['id']) == asString(x['id']) ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
-          ]);
+      if (mounted) {
+        setState(() => _items = [
+              for (final i in _items)
+                asString(i['id']) == id ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
+            ]);
+      }
     }
     final match = RegExp(r'^/orders/([0-9a-f-]{36})$').firstMatch(asString(x['actionUrl']));
     if (!mounted) return;
@@ -73,7 +76,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => OrderDetailScreen(state: widget.state, orderId: match.group(1)!),
       ));
-      _load();
+      if (mounted) _load();
       return;
     }
     switch (asString(x['category'])) {

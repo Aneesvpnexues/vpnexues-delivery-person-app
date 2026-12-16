@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
@@ -88,6 +89,7 @@ class _ProfileTabState extends State<ProfileTab> {
     }
   }
 
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -102,7 +104,7 @@ class _ProfileTabState extends State<ProfileTab> {
         ? l.notAdded
         : asString(method['type']) == 'upi'
             ? asString(method['upiVpa'])
-            : '${asString(method['bankName'], 'Bank')} Î“Ã‡Ã³Î“Ã‡Ã³${asString(method['accountLast4'])}';
+            : '${asString(method['bankName'], 'Bank')} •••• ${asString(method['accountLast4'])}';
     final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
     final since = parseDate(me['partnerSince']);
@@ -111,7 +113,7 @@ class _ProfileTabState extends State<ProfileTab> {
       (asDouble(me['rating']).toStringAsFixed(1), l.statRating),
       (asInt(me['deliveries']).toString(), l.statDeliveries),
       (
-        since == null ? 'Î“Ã‡Ã´' : '${_mon(since.month)} Î“Ã‡Ã–${since.year % 100}',
+        since == null ? '—' : DateFormat('MMM yyyy').format(since),
         l.statPartnerSince,
       ),
     ];
@@ -604,14 +606,6 @@ class _ProfileTabState extends State<ProfileTab> {
           dot: pillWarn.fg,
         ),
       );
-
-  static String _mon(int m) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return months[(m - 1).clamp(0, 11)];
-  }
 }
 
 class _SectionLabel extends StatelessWidget {

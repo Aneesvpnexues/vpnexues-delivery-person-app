@@ -30,6 +30,7 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
+  bool _loadingInFlight = false;
   Timer? _unreadPoll;
 
   @override
@@ -67,28 +68,34 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _load() async {
-    if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
-      try {
-        final results = await Future.wait<dynamic>([
-          widget.state.refreshEarnings(range: 'today'),
-          widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
-        ]);
-        final ordersRes = results[1];
-        if (ordersRes is List) {
-          _orders
-            ..clear()
-            ..addAll(
-              ordersRes
-                  .whereType<Map>()
-                  .map((e) => Map<String, dynamic>.from(e)),
-            );
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
+    try {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        try {
+          final results = await Future.wait<dynamic>([
+            widget.state.refreshEarnings(range: 'today'),
+            widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
+          ]);
+          final ordersRes = results[1];
+          if (ordersRes is List && mounted) {
+            _orders
+              ..clear()
+              ..addAll(
+                ordersRes
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e)),
+              );
+          }
+        } catch (_) {
+          // Keep last known orders/earnings if offline.
         }
-      } catch (_) {
-        // Keep last known orders/earnings if offline.
       }
+      if (!mounted) return;
+      setState(() => _loading = false);
+    } finally {
+      _loadingInFlight = false;
     }
-    if (!mounted) return;
-    setState(() => _loading = false);
   }
 
   Future<void> _openBankPayout() async {

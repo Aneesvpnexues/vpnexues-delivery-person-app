@@ -273,7 +273,7 @@ Future<void> _sendHapticPattern() async {
       '/v1/sos',
       body: {
         'kind': kind,
-        if (details != null) 'details': details,
+        ...?(details == null ? null : {'details': details}),
       },
     );
 
@@ -556,7 +556,7 @@ AnimatedBuilder(
       : _sending
           ? 'Sending alert...'
           : _holding
-              ? 'Sending in $_remainingΓÇª'
+              ? 'Sending in $_remaining…'
               : 'Hold 3 seconds',
                                         style: const TextStyle(
                                           fontFamily: 'Inter',
@@ -1074,7 +1074,7 @@ AnimatedBuilder(
                               },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: C.green,
-                          disabledBackgroundColor: C.green.withOpacity(0.6),
+                          disabledBackgroundColor: C.green.withValues(alpha: 0.6),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
