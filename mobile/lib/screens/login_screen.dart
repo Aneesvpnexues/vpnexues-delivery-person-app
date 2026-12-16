@@ -105,13 +105,14 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       if (_tab == 'password') {
         await widget.state.login(normalizedPhone, _password.text.trim());
-        await widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
         final otpService = PhoneOtpService();
         final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
-        await widget.state.saveLoginPhone(normalizedPhone);
+        // Persist locally without delaying navigation.
+        // ignore: discarded_futures
+        widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -282,7 +283,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT…'
+                                  ? 'PLEASE WAITï¿½'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),

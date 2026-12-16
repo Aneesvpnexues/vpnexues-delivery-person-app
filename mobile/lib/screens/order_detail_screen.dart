@@ -114,6 +114,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         updatedOrder['status'] = 'accepted';
         updatedOrder['timeline'] = updatedTimeline;
 
+        widget.state.upsertDemoOrder(updatedOrder);
         if (!mounted) return;
         setState(() {
           _order = updatedOrder;

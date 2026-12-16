@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
@@ -27,18 +28,27 @@ class FirebasePhoneSendResult {
 }
 
 class PhoneOtpService {
-  PhoneOtpService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
+  PhoneOtpService({FirebaseAuth? auth}) : _authOverride = auth;
 
-  final FirebaseAuth _auth;
+  final FirebaseAuth? _authOverride;
   bool _autoSignInStarted = false;
 
-  bool get isSignedIn => _auth.currentUser != null;
+  FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
+
+  bool get isSignedIn => _authOverride?.currentUser != null || (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
+
+  Future<void> _ensureFirebaseReady() async {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  }
 
   Future<FirebasePhoneSendResult> sendCode({
     required String phoneNumber,
     int? resendToken,
     void Function(FirebasePhoneOtpResult result)? onAutoVerified,
   }) async {
+    await _ensureFirebaseReady();
     _autoSignInStarted = false;
     final completer = Completer<FirebasePhoneSendResult>();
 
@@ -77,6 +87,7 @@ class PhoneOtpService {
   }
 
   Future<FirebasePhoneOtpResult> verifyCode(String verificationId, String smsCode) async {
+    await _ensureFirebaseReady();
     final vid = verificationId.trim();
     final code = smsCode.trim();
     if (vid.isEmpty) {
@@ -95,7 +106,8 @@ class PhoneOtpService {
     if (user == null) {
       throw FirebaseAuthException(code: 'user-not-found', message: 'Firebase sign-in did not return a user.');
     }
-    final idToken = await user.getIdToken(true);
+    // Use the freshly issued token; forcing a refresh adds avoidable latency.
+    final idToken = await user.getIdToken();
     if (idToken == null || idToken.isEmpty) {
       throw FirebaseAuthException(code: 'id-token-unavailable', message: 'Firebase did not return an ID token.');
     }

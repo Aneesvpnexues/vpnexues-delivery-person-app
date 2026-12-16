@@ -84,10 +84,23 @@ class _OrdersTabState extends State<OrdersTab> {
       final res = await widget.state.api.post('/v1/demo-order');
       final map = res is Map ? Map<String, dynamic>.from(res) : null;
       if (!mounted || map == null) return;
+      final orderId = asString(map['orderId'], asString(map['id']));
+      Map<String, dynamic> order = map;
+      if (orderId.isNotEmpty) {
+        try {
+          final full = await widget.state.api.get('/v1/orders/$orderId');
+          if (full is Map) order = Map<String, dynamic>.from(full);
+        } catch (_) {}
+        if (asString(order['id']).isEmpty) order['id'] = orderId;
+      }
+      widget.state.upsertDemoOrder(order);
       await _load();
       if (!mounted) return;
       Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(map['orderId'])),
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: asString(order['id'], orderId),
+        ),
       ));
       await _load();
     } catch (e) {

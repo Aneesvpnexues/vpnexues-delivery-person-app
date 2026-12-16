@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-
 import 'core/api_client.dart';
 import 'core/session_lifecycle.dart';
 import 'l10n/generated/app_localizations.dart';
@@ -13,14 +12,26 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 2. Initialize Firebase
-  await Firebase.initializeApp();
+
+  // Start Firebase init immediately, but don't block first paint on it.
+  final firebaseReady = Firebase.initializeApp();
   final prefs = await SharedPreferences.getInstance();
+
   final api = ApiClient(prefs);
   final state = AppState(api);
   runApp(PartnerApp(state: state));
-  state.boot();
-  
+
+  // Start boot after the first frame so the splash UI paints immediately.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    state.boot();
+  });
+
+  // Ensure Firebase finishes initializing for OTP flows.
+  try {
+    await firebaseReady;
+  } catch (e) {
+    debugPrint('Firebase init failed: $e');
+  }
 }
 
 class PartnerApp extends StatelessWidget {

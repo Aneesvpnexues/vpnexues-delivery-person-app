@@ -29,21 +29,21 @@ class ApiClient {
 
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
   /// Defaults: `10.0.2.2` (Android emulator â†’ host machine), `localhost` (web/desktop).
-  /// The partner API (Fastify) listens on port 4000.
+  /// Central backend (Spring Boot). App paths are `/v1/...`, so base is host + `/api`.
+  /// For local backend use --dart-define=API_BASE_URL=http://10.0.2.2:8080/api (Android emulator).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
   static const String _kApiBaseUrlOverride = 'vpnexues.apiBaseUrlOverride';
-  static const Duration _defaultTimeout = Duration(seconds: 25);
-  static const Duration _authTimeout = Duration(seconds: 15);
+  static const String _defaultProdBaseUrl =
+      'https://vpnexues-backend-lhju.onrender.com/api';
+  static const Duration _defaultTimeout = Duration(seconds: 45);
+  static const Duration _authTimeout = Duration(seconds: 45);
 
   /// Runtime override stored in SharedPreferences (set from Settings).
   String? _runtimeBaseUrl;
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
-    if (kIsWeb) return 'http://localhost:4000';
-    if (defaultTargetPlatform == TargetPlatform.android)
-      return 'http://10.0.2.2:4000';
-    return 'http://localhost:4000';
+    return _defaultProdBaseUrl;
   }
 
   final SharedPreferences _prefs;
@@ -555,4 +555,5 @@ class ApiClient {
     }
   }
 }
+
 

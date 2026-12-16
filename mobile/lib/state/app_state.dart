@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -78,6 +79,22 @@ class AppState extends ChangeNotifier {
   int unread = 0;
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
+
+  // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
+  final List<Map<String, dynamic>> demoOrders = [];
+
+  void upsertDemoOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    final copy = Map<String, dynamic>.from(order);
+    final index =
+        id.isEmpty ? -1 : demoOrders.indexWhere((o) => asString(o['id']) == id);
+    if (index >= 0) {
+      demoOrders[index] = copy;
+    } else {
+      demoOrders.insert(0, copy);
+    }
+    _notify();
+  }
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
@@ -199,9 +216,14 @@ class AppState extends ChangeNotifier {
     booting = true;
     try {
       await api.restore();
-      await api.flushPendingLogout();
       settings = api.getLocalSettings();
-      await loadCities();
+
+      // Non-blocking: these are not required to decide the initial route.
+      unawaited(api.flushPendingLogout().catchError((Object e) {
+        debugPrint('Pending logout flush failed: $e');
+      }));
+      unawaited(loadCities());
+
       if (api.hasSession) {
         await api.ensureFreshToken();
         await loadMe();
@@ -233,7 +255,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> _doResume() async {
     try {
-      await api.flushPendingLogout();
+      // Non-blocking: don't delay session refresh/user load on logout cleanup.
+      unawaited(api.flushPendingLogout().catchError((Object e) {
+        debugPrint('Pending logout flush failed: $e');
+      }));
       await api.ensureFreshToken();
       await loadMe();
       offline = false;
@@ -271,10 +296,13 @@ class AppState extends ChangeNotifier {
   Future<void> loadMe() async {
     final res = await api.get('/v1/me');
     partner = Map<String, dynamic>.from(res as Map);
-    await api.saveLocalPartner(partner!);
     if (!_disposed) notifyListeners();
-    await _loadSettings();
-    await refreshUnread();
+    // Persist profile and load secondary data in parallel to reduce latency.
+    await Future.wait([
+      api.saveLocalPartner(partner!),
+      _loadSettings(),
+      refreshUnread(),
+    ]);
   }
 
   Future<void> _loadSettings() async {
@@ -303,15 +331,19 @@ class AppState extends ChangeNotifier {
   Future<void> login(String phone, String password) async {
     final res = await api.post('/v1/auth/login', body: {'phone': phone, 'password': password});
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await api.saveLoginPhone(phone);
-    await loadMe();
+    await Future.wait([
+      api.saveLoginPhone(phone),
+      loadMe(),
+    ]);
   }
 
   Future<void> firebaseLogin({required String idToken, required String phone}) async {
     final res = await api.post('/v1/auth/login/firebase', body: {'idToken': idToken, 'phone': phone});
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await api.saveLoginPhone(phone);
-    await loadMe();
+    await Future.wait([
+      api.saveLoginPhone(phone),
+      loadMe(),
+    ]);
   }
 
   Future<void> firebaseSignup({required String idToken}) async {

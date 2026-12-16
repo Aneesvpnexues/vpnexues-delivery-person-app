@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -104,6 +105,10 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _toggleOnline(bool value) async {
     try {
+      if (value) {
+        final ok = await _ensureLocationReady();
+        if (!ok) return;
+      }
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {
@@ -118,6 +123,56 @@ class _HomeTabState extends State<HomeTab> {
             e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
       }
     }
+  }
+
+  Future<bool> _ensureLocationReady() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      if (!mounted) return false;
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable location'),
+          content: const Text('Location is turned off. Turn on location to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
+          ],
+        ),
+      );
+      if (goSettings == true) {
+        await Geolocator.openLocationSettings();
+      }
+      return false;
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      if (mounted) showToast(context, 'Location permission is required to go online.');
+      return false;
+    }
+    if (permission == LocationPermission.deniedForever) {
+      if (!mounted) return false;
+      final openApp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Location permission needed'),
+          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
+          ],
+        ),
+      );
+      if (openApp == true) {
+        await Geolocator.openAppSettings();
+      }
+      return false;
+    }
+    return true;
   }
 
   String _greeting(AppLocalizations l) {
