@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -16,6 +16,7 @@ import 'order_detail_screen.dart';
 import 'sos_screen.dart';
 import 'zone_screen.dart';
 import 'bank_payout_screen.dart';
+import '../i18n/tr_text.dart';
 
 class HomeTab extends StatefulWidget {
   const HomeTab({super.key, required this.state, required this.onOpenTab});

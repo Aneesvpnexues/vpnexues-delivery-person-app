@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
@@ -15,6 +15,7 @@ import 'settings_screen.dart';
 import 'sos_screen.dart';
 import 'support_screen.dart';
 import 'vehicle_screen.dart';
+import '../i18n/tr_text.dart';
 
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key, required this.state, required this.onOpenTab});
@@ -102,7 +103,7 @@ class _ProfileTabState extends State<ProfileTab> {
         ? l.notAdded
         : asString(method['type']) == 'upi'
             ? asString(method['upiVpa'])
-            : '${asString(method['bankName'], 'Bank')} Î“Ã‡Ã³Î“Ã‡Ã³${asString(method['accountLast4'])}';
+            : '${asString(method['bankName'], 'Bank')} ••${asString(method['accountLast4'])}';
     final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
     final since = parseDate(me['partnerSince']);
@@ -111,7 +112,7 @@ class _ProfileTabState extends State<ProfileTab> {
       (asDouble(me['rating']).toStringAsFixed(1), l.statRating),
       (asInt(me['deliveries']).toString(), l.statDeliveries),
       (
-        since == null ? 'Î“Ã‡Ã´' : '${_mon(since.month)} Î“Ã‡Ã–${since.year % 100}',
+        since == null ? '–' : '${_mon(since.month)} ’${since.year % 100}',
         l.statPartnerSince,
       ),
     ];

@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
+import '../i18n/tr_text.dart';
 
 class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({
@@ -268,7 +269,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVINGΓÇª'
+                              ? 'SAVING…'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -322,7 +323,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'YouΓÇÖll use it with your mobile number to log in.',
+                'You’ll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
@@ -839,7 +840,7 @@ class _PasswordInputField extends StatelessWidget {
                 disabledBorder: InputBorder.none,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
-                hintText: hintText,
+                hintText: tr(context, hintText),
                 hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 16,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -6,6 +6,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'zone_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.state});
@@ -79,11 +80,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const DTxt('DELIVERIES', x: 20, y: 100, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
           DBox(x: 20, y: 125, w: 372, h: 180, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           _row(0, icon: LucideIcons.zap, title: 'Auto-accept nearby orders', sub: 'Within 2 km of your location', right: toggle('autoAcceptNearby')),
-          _row(1, icon: LucideIcons.mapPin, title: 'City, hub & delivery radius', sub: '$city ┬╖ $hub ┬╖ $km km',
+          _row(1, icon: LucideIcons.mapPin, title: 'City, hub & delivery radius', sub: '$city · $hub · $km km',
               right: const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)))),
           _row(2, icon: LucideIcons.navigation, title: 'Navigation',
-              sub: navApp == 'in_app' ? 'In-app maps' : 'Google Maps ┬╖ turn-by-turn',
+              sub: navApp == 'in_app' ? 'In-app maps' : 'Google Maps · turn-by-turn',
               right: ToggleSwitch(on: navApp != 'in_app', onColor: C.green, onChanged: (v) => _update('navigationApp', v ? 'google_maps' : 'in_app'))),
 
           const DTxt('ALERTS', x: 20, y: 317, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
@@ -108,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           DBox(x: 20, y: 754, w: 372, h: 63, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           _row(0, base: 754, h: 63, icon: LucideIcons.shield, title: 'Fingerprint unlock', right: toggle('fingerprintUnlock')),
 
-          if (_loading) const DTxt('Loading settingsΓÇª', x: 80, y: 78, s: 11, lh: 15, c: C.muted),
+          if (_loading) const DTxt('Loading settings…', x: 80, y: 78, s: 11, lh: 15, c: C.muted),
         ],
       ),
     );
@@ -178,11 +179,11 @@ class LanguageScreen extends StatefulWidget {
 class _LanguageScreenState extends State<LanguageScreen> {
   static const _langs = [
     ('Aa', 'English', 'Default', 'en', false),
-    ('α«ñ', 'α«ñα««α«┐α«┤α»ì', 'Tamil', 'ta', false),
-    ('αñ╣αñ┐', 'αñ╣αñ┐αñ¿αÑìαñªαÑÇ', 'Hindi', 'hi', false),
-    ('α┤«', 'α┤«α┤▓α┤»α┤╛α┤│α┤é', 'Malayalam', 'ml', false),
-    ('α░ñα▒å', 'α░ñα▒åα░▓α▒üα░ùα▒ü', 'Telugu ┬╖ coming soon', 'te', true),
-    ('α▓ò', 'α▓òα▓¿α│ìα▓¿α▓í', 'Kannada ┬╖ coming soon', 'kn', true),
+    ('த', 'தமிழ்', 'Tamil', 'ta', false),
+    ('हि', 'हिन्दी', 'Hindi', 'hi', false),
+    ('മ', 'മലയാളം', 'Malayalam', 'ml', false),
+    ('తె', 'తెలుగు', 'Telugu · coming soon', 'te', true),
+    ('ಕ', 'ಕನ್ನಡ', 'Kannada · coming soon', 'kn', true),
   ];
 
   String _sel = 'en';
@@ -192,7 +193,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
   @override
   void initState() {
     super.initState();
-    _sel = asString(widget.state.partner?['language'], 'en');
+    _sel = widget.state.locale.languageCode;
     _load();
   }
 
@@ -212,6 +213,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
     try {
       await widget.state.api.patch('/v1/me/settings', body: {'language': _sel, 'voiceNavigation': _voice});
       await widget.state.loadMe();
+      widget.state.applyLocalLanguage(_sel);
       if (!mounted) return;
       showToast(context, 'Language set to ${langLabel(_sel)}');
       Navigator.of(context).maybePop();
@@ -293,7 +295,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
           const DTxt('Voice navigation in same language', x: 36, y: 677, s: 14, wt: FontWeight.w700, lh: 20),
           const DTxt('Turn-by-turn directions', x: 36, y: 698, s: 12, lh: 16.8),
           ToggleSwitch(x: 325, y: 681, on: _voice, onColor: C.green, onChanged: (v) => setState(() => _voice = v)),
-          Btn(y: 839, label: _busy ? 'SAVINGΓÇª' : 'APPLY', onTap: _busy ? null : _apply),
+          Btn(y: 839, label: _busy ? 'SAVING…' : 'APPLY', onTap: _busy ? null : _apply),
         ],
       ),
     );

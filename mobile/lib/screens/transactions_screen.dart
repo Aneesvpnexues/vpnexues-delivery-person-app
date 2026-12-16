@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({super.key, required this.state});
@@ -119,7 +120,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w500, color: C.ink),
               decoration: InputDecoration(
                 isDense: true,
-                hintText: 'Search order ID or UTR',
+                hintText: tr(context, 'Search order ID or UTR'),
                 hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, color: C.muted),
                 prefixIcon: const Icon(LucideIcons.search, size: 17, color: C.muted),
                 prefixIconConstraints: const BoxConstraints(minWidth: 46),

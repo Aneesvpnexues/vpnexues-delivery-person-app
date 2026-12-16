@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class AddPayoutScreen extends StatefulWidget {
   const AddPayoutScreen({super.key, required this.state, required this.mode});
@@ -53,12 +54,12 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
-    final nameErr = Validators.name(_name.text, what: 'the account holderΓÇÖs name');
+    final nameErr = Validators.name(_name.text, what: 'the account holder’s name');
     if (nameErr != null) return _fail(nameErr);
     final accErr = Validators.accountNumber(_acc.text);
     if (accErr != null) return _fail(accErr);
     if (_acc2.text.isEmpty) return _fail('Re-enter your account number');
-    if (_acc.text != _acc2.text) return _fail('The account numbers donΓÇÖt match');
+    if (_acc.text != _acc2.text) return _fail('The account numbers don’t match');
     final ifscErr = Validators.ifsc(_ifsc.text);
     if (ifscErr != null) return _fail(ifscErr);
     if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
@@ -182,7 +183,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         controller: _acc,
         obscure: true,
         keyboard: TextInputType.number,
-        placeholder: '9ΓÇô18 digits',
+        placeholder: '9–18 digits',
         suffix: const Icon(LucideIcons.lock, size: 19, color: C.muted),
       ),
       Field(
@@ -217,7 +218,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         child: TextField(
           controller: _bank,
           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             filled: false,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
@@ -227,7 +228,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             focusedErrorBorder: InputBorder.none,
             isDense: true,
             contentPadding: EdgeInsets.zero,
-            hintText: 'Bank name (e.g. HDFC Bank)',
+            hintText: tr(context, 'Bank name (e.g. HDFC Bank)'),
             hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
           ),
         ),
@@ -271,7 +272,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             ),
           ),
         ),
-      Btn(y: 792, label: _busy ? 'SAVINGΓÇª' : 'SAVE BANK ACCOUNT', onTap: _busy ? null : _saveBank),
+      Btn(y: 792, label: _busy ? 'SAVING…' : 'SAVE BANK ACCOUNT', onTap: _busy ? null : _saveBank),
     ];
   }
 
@@ -372,7 +373,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       DBox(x: 20, y: 692, w: 372, h: 87, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
       const Positioned(left: 36, top: 708, child: Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFF795109))),
       const DTxt(
-        'For your safety, payouts only go to verified accounts. WeΓÇÖll notify you when this UPI ID is verified.',
+        'For your safety, payouts only go to verified accounts. We’ll notify you when this UPI ID is verified.',
         x: 64,
         y: 704,
         w: 315,
@@ -380,7 +381,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         lh: 20,
         c: Color(0xFF795109),
       ),
-      Btn(y: 782, label: _busy ? 'SAVINGΓÇª' : 'SAVE UPI ID', onTap: _busy ? null : _saveUpi),
+      Btn(y: 782, label: _busy ? 'SAVING…' : 'SAVE UPI ID', onTap: _busy ? null : _saveUpi),
     ];
   }
 }

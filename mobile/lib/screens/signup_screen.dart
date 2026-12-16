@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +14,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
 import 'otp_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({
@@ -85,7 +86,10 @@ class _SignupScreenState extends State<SignupScreen> {
     // City list is loaded in the background and never blocks the form.
     widget.state.addListener(_onState);
     if (widget.state.cities.isEmpty) {
-      widget.state.loadCities();
+      // notifyListeners() inside initState triggers "setState during build".
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.state.loadCities();
+      });
     }
   }
 
@@ -673,13 +677,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Enter your full legal name',
+              hintText: tr(context, 'Enter your full legal name'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -802,7 +806,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: tr(context, 'Search country or calling code'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -877,13 +881,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 15,
@@ -1000,13 +1004,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Type or choose your city',
+              hintText: tr(context, 'Type or choose your city'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -1102,7 +1106,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 child: Text.rich(
                   TextSpan(
                     children: [
-                      const TextSpan(text: 'Use custom city: '),
+                      TextSpan(text: tr(context, 'Use custom city: ')),
                       TextSpan(
                         text: query,
                         style: const TextStyle(
@@ -1282,11 +1286,11 @@ class _SignupScreenState extends State<SignupScreen> {
                   : null,
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Text.rich(
                 TextSpan(
                   children: [
-                    TextSpan(text: 'I agree to the '),
+                    TextSpan(text: tr(context, 'I agree to the ')),
                     TextSpan(
                       text: 'Partner terms',
                       style: TextStyle(
@@ -1294,7 +1298,7 @@ class _SignupScreenState extends State<SignupScreen> {
                         color: C.ink,
                       ),
                     ),
-                    TextSpan(text: ' and '),
+                    TextSpan(text: tr(context, ' and ')),
                     TextSpan(
                       text: 'Privacy policy',
                       style: TextStyle(

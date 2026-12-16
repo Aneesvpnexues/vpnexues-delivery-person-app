@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 class DeliveredScreen extends StatefulWidget {
   const DeliveredScreen({
@@ -156,9 +157,9 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             width: 392,
             child: Text.rich(
               TextSpan(children: [
-                const TextSpan(text: 'Fresh, and '),
+                TextSpan(text: tr(context, 'Fresh, and ')),
                 TextSpan(
-                  text: 'right on time',
+                  text: tr(context, 'right on time'),
                   style: TextStyle(
                     foreground: Paint()
                       ..shader = const LinearGradient(

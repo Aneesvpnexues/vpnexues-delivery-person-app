@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
@@ -11,6 +11,7 @@ import 'otp_screen.dart';
 import 'reset_password_screen.dart';
 import 'signup_screen.dart';
 import 'support_screen.dart';
+import '../i18n/tr_text.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.state});
@@ -624,7 +625,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: tr(context, 'Search country or calling code'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -710,13 +711,13 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -812,13 +813,13 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Your password',
+              hintText: tr(context, 'Your password'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,

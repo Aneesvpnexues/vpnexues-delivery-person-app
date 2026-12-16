@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -11,6 +11,7 @@ import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'set_password_screen.dart';
+import '../i18n/tr_text.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -299,8 +300,8 @@ class _OtpScreenState extends State<OtpScreen> {
                               const SizedBox(height: 6),
                               Text.rich(
                                 TextSpan(children: [
-                                  TextSpan(text: 'Sent to $_masked • '),
-                                  TextSpan(text: 'Edit', style: const TextStyle(color: C.green, fontWeight: FontWeight.w700), recognizer: _editTapRecognizer),
+                                  TextSpan(text: tr(context, 'Sent to $_masked • ')),
+                                  TextSpan(text: tr(context, 'Edit'), style: const TextStyle(color: C.green, fontWeight: FontWeight.w700), recognizer: _editTapRecognizer),
                                 ]),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(fontFamily: 'Inter', fontSize: 14.5, fontWeight: FontWeight.w500, color: C.muted, height: 1.4),

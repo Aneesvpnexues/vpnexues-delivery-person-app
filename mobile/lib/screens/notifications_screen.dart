@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key, required this.state});
@@ -161,7 +162,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           border: _cat == c ? null : Border.all(color: C.line),
                         ),
                         child: Text(
-                          c == 'All' && _unread > 0 ? 'All ┬╖ $_unread new' : c,
+                          c == 'All' && _unread > 0 ? 'All · $_unread new' : c,
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13,
@@ -183,7 +184,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             height: 725,
             child: _loading && _items.isEmpty
                 ? const Center(
-                    child: Text('LoadingΓÇª', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
+                    child: Text('Loading…', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
                   )
                 : list.isEmpty
                     ? const Padding(
