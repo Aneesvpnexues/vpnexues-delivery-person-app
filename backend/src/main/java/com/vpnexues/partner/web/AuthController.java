@@ -17,19 +17,9 @@ public class AuthController {
         this.service = service;
     }
 
-    @PostMapping("/signup/start")
-    public Map<String, Object> signupStart(@Valid @RequestBody Dtos.SignupStart body) {
-        return service.signupStart(body);
-    }
-
-    @PostMapping("/signup/verify")
-    public ResponseEntity<Map<String, Object>> signupVerify(@Valid @RequestBody Dtos.SignupVerify body) {
-        return ResponseEntity.status(201).body(service.signupVerify(body));
-    }
-
-    @PostMapping("/password")
-    public Map<String, Object> setPassword(@Valid @RequestBody Dtos.PasswordBody body) {
-        return service.setPassword(body);
+    @PostMapping("/signup/firebase")
+    public ResponseEntity<Map<String, Object>> firebaseSignup(@Valid @RequestBody Dtos.FirebaseSignup body) {
+        return ResponseEntity.status(201).body(service.firebaseSignup(body));
     }
 
     @PostMapping("/login")
@@ -37,24 +27,19 @@ public class AuthController {
         return service.login(body);
     }
 
-    @PostMapping("/login/otp/start")
-    public Map<String, Object> loginOtpStart(@Valid @RequestBody Dtos.PhoneBody body) {
-        return service.loginOtpStart(body);
+    @PostMapping("/login/firebase")
+    public Map<String, Object> firebaseLogin(@Valid @RequestBody Dtos.FirebaseLogin body) {
+        return service.firebaseLogin(body);
     }
 
-    @PostMapping("/login/otp/verify")
-    public Map<String, Object> loginOtpVerify(@Valid @RequestBody Dtos.SignupVerify body) {
-        return service.loginOtpVerify(body);
+    @PostMapping("/password")
+    public Map<String, Object> setPassword(@Valid @RequestBody Dtos.PasswordBody body) {
+        return service.setPassword(body);
     }
 
-    @PostMapping("/password/reset/start")
-    public Map<String, Object> passwordResetStart(@Valid @RequestBody Dtos.PhoneBody body) {
-        return service.passwordResetStart(body);
-    }
-
-    @PostMapping("/password/reset/verify")
-    public Map<String, Object> passwordResetVerify(@Valid @RequestBody Dtos.ResetVerify body) {
-        return service.passwordResetVerify(body);
+    @PostMapping("/password/reset/firebase")
+    public Map<String, Object> firebasePasswordReset(@Valid @RequestBody Dtos.FirebasePasswordReset body) {
+        return service.firebasePasswordReset(body);
     }
 
     @PostMapping("/refresh")

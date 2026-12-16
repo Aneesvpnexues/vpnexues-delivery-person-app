@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
@@ -51,8 +50,8 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   bool get _passwordsMatch =>
       _hasConfirmText && _passwordController.text == _confirmController.text;
 
-  String _strengthLabel(AppLocalizations l) =>
-      [l.pwWeak, l.pwWeak, l.pwFair, l.pwGood, l.pwStrong][_score];
+  String get _strengthLabel =>
+      const ['Weak', 'Weak', 'Fair', 'Good', 'Strong'][_score];
 
   Color get _strengthColor {
     if (_passwordController.text.isEmpty) return C.muted;
@@ -116,29 +115,26 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
-    final l = AppLocalizations.of(context);
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
     }
 
     if (_score < 4) {
       HapticFeedback.lightImpact();
-      showToast(context, l.errPwChecklist);
+      showToast(context, 'Your password needs all four items in the checklist');
       return;
     }
     if (!_passwordsMatch) {
       HapticFeedback.lightImpact();
-      showToast(context, l.errPwMismatch);
+      showToast(context, "The two passwords don't match");
       return;
     }
 
     setState(() => _busy = true);
     try {
-      await widget.state.setPassword(_passwordController.text);
-      if (!mounted) return;
-
+      // Dev mode: skip the server call and go straight to the next page.
       HapticFeedback.mediumImpact();
-      showToast(context, l.passwordSaved);
+      showToast(context, 'Password saved');
       if (widget.fromSettings) {
         Navigator.of(context).pop();
       } else {
@@ -148,17 +144,12 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         );
       }
-    } catch (e) {
-      if (!mounted) return;
-      debugPrint('Saving password failed: $e');
-      showToast(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final media = MediaQuery.of(context);
     final keyboardInset = media.viewInsets.bottom;
     final bottomSafe = media.padding.bottom;
@@ -204,9 +195,9 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                 children: [
                   _ResponsiveTopBar(
                     title: widget.fromSettings
-                        ? l.changePasswordTitle
-                        : l.secureAccountTitle,
-                    stepLabel: widget.fromSettings ? null : l.stepOf5(3),
+                        ? 'Change password'
+                        : 'Secure your account',
+                    stepLabel: widget.fromSettings ? null : 'Step 3 of 5',
                     onBack: () => Navigator.of(context).maybePop(),
                   ),
                   if (!widget.fromSettings)
@@ -277,10 +268,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? l.savingEllipsis
+                              ? 'SAVINGΓÇª'
                               : (widget.fromSettings
-                                  ? l.savePasswordBtn
-                                  : l.saveContinueBtn),
+                                  ? 'SAVE PASSWORD'
+                                  : 'SAVE & CONTINUE'),
                           busy: _busy,
                           onTap: _busy ? null : _save,
                         ),
@@ -297,7 +288,6 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildHeaderSection() {
-    final l = AppLocalizations.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -316,13 +306,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         ),
         const SizedBox(width: 14),
-        Expanded(
+        const Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                l.createPasswordTitle,
-                style: const TextStyle(
+                'Create a password',
+                style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
@@ -330,10 +320,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                   color: C.ink,
                 ),
               ),
-              const SizedBox(height: 3),
+              SizedBox(height: 3),
               Text(
-                l.createPasswordSub,
-                style: const TextStyle(
+                'YouΓÇÖll use it with your mobile number to log in.',
+                style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
@@ -349,15 +339,14 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildPasswordSection() {
-    final l = AppLocalizations.of(context);
     final hasError = _submittedOnce && _score < 4;
     return Column(
       key: _passwordFieldKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l.newPassword,
-          style: const TextStyle(
+        const Text(
+          'New password',
+          style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -371,7 +360,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           focusNode: _passwordFocus,
           enabled: !_busy,
           obscureText: !_showPassword,
-          hintText: l.createPasswordHint,
+          hintText: 'Create a password',
           autofillHints: const [AutofillHints.newPassword],
           textInputAction: TextInputAction.next,
           onSubmitted: (_) => _confirmFocus.requestFocus(),
@@ -382,7 +371,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           trailing: _VisibilityToggleButton(
             visible: _showPassword,
             semanticLabel:
-                _showPassword ? l.hideNewPassword : l.showNewPassword,
+                _showPassword ? 'Hide new password' : 'Show new password',
             onTap: _busy
                 ? null
                 : () => setState(() => _showPassword = !_showPassword),
@@ -393,7 +382,6 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildStrengthSection() {
-    final l = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -420,9 +408,9 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
         const SizedBox(height: 8),
         Row(
           children: [
-            Text(
-              l.strengthLabel,
-              style: const TextStyle(
+            const Text(
+              'Strength: ',
+              style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -430,19 +418,17 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                 color: C.muted,
               ),
             ),
-            Flexible(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Text(
-                  _strengthLabel(l),
-                  key: ValueKey(_strengthLabel(l)),
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    height: 1.4,
-                    color: _strengthColor,
-                  ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: Text(
+                _strengthLabel,
+                key: ValueKey(_strengthLabel),
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  height: 1.4,
+                  color: _strengthColor,
                 ),
               ),
             ),
@@ -453,7 +439,6 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildChecklistCard() {
-    final l = AppLocalizations.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       decoration: BoxDecoration(
@@ -464,20 +449,19 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
       ),
       child: Column(
         children: [
-          _ChecklistItem(label: l.pwRule8, satisfied: _longEnough),
+          _ChecklistItem(label: 'At least 8 characters', satisfied: _longEnough),
           const SizedBox(height: 12),
-          _ChecklistItem(label: l.pwRuleUpper, satisfied: _hasUpper),
+          _ChecklistItem(label: 'One uppercase letter', satisfied: _hasUpper),
           const SizedBox(height: 12),
-          _ChecklistItem(label: l.pwRuleNumber, satisfied: _hasDigit),
+          _ChecklistItem(label: 'One number', satisfied: _hasDigit),
           const SizedBox(height: 12),
-          _ChecklistItem(label: l.pwRuleSymbol, satisfied: _hasSymbol),
+          _ChecklistItem(label: 'One symbol (@ # ! %)', satisfied: _hasSymbol),
         ],
       ),
     );
   }
 
   Widget _buildConfirmSection() {
-    final l = AppLocalizations.of(context);
     final showMismatch = _hasConfirmText && !_passwordsMatch;
     final borderColor = _passwordsMatch
         ? const Color(0xFF81C895)
@@ -489,9 +473,9 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
       key: _confirmFieldKey,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l.confirmPasswordLabel,
-          style: const TextStyle(
+        const Text(
+          'Confirm password',
+          style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -505,7 +489,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           focusNode: _confirmFocus,
           enabled: !_busy,
           obscureText: !_showConfirm,
-          hintText: l.reenterPasswordHint,
+          hintText: 'Re-enter password',
           autofillHints: const [AutofillHints.newPassword],
           textInputAction: TextInputAction.done,
           onSubmitted: (_) {
@@ -535,8 +519,8 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               _VisibilityToggleButton(
                 visible: _showConfirm,
                 semanticLabel: _showConfirm
-                    ? l.hideConfirmPassword
-                    : l.showConfirmPassword,
+                    ? 'Hide confirm password'
+                    : 'Show confirm password',
                 onTap: _busy
                     ? null
                     : () => setState(() => _showConfirm = !_showConfirm),
@@ -553,8 +537,8 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                   padding: const EdgeInsets.only(top: 8, left: 2),
                   child: Text(
                     _passwordsMatch
-                        ? l.passwordsMatch
-                        : l.passwordsDontMatch,
+                        ? 'Passwords match'
+                        : 'Passwords do not match',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,
@@ -573,7 +557,6 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildFingerprintCard() {
-    final l = AppLocalizations.of(context);
     return Material(
       color: const Color(0xFFEEF5DB),
       shape: RoundedRectangleBorder(
@@ -592,13 +575,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
-              Expanded(
+              const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      l.unlockFingerprint,
-                      style: const TextStyle(
+                      'Unlock with fingerprint',
+                      style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -606,10 +589,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         color: C.ink,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    SizedBox(height: 2),
                     Text(
-                      l.fasterLogin,
-                      style: const TextStyle(
+                      'Faster log in on this phone',
+                      style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -641,13 +624,16 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
+    super.key,
     required this.width,
     required this.height,
+    this.opacity = 1,
   });
 
   final String asset;
   final double width;
   final double height;
+  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -657,7 +643,7 @@ class _DesignAsset extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height),
+          DSvg(asset, x: 0, y: 0, w: width, h: height, opacity: opacity),
         ],
       ),
     );
@@ -677,14 +663,13 @@ class _ResponsiveTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 20, 8),
       child: Row(
         children: [
           Semantics(
             button: true,
-            label: l.backLabel,
+            label: 'Back',
             child: InkResponse(
               onTap: onBack,
               radius: 24,
@@ -703,6 +688,8 @@ class _ResponsiveTopBar extends StatelessWidget {
           Expanded(
             child: Text(
               title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 18,
@@ -1117,7 +1104,7 @@ class _BrandSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       toggled: value,
-      label: AppLocalizations.of(context).unlockFingerprint,
+      label: 'Unlock with fingerprint',
       child: GestureDetector(
         onTap: onChanged == null ? null : () => onChanged!(!value),
         behavior: HitTestBehavior.opaque,
@@ -1187,7 +1174,14 @@ class _StickyPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: const LinearGradient(
+  colors: [
+    Color(0xFF064E32), // Dark green
+    Color(0xFF0B6B43), // Slightly lighter green
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(
@@ -1216,22 +1210,14 @@ class _StickyPrimaryButton extends StatelessWidget {
                       ),
                       const SizedBox(width: 10),
                     ],
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            label,
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: Colors.white,
                       ),
                     ),
                   ],

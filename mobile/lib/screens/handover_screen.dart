@@ -1,12 +1,9 @@
-﻿import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'delivered_screen.dart';
@@ -16,10 +13,14 @@ class HandOverScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
+    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
+  final Map<String, dynamic>? demoOrder;
+
+  bool get isDemo => demoOrder != null;
 
   @override
   State<HandOverScreen> createState() => _HandOverScreenState();
@@ -29,7 +30,6 @@ class _HandOverScreenState extends State<HandOverScreen> {
   Map<String, dynamic>? _order;
   bool _loading = true;
   bool _busy = false;
-  String? _codeError;
   int _focus = 0;
   final _controllers = List.generate(4, (_) => TextEditingController());
   final _nodes = List.generate(4, (_) => FocusNode());
@@ -43,7 +43,12 @@ class _HandOverScreenState extends State<HandOverScreen> {
         if (_nodes[idx].hasFocus && mounted) setState(() => _focus = idx);
       });
     }
-    _load();
+    if (widget.demoOrder != null) {
+      _order = Map<String, dynamic>.from(widget.demoOrder!);
+      _loading = false;
+    } else {
+      _load();
+    }
   }
 
   @override
@@ -58,7 +63,15 @@ class _HandOverScreenState extends State<HandOverScreen> {
   }
 
   Future<void> _load() async {
-    final l = AppLocalizations.of(context);
+    if (widget.isDemo) {
+      if (!mounted) return;
+      setState(() {
+        _order = Map<String, dynamic>.from(widget.demoOrder!);
+        _loading = false;
+      });
+      return;
+    }
+
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -69,7 +82,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : l.errLoadOrder);
+      showToast(context, e is ApiException ? e.message : 'Could not load this order');
     }
   }
 
@@ -77,71 +90,122 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final digit = v.replaceAll(RegExp(r'\D'), '');
     _controllers[i].text = digit.isEmpty ? '' : digit.substring(digit.length - 1);
     _controllers[i].selection = TextSelection.collapsed(offset: _controllers[i].text.length);
-    if (_codeError != null) setState(() => _codeError = null);
     if (digit.isNotEmpty && i < 3) _nodes[i + 1].requestFocus();
-    if (digit.isNotEmpty && i == 3) setState(() {});
   }
 
   Future<void> _confirm() async {
-    final l = AppLocalizations.of(context);
     final code = _controllers.map((c) => c.text).join();
     if (!RegExp(r'^\d{4}$').hasMatch(code)) {
-      setState(() => _codeError = l.errEnterDeliveryCode);
+      showToast(context, 'Enter the 4-digit code from the customer');
       return;
     }
-    setState(() { _busy = true; _codeError = null; });
+    if (widget.isDemo) {
+      if (code != '7391') {
+        showToast(context, 'Demo delivery code is incorrect. Use 7391.');
+        for (final controller in _controllers) {
+          controller.clear();
+        }
+        _nodes[0].requestFocus();
+        return;
+      }
+      final deliveredOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
+      deliveredOrder['status'] = 'delivered';
+      deliveredOrder['deliveredAt'] = DateTime.now().toIso8601String();
+      deliveredOrder['payBasePaise'] = asInt(deliveredOrder['payBasePaise']) == 0
+          ? 6000
+          : asInt(deliveredOrder['payBasePaise']);
+      deliveredOrder['payDistancePaise'] = asInt(deliveredOrder['payDistancePaise']) == 0
+          ? 2500
+          : asInt(deliveredOrder['payDistancePaise']);
+      deliveredOrder['tipPaise'] = asInt(deliveredOrder['tipPaise']);
+      deliveredOrder['distanceKm'] = asDouble(deliveredOrder['distanceKm']) == 0
+          ? 3.2
+          : asDouble(deliveredOrder['distanceKm']);
+
+      final updatedTimeline = mapList(deliveredOrder['timeline'])
+          .map((event) => Map<String, dynamic>.from(event))
+          .toList();
+      updatedTimeline.add({
+        'status': 'delivered',
+        'at': DateTime.now().toIso8601String(),
+      });
+      deliveredOrder['timeline'] = updatedTimeline;
+      deliveredOrder['earningPaise'] =
+          asInt(deliveredOrder['payBasePaise']) +
+          asInt(deliveredOrder['payDistancePaise']) +
+          asInt(deliveredOrder['tipPaise']);
+
+      // Save the completed demo order in shared app state so Orders > Completed
+      // can display it after leaving the Delivered screen.
+      widget.state.upsertDemoOrder(deliveredOrder);
+
+      if (!mounted) return;
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => DeliveredScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: deliveredOrder,
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _busy = true);
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/deliver', body: {'code': code});
-      unawaited(widget.state.refreshAllEarnings());
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => DeliveredScreen(state: widget.state, orderId: widget.orderId),
       ));
     } catch (e) {
       if (!mounted) return;
-      final msg = e is ApiException
-          ? ((e.status == 400 || e.status == 409 || e.code.toUpperCase().contains('INVALID'))
-              ? l.errWrongDeliveryCode
-              : (e.message.isNotEmpty ? e.message : l.errConfirmDelivery))
-          : l.errConfirmDelivery;
-      setState(() => _codeError = msg);
-      for (final c in _controllers) { c.clear(); }
+      showToast(context, e is ApiException ? e.message : 'Could not confirm delivery');
+      for (final c in _controllers) {
+        c.clear();
+      }
       _nodes[0].requestFocus();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   @override
   Widget build(BuildContext context) {
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(child: Center(child: CircularProgressIndicator(color: C.green)));
     }
-    final l = AppLocalizations.of(context);
-    final who = firstName(asString(o?['customerName'], l.customerFallback));
+    final who = firstName(asString(o?['customerName'], 'Customer'));
     final masked = asString(o?['customerPhoneMasked']);
+    final crates = mapList(o?['crates']).length;
+    final trial = mapList(o?['crates']).any((c) => asString(c['trialQr']).isNotEmpty);
 
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          BackBar(title: l.handoverTitle, onBack: () => Navigator.of(context).maybePop()),
+          BackBar(title: 'Hand over order', onBack: () => Navigator.of(context).maybePop()),
           DBox(
-            x: 260,
-            y: 48,
-            w: 112,
-            h: 40,
-            r: 20,
+            x: 283,
+            y: 41,
+            w: 109,
+            h: 55,
+            r: 28,
             bg: const Color(0xFFE0EFF3),
             border: Border.all(color: const Color(0xFFCFE3EA)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle))),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(l.atDoorstep, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
+              children: const [
+                SizedBox(
+                  width: 7,
+                  height: 7,
+                  child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
                 ),
+                SizedBox(width: 7),
+                Text('At doorstep',
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
               ],
             ),
           ),
@@ -166,10 +230,10 @@ class _HandOverScreenState extends State<HandOverScreen> {
             height: 56,
             child: const Center(child: Icon(LucideIcons.package, size: 24, color: Color(0xFFB6DC45))),
           ),
-          DTxt(l.orderCratesLine(asString(o?['code']), l.crates(asInt(o?['crateCount']))),
-              x: 108, y: 131, w: 265, s: 12, wt: FontWeight.w700, lh: 16.8, c: const Color(0xFFCFE3D0), maxLines: 1),
-          DTxt(l.askDeliveryCode(who),
-              x: 108, y: 146, w: 265, s: 18, wt: FontWeight.w700, lh: 23, c: Colors.white, maxLines: 2, overflow: TextOverflow.visible),
+          DTxt('#${asString(o?['orderCode'])} · $crates crates',
+              x: 108, y: 131, s: 12, wt: FontWeight.w700, lh: 16.8, c: const Color(0xFFCFE3D0)),
+          DTxt('Ask $who for their 4-digit delivery code',
+              x: 108, y: 150, w: 265, s: 18, wt: FontWeight.w700, lh: 24, c: Colors.white),
 
           for (var i = 0; i < 4; i++)
             Positioned(
@@ -212,24 +276,27 @@ class _HandOverScreenState extends State<HandOverScreen> {
                 ),
               ),
             ),
-          DTxt(_codeError ?? l.deliveryCodeHint,
-              x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: _codeError != null ? C.danger : C.muted, align: TextAlign.center, maxLines: 2),
+          const DTxt('The customer sees this code in their app and by SMS.',
+              x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
+          if (trial)
+            const DTxt('Trial demo orders use code 7391',
+                x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
 
-          DBox(x: 20, y: 381, w: 372, h: 258, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          DTxt(l.customerNotAnswering, x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
+          DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
           for (var i = 0; i < 3; i++)
             Positioned(
               left: 36,
               top: 415 + i * 73,
               width: 340,
-              height: 76,
+              height: 73,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
                   if (i == 0) {
-                    showToast(context, l.maskedCallsSoon(masked));
+                    showToast(context, 'Calls connect through a masked number ($masked). Coming soon.');
                   } else {
-                    showToast(context, l.openSupportFromProfile);
+                    showToast(context, 'Open Help & support from your profile');
                   }
                 },
                 child: Container(
@@ -251,12 +318,12 @@ class _HandOverScreenState extends State<HandOverScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              [l.callCustomer(who), l.leaveWithSecurity, l.contactSupport][i],
+                              ['Call $who', 'Leave with security', 'Contact support'][i],
                               style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              [l.maskedPrivacy, l.photoProofApproval, l.avgReplyTwoMin][i],
+                              ['Number is masked for privacy', 'Photo proof · needs support approval', 'Average reply under 2 minutes'][i],
                               style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                             ),
                           ],
@@ -269,7 +336,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
               ),
             ),
 
-          Btn(y: 816, label: _busy ? l.confirming : l.confirmDelivery, disabled: _busy || _controllers.any((c) => c.text.trim().isEmpty), onTap: _busy ? null : _confirm),
+          Btn(y: 816, label: _busy ? 'CONFIRMING…' : 'CONFIRM DELIVERY', onTap: _busy ? null : _confirm),
         ],
       ),
     );

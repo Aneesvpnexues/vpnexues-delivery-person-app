@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
-import '../l10n/generated/app_localizations.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -53,11 +53,17 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
-    final l = AppLocalizations.of(context);
-    if (_name.text.trim().length < 2) return _fail(l.enterHolderName);
-    if (_acc.text.length < 9) return _fail(l.accountDigitsError);
-    if (_acc.text != _acc2.text) return _fail(l.accountsDontMatch);
-    if (!_ifscOk) return _fail(l.validIfscError);
+    final nameErr = Validators.name(_name.text, what: 'the account holderΓÇÖs name');
+    if (nameErr != null) return _fail(nameErr);
+    final accErr = Validators.accountNumber(_acc.text);
+    if (accErr != null) return _fail(accErr);
+    if (_acc2.text.isEmpty) return _fail('Re-enter your account number');
+    if (_acc.text != _acc2.text) return _fail('The account numbers donΓÇÖt match');
+    final ifscErr = Validators.ifsc(_ifsc.text);
+    if (ifscErr != null) return _fail(ifscErr);
+    if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
+      return _fail('Enter a valid bank name');
+    }
     setState(() {
       _busy = true;
     });
@@ -73,17 +79,18 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         'makePrimary': true,
       });
       if (!mounted) return;
-      showToast(context, AppLocalizations.of(context).bankSavedToast);
+      showToast(context, 'Bank account saved. Verification takes a few minutes.');
       Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) _fail(e is ApiException ? e.message : AppLocalizations.of(context).errSaveAccount);
+      if (mounted) _fail(e is ApiException ? e.message : 'Could not save the account');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _saveUpi() async {
-    if (!_upiOk) return _fail(AppLocalizations.of(context).validUpiError);
+    final upiErr = Validators.upi(_upi.text);
+    if (upiErr != null) return _fail(upiErr);
     setState(() {
       _busy = true;
     });
@@ -95,10 +102,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         'keepBankAsBackup': _backup,
       });
       if (!mounted) return;
-      showToast(context, AppLocalizations.of(context).upiSavedToast);
+      showToast(context, 'UPI ID saved. Verification takes a few minutes.');
       Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) _fail(e is ApiException ? e.message : AppLocalizations.of(context).errSaveUpi);
+      if (mounted) _fail(e is ApiException ? e.message : 'Could not save the UPI ID');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -116,12 +123,11 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-          BackBar(title: _isUpi ? l.addPayoutMethodTitle : l.addBankAccountTitle),
+          BackBar(title: _isUpi ? 'Add payout method' : 'Add bank account'),
           DBox(x: 20, y: 105, w: 372, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
           AnimatedPositioned(
             duration: const Duration(milliseconds: 200),
@@ -143,19 +149,13 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _switch(i == 0 ? 'bank' : 'upi'),
                 child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        i == 0 ? l.bankAccount : l.tabUpiId,
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: (_isUpi ? i == 1 : i == 0) ? Colors.white : C.muted,
-                        ),
-                      ),
+                  child: Text(
+                    i == 0 ? 'Bank account' : 'UPI ID',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: (_isUpi ? i == 1 : i == 0) ? Colors.white : C.muted,
                     ),
                   ),
                 ),
@@ -170,25 +170,24 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   List<Widget> _bankBody() {
-    final l = AppLocalizations.of(context);
     const top = 262.0;
     return [
-      DTxt(l.sendEarningsQ, x: 20, y: 176, w: 382, s: 22, wt: FontWeight.w700, lh: 28, maxLines: 2, overflow: TextOverflow.ellipsis),
-      DTxt(l.becomesPrimary, x: 20, y: 240, w: 372, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
-      Field(y: top, label: l.accountHolderName, controller: _name, placeholder: l.asOnPassbook),
-      DTxt(l.mustMatchAadhaar, x: 20, y: top + 81, w: 372, s: 12, wt: FontWeight.w500, lh: 16.8, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+      DTxt('Where should we send your\nearnings?', x: 20, y: 176, w: 382, s: 24, wt: FontWeight.w700, lh: 30),
+      const DTxt('This becomes your primary payout account.', x: 20, y: 240, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.muted),
+      Field(y: top, label: 'Account holder name', controller: _name, placeholder: 'As on your bank passbook'),
+      const DTxt('Must match the name on your Aadhaar.', x: 20, y: top + 81, s: 12, wt: FontWeight.w500, lh: 16.8, c: C.muted),
       Field(
         y: top + 113,
-        label: l.accountNumber,
+        label: 'Account number',
         controller: _acc,
         obscure: true,
         keyboard: TextInputType.number,
-        placeholder: l.digits9to18,
+        placeholder: '9ΓÇô18 digits',
         suffix: const Icon(LucideIcons.lock, size: 19, color: C.muted),
       ),
       Field(
         y: top + 198,
-        label: l.reenterAccount,
+        label: 'Re-enter account number',
         controller: _acc2,
         keyboard: TextInputType.number,
         ok: _accMatch,
@@ -196,11 +195,11 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       ),
       Field(
         y: top + 283,
-        label: l.ifscCode,
+        label: 'IFSC code',
         controller: _ifsc,
-        placeholder: l.ifscExample,
+        placeholder: 'e.g. HDFC0001234',
         ok: _ifscOk,
-        suffix: _ifscOk ? Pill(label: l.validPill, bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg) : null,
+        suffix: _ifscOk ? Pill(label: 'Valid', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg) : null,
       ),
       DBox(x: 20, y: top + 368, w: 372, h: 73, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
       Positioned(
@@ -218,7 +217,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         child: TextField(
           controller: _bank,
           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             filled: false,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
@@ -228,23 +227,21 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             focusedErrorBorder: InputBorder.none,
             isDense: true,
             contentPadding: EdgeInsets.zero,
-            hintText: l.bankNameHint,
-            hintMaxLines: 1,
-            hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
+            hintText: 'Bank name (e.g. HDFC Bank)',
+            hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
           ),
         ),
       ),
       DTxt(
-        _ifscOk ? l.branchCode(_ifsc.text.substring(5)) : l.ifscChequeBook,
+        _ifscOk ? 'Branch code ${_ifsc.text.substring(5)}' : 'Enter the IFSC from your cheque book',
         x: 90,
         y: top + 408,
-        w: 290,
         s: 12,
         wt: FontWeight.w500,
         lh: 16.8,
         c: C.muted,
       ),
-      DTxt(l.accountType, x: 20, y: top + 451, s: 13, wt: FontWeight.w600, lh: 18.2, maxLines: 1),
+      const DTxt('Account type', x: 20, y: top + 451, s: 13, wt: FontWeight.w600, lh: 18.2),
       for (var i = 0; i < 2; i++)
         Positioned(
           left: 20 + i * 100.0,
@@ -262,7 +259,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
                   border: _type == (i == 0 ? 'savings' : 'current') ? null : Border.all(color: C.line),
                 ),
                 child: Text(
-                  i == 0 ? l.savings : l.current,
+                  i == 0 ? 'Savings' : 'Current',
                   style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 13,
@@ -274,12 +271,11 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             ),
           ),
         ),
-      Btn(y: 792, label: _busy ? l.savingEllipsis : l.saveBankAccountBtn, onTap: _busy ? null : _saveBank),
+      Btn(y: 792, label: _busy ? 'SAVINGΓÇª' : 'SAVE BANK ACCOUNT', onTap: _busy ? null : _saveBank),
     ];
   }
 
   List<Widget> _upiBody() {
-    final l = AppLocalizations.of(context);
     return [
       DBox(x: 20, y: 178, w: 372, h: 90, r: 24, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
       Positioned(
@@ -289,20 +285,20 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         height: 52,
         child: const Center(child: Icon(LucideIcons.zap, size: 24, color: C.green)),
       ),
-      DTxt(l.getPaidToUpi, x: 102, y: 195, w: 275, s: 16, wt: FontWeight.w700, lh: 22.4, maxLines: 1, overflow: TextOverflow.ellipsis),
-      DTxt(l.upiBlurb,
-          x: 102, y: 219, w: 275, s: 12, lh: 18, c: const Color(0xFF333333), maxLines: 2, overflow: TextOverflow.ellipsis),
+      const DTxt('Get paid to UPI', x: 102, y: 195, s: 16, wt: FontWeight.w700, lh: 22.4),
+      const DTxt('Instant payouts land in seconds, any day of the week.',
+          x: 102, y: 219, w: 280, s: 12, lh: 18, c: Color(0xFF333333)),
       Field(
         y: 286,
-        label: l.upiId,
+        label: 'UPI ID',
         controller: _upi,
         icon: LucideIcons.atSign,
-        placeholder: l.upiPlaceholder,
-        suffix: _upiOk ? Pill(label: l.looksRight, bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg) : null,
+        placeholder: 'yourname@okhdfcbank',
+        suffix: _upiOk ? Pill(label: 'Looks right', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg) : null,
       ),
-      DTxt(l.upiNameCheck,
-          x: 20, y: 381, w: 372, s: 12, lh: 16.8, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
-      DTxt(l.commonHandles, x: 20, y: 414, s: 13, wt: FontWeight.w700, lh: 18.2, maxLines: 1),
+      const DTxt('We check the name on this UPI ID against your Aadhaar after you save.',
+          x: 20, y: 381, w: 372, s: 12, lh: 16.8, c: C.muted),
+      const DTxt('Common handles', x: 20, y: 414, s: 13, wt: FontWeight.w700, lh: 18.2),
       Positioned(
         left: 20,
         top: 431,
@@ -343,21 +339,20 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       for (var i = 0; i < 2; i++) ...[
         if (i > 0) DBox(x: 36, y: 605, w: 339, h: 1, bg: C.tint5),
         DTxt(
-          i == 0 ? l.setPrimaryMethod : l.keepBankBackup,
+          i == 0 ? 'Set as primary payout method' : 'Keep my bank account as backup',
           x: 36,
           y: 553 + i * 66,
           w: 280,
-          s: 14,
+          s: 15,
           wt: FontWeight.w700,
-          lh: 19.6,
+          lh: 21,
         ),
         DTxt(
-          i == 0 ? l.weeklyInstantHere : l.usedIfFail,
+          i == 0 ? 'Weekly and instant payouts go here' : 'Used if a UPI payout fails',
           x: 36,
           y: 576 + i * 66,
-          w: 280,
-          s: 11.5,
-          lh: 16.1,
+          s: 12,
+          lh: 16.8,
           c: C.muted,
         ),
         ToggleSwitch(
@@ -376,17 +371,16 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       ],
       DBox(x: 20, y: 692, w: 372, h: 87, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
       const Positioned(left: 36, top: 708, child: Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFF795109))),
-      DTxt(
-        l.payoutSafetyNote,
+      const DTxt(
+        'For your safety, payouts only go to verified accounts. WeΓÇÖll notify you when this UPI ID is verified.',
         x: 64,
         y: 704,
         w: 315,
-        s: 12.5,
-        lh: 18,
-        c: const Color(0xFF795109),
-        maxLines: 4,
+        s: 13.5,
+        lh: 20,
+        c: Color(0xFF795109),
       ),
-      Btn(y: 782, label: _busy ? l.savingEllipsis : l.saveUpiBtn, onTap: _busy ? null : _saveUpi),
+      Btn(y: 782, label: _busy ? 'SAVINGΓÇª' : 'SAVE UPI ID', onTap: _busy ? null : _saveUpi),
     ];
   }
 }

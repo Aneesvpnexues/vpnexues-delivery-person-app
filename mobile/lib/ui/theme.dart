@@ -3,26 +3,21 @@ import 'package:flutter/material.dart';
 import 'design.dart';
 
 ThemeData buildTheme() {
-  final scheme =
-      ColorScheme.fromSeed(
-        seedColor: C.green,
-        brightness: Brightness.light,
-      ).copyWith(
-        primary: C.green,
-        onPrimary: Colors.white,
-        secondary: C.yellow,
-        onSecondary: C.green,
-        surface: Colors.white,
-        onSurface: C.ink,
-        error: C.danger,
-        outline: C.line,
-      );
+  final scheme = ColorScheme.fromSeed(seedColor: C.green, brightness: Brightness.light).copyWith(
+    primary: C.green,
+    onPrimary: Colors.white,
+    secondary: C.yellow,
+    onSecondary: C.green,
+    surface: Colors.white,
+    onSurface: C.ink,
+    error: C.danger,
+    outline: C.line,
+  );
 
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     fontFamily: 'Inter',
-    fontFamilyFallback: const ['Noto Sans Tamil', 'Noto Sans Devanagari'],
     scaffoldBackgroundColor: C.bg,
     splashFactory: InkSparkle.splashFactory,
     appBarTheme: const AppBarTheme(
@@ -30,12 +25,7 @@ ThemeData buildTheme() {
       foregroundColor: C.ink,
       elevation: 0,
       centerTitle: false,
-      titleTextStyle: TextStyle(
-        fontFamily: 'Inter',
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
-        color: C.ink,
-      ),
+      titleTextStyle: TextStyle(fontFamily: 'Inter', fontSize: 20, fontWeight: FontWeight.w700, color: C.ink),
     ),
     textTheme: const TextTheme(
       bodyMedium: TextStyle(fontFamily: 'Inter', color: C.ink),
@@ -56,29 +46,15 @@ ThemeData buildTheme() {
     dividerColor: C.line,
     snackBarTheme: SnackBarThemeData(
       backgroundColor: C.green,
-      contentTextStyle: const TextStyle(
-        fontFamily: 'Inter',
-        fontSize: 13,
-        color: Colors.white,
-      ),
+      contentTextStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: Colors.white),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      titleTextStyle: const TextStyle(
-        fontFamily: 'Inter',
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-        color: C.ink,
-      ),
-      contentTextStyle: const TextStyle(
-        fontFamily: 'Inter',
-        fontSize: 14,
-        color: C.muted,
-        height: 1.4,
-      ),
+      titleTextStyle: const TextStyle(fontFamily: 'Inter', fontSize: 18, fontWeight: FontWeight.w700, color: C.ink),
+      contentTextStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, color: C.muted, height: 1.4),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
@@ -93,11 +69,7 @@ ThemeData buildTheme() {
         foregroundColor: Colors.white,
         minimumSize: const Size.fromHeight(56),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
+        textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -106,21 +78,13 @@ ThemeData buildTheme() {
         side: const BorderSide(color: C.green, width: 2),
         minimumSize: const Size.fromHeight(56),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
+        textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: C.green,
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
+        textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700),
       ),
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: C.green),
@@ -135,27 +99,25 @@ ThemeData buildDarkTheme() {
   const textSecondary = Color(0xFFB0BDB3);
   const border = Color(0xFF35443A);
 
-  final scheme =
-      ColorScheme.fromSeed(
-        seedColor: C.green,
-        brightness: Brightness.dark,
-      ).copyWith(
-        primary: primary,
-        onPrimary: const Color(0xFF142018),
-        secondary: C.yellow,
-        onSecondary: const Color(0xFF142018),
-        surface: surface,
-        onSurface: textPrimary,
-        error: const Color(0xFFFF7777),
-        outline: border,
-      );
+  final scheme = ColorScheme.fromSeed(
+    seedColor: C.green,
+    brightness: Brightness.dark,
+  ).copyWith(
+    primary: primary,
+    onPrimary: const Color(0xFF142018),
+    secondary: C.yellow,
+    onSecondary: const Color(0xFF142018),
+    surface: surface,
+    onSurface: textPrimary,
+    error: const Color(0xFFFF7777),
+    outline: border,
+  );
 
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: scheme,
     fontFamily: 'Inter',
-    fontFamilyFallback: const ['Noto Sans Tamil', 'Noto Sans Devanagari'],
     scaffoldBackgroundColor: background,
     cardColor: surface,
     dividerColor: border,
@@ -173,8 +135,14 @@ ThemeData buildDarkTheme() {
     ),
 
     textTheme: const TextTheme(
-      bodyMedium: TextStyle(fontFamily: 'Inter', color: textPrimary),
-      bodyLarge: TextStyle(fontFamily: 'Inter', color: textPrimary),
+      bodyMedium: TextStyle(
+        fontFamily: 'Inter',
+        color: textPrimary,
+      ),
+      bodyLarge: TextStyle(
+        fontFamily: 'Inter',
+        color: textPrimary,
+      ),
     ),
 
     inputDecorationTheme: const InputDecorationTheme(
@@ -220,6 +188,8 @@ ThemeData buildDarkTheme() {
       surfaceTintColor: Colors.transparent,
     ),
 
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: primary),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: primary,
+    ),
   );
 }

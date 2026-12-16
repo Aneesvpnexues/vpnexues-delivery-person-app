@@ -4,7 +4,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
@@ -15,10 +14,14 @@ class TripScreen extends StatefulWidget {
     super.key,
     required this.state,
     required this.orderId,
+    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
+  final Map<String, dynamic>? demoOrder;
+
+  bool get isDemo => demoOrder != null;
 
   @override
   State<TripScreen> createState() => _TripScreenState();
@@ -35,10 +38,24 @@ class _TripScreenState extends State<TripScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.demoOrder != null) {
+      _order = Map<String, dynamic>.from(widget.demoOrder!);
+      _loading = false;
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    if (widget.isDemo) {
+      if (!mounted) return;
+      setState(() {
+        _order = Map<String, dynamic>.from(widget.demoOrder!);
+        _loading = false;
+      });
+      return;
+    }
+
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -49,11 +66,36 @@ class _TripScreenState extends State<TripScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errLoadTrip);
+      showToast(context, e is ApiException ? e.message : 'Could not load trip');
     }
   }
 
   Future<void> _arrive() async {
+    if (widget.isDemo) {
+      final demoHandoverOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
+      demoHandoverOrder['status'] = 'arrived';
+      final updatedTimeline = mapList(demoHandoverOrder['timeline'])
+          .map((event) => Map<String, dynamic>.from(event))
+          .toList();
+      updatedTimeline.add({
+        'status': 'arrived',
+        'at': DateTime.now().toIso8601String(),
+      });
+      demoHandoverOrder['timeline'] = updatedTimeline;
+
+      if (!mounted) return;
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => HandOverScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: demoHandoverOrder,
+          ),
+        ),
+      );
+      return;
+    }
+
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -64,7 +106,7 @@ class _TripScreenState extends State<TripScreen> {
       ));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : AppLocalizations.of(context).errMarkArrival);
+      showToast(context, e is ApiException ? e.message : 'Could not mark arrival');
       setState(() => _dx = 0);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -72,17 +114,21 @@ class _TripScreenState extends State<TripScreen> {
   }
 
   Future<void> _openMaps(Map<String, dynamic> o) async {
+    if (widget.isDemo) {
+      showToast(context, 'Maps navigation is unavailable for demo orders.');
+      return;
+    }
+
     final uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${asDouble(o['dropLat'])},${asDouble(o['dropLng'])}&travelmode=two-wheeler');
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      if (mounted) showToast(context, AppLocalizations.of(context).errOpenMaps);
+      if (mounted) showToast(context, 'Could not open Maps');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(child: Center(child: CircularProgressIndicator(color: C.green)));
@@ -92,8 +138,8 @@ class _TripScreenState extends State<TripScreen> {
         child: Stack(
           children: [
             const Backdrop(),
-            BackBar(title: l.tripTitle),
-            DTxt(l.tripUnavailable, x: 20, y: 300, w: 372, s: 15, wt: FontWeight.w600, c: C.muted, align: TextAlign.center),
+            const BackBar(title: 'Trip'),
+            const DTxt('Trip unavailable', x: 20, y: 300, w: 372, s: 15, wt: FontWeight.w600, c: C.muted, align: TextAlign.center),
           ],
         ),
       );
@@ -112,27 +158,29 @@ class _TripScreenState extends State<TripScreen> {
             x: 95,
             y: 48,
             w: 297,
-            h: 66,
+            h: 58,
             r: 24,
             bg: const Color(0xFF073D2A),
             shadow: sh(10, 20, .2),
             onTap: () => _openMaps(o),
             child: Stack(
               children: [
-                const Positioned(left: 19, top: 24, child: Icon(LucideIcons.cornerUpRight, size: 18, color: Colors.white)),
+                const Positioned(left: 19, top: 20, child: Icon(LucideIcons.cornerUpRight, size: 18, color: Colors.white)),
                 Positioned(
                   left: 46,
-                  top: 12,
-                  width: 236,
-                  child: Text(l.openTurnByTurn,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+                  top: 10,
+                  width: 240,
+                  child: const Text('Open turn-by-turn in Maps',
+                      style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
                 ),
                 Positioned(
                   left: 46,
-                  top: 36,
-                  width: 236,
+                  top: 31,
+                  width: 240,
                   child: Text(
                     street,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: Color(0xFFCFE3D0)),
                   ),
                 ),
@@ -154,9 +202,9 @@ class _TripScreenState extends State<TripScreen> {
                 ),
               );
             },
-            child: Center(
-              child: Text(l.sosLabel,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+            child: const Center(
+              child: Text('SOS',
+                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
             ),
           ),
 
@@ -177,39 +225,38 @@ class _TripScreenState extends State<TripScreen> {
           DBox(
             x: 20,
             y: 514,
-            w: 150,
-            h: 44,
-            r: 22,
+            w: 130,
+            h: 54,
+            r: 27,
             bg: const Color(0xFFE0EFF3),
             border: Border.all(color: const Color(0xFFCFE3EA)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle))),
-                const SizedBox(width: 7),
-                Flexible(child: Text(l.outForDelivery, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)))),
+              children: const [
+                SizedBox(
+                  width: 7,
+                  height: 7,
+                  child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
+                ),
+                SizedBox(width: 7),
+                Text('Out for delivery',
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
               ],
             ),
           ),
-          DTxt('#${asString(o['orderCode'])}', x: 252, y: 533, w: 140, s: 12, wt: FontWeight.w700, lh: 16.8, c: C.muted, align: TextAlign.right, maxLines: 1),
+          DTxt('#${asString(o['orderCode'])}', x: 252, y: 533, w: 140, s: 12, wt: FontWeight.w700, lh: 16.8, c: C.muted, align: TextAlign.right),
           DTxt(
-            asInt(o['etaMinutes']) > 0
-                ? l.minutesValue(asInt(o['etaMinutes']))
-                : l.kmValue(asDouble(o['distanceKm'])),
+            asInt(o['etaMinutes']) > 0 ? '${asInt(o['etaMinutes'])} min' : '${asDouble(o['distanceKm'])} km',
             x: 20,
             y: 577,
-            w: 250,
-            s: 34,
+            s: 36,
             wt: FontWeight.w700,
             lh: 44,
           ),
           DTxt(
-            picked.isEmpty
-                ? l.tripDistance(asDouble(o['distanceKm']).toString())
-                : l.tripPickedUp(asDouble(o['distanceKm']).toString(), _time(context, asString(picked.first['at']))),
+            '${asDouble(o['distanceKm'])} km trip · picked up ${picked.isEmpty ? '' : _time(asString(picked.first['at']))}',
             x: 20,
             y: 619,
-            w: 260,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
@@ -238,31 +285,31 @@ class _TripScreenState extends State<TripScreen> {
             ),
             child: Center(
               child: Text(
-                initials(asString(o['customerName'], l.customerFallback)),
+                initials(asString(o['customerName'], 'Customer')),
                 style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
               ),
             ),
           ),
-          DTxt(asString(o['customerName']), x: 76, y: 679, w: 200, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1, overflow: TextOverflow.ellipsis),
-          DTxt(asString(o['dropAddress']), x: 76, y: 699, w: 200, s: 12, lh: 16.8, c: C.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DTxt(asString(o['customerName']), x: 76, y: 679, w: 200, s: 15, wt: FontWeight.w700, lh: 21),
+          DTxt(asString(o['dropAddress']), x: 76, y: 699, w: 200, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
           RoundBtn(
             icon: LucideIcons.messageCircle,
             x: 284,
             y: 674,
-            onTap: () => showToast(context, l.openSupportFromProfile),
+            onTap: () => showToast(context, 'Open Help & support from your profile'),
           ),
           RoundBtn(
             icon: LucideIcons.phone,
             x: 344,
             y: 674,
-            onTap: () => showToast(context, l.maskedCallsSoon(asString(o['customerPhoneMasked']))),
+            onTap: () => showToast(context, 'Calls connect through a masked number (${asString(o['customerPhoneMasked'])}). Coming soon.'),
           ),
           if (instructions.isNotEmpty)
-            DTxt(l.noteWith(instructions), x: 20, y: 738, w: 372, s: 12.5, lh: 18, c: const Color(0xFF795109), maxLines: 2, overflow: TextOverflow.ellipsis),
+            DTxt('Note: $instructions', x: 20, y: 738, w: 372, s: 12.5, lh: 18, c: const Color(0xFF795109), maxLines: 2),
 
           DBox(
             x: 20,
-            y: 778,
+            y: 800,
             w: 372,
             h: 63,
             r: 32,
@@ -270,18 +317,19 @@ class _TripScreenState extends State<TripScreen> {
             border: Border.all(color: const Color(0xFFC5D9A4)),
           ),
           DTxt(
-            _busy ? l.markingArrived : l.swipeArrived,
+            _busy ? 'MARKING ARRIVED…' : 'SWIPE – I’VE ARRIVED',
             x: 84,
-            y: 799,
-            w: 290,
+            y: 821,
+            w: 300,
             s: 14,
             wt: FontWeight.w700,
             lh: 21,
             c: C.green.withValues(alpha: (1 - _dx / _max).clamp(0, 1)),
             align: TextAlign.center,
-          ),          Positioned(
+          ),
+          Positioned(
             left: 27 + _dx,
-            top: 784,
+            top: 806,
             child: GestureDetector(
               onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(0, _max)),
               onHorizontalDragEnd: (_) {
@@ -309,12 +357,11 @@ class _TripScreenState extends State<TripScreen> {
     );
   }
 
-  static String _time(BuildContext context, String v) {
+  static String _time(String v) {
     final d = parseDate(v);
     if (d == null) return '';
-    return MaterialLocalizations.of(context).formatTimeOfDay(
-      TimeOfDay.fromDateTime(d),
-      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-    );
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final m = d.minute.toString().padLeft(2, '0');
+    return '$h:$m ${d.hour < 12 ? 'am' : 'pm'}';
   }
 }

@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../core/labels.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -71,19 +71,16 @@ class _HomeTabState extends State<HomeTab> {
       try {
         final results = await Future.wait<dynamic>([
           widget.state.refreshEarnings(range: 'today'),
-          widget.state.api.get(
-            '/v1/orders',
-            query: {'tab': 'active', 'limit': '20'},
-          ),
+          widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
         ]);
         final ordersRes = results[1];
         if (ordersRes is List) {
           _orders
             ..clear()
             ..addAll(
-              ordersRes.whereType<Map>().map(
-                (e) => Map<String, dynamic>.from(e),
-              ),
+              ordersRes
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e)),
             );
         }
       } catch (_) {
@@ -108,26 +105,74 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _toggleOnline(bool value) async {
     try {
+      if (value) {
+        final ok = await _ensureLocationReady();
+        if (!ok) return;
+      }
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)),
-        );
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
       } else {
         // Coming online must immediately pull any orders already waiting.
         await _load();
       }
     } catch (e) {
       if (mounted) {
-        showToast(
-          context,
-          e is ApiException
-              ? e.message
-              : AppLocalizations.of(context).errStatus,
-        );
+        showToast(context,
+            e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
       }
     }
+  }
+
+  Future<bool> _ensureLocationReady() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      if (!mounted) return false;
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable location'),
+          content: const Text('Location is turned off. Turn on location to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
+          ],
+        ),
+      );
+      if (goSettings == true) {
+        await Geolocator.openLocationSettings();
+      }
+      return false;
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      if (mounted) showToast(context, 'Location permission is required to go online.');
+      return false;
+    }
+    if (permission == LocationPermission.deniedForever) {
+      if (!mounted) return false;
+      final openApp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Location permission needed'),
+          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
+          ],
+        ),
+      );
+      if (openApp == true) {
+        await Geolocator.openAppSettings();
+      }
+      return false;
+    }
+    return true;
   }
 
   String _greeting(AppLocalizations l) {
@@ -164,19 +209,14 @@ class _HomeTabState extends State<HomeTab> {
       case 'cancelled':
         return l.statusCancelled;
       default:
-        return statusText(l, status);
+        return statusLabel(status);
     }
   }
 
   Future<void> _openOrder(Map<String, dynamic> order) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(
-          state: widget.state,
-          orderId: asString(order['id']),
-        ),
-      ),
-    );
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(order['id'])),
+    ));
     await _load();
   }
 
@@ -185,9 +225,7 @@ class _HomeTabState extends State<HomeTab> {
     final l = AppLocalizations.of(context);
     final state = widget.state;
     final partner = state.partner ?? {};
-    final hub = partner['hub'] is Map
-        ? Map<String, dynamic>.from(partner['hub'] as Map)
-        : const <String, dynamic>{};
+    final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};
     final online = state.online;
     final next = _orders.isNotEmpty ? _orders.first : null;
     final queued = _orders.length - 1;
@@ -196,20 +234,22 @@ class _HomeTabState extends State<HomeTab> {
     final deliveries = state.todayDeliveries;
 
     return DesignCanvas(
+      bottomNav: BottomNav(
+        active: 'home',
+        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 0),
+      ),
       child: Stack(
         children: [
           const Backdrop(),
           Positioned(
             left: 20,
-            top: 36,
+            top: 40,
             width: 372,
+            height: 66,
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Logo(s: 44),
-                ),
+                const Logo(s: 44),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -218,116 +258,72 @@ class _HomeTabState extends State<HomeTab> {
                     children: [
                       Text(
                         _today(l),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          height: 1.5,
-                          color: C.muted,
-                        ),
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            height: 16.8 / 12,
+                            color: C.muted),
                       ),
                       Text(
-                        l.greetingName(_greeting(l), firstName(state.name)),
+                        '${_greeting(l)},\n${firstName(state.name)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          height: 1.5,
-                          color: C.ink,
-                        ),
+                            fontFamily: 'Inter',
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            height: 22.5 / 18,
+                            color: C.ink),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => SosScreen(state: state)),
-                    ),
-                    child: Container(
-                      constraints: const BoxConstraints(minWidth: 78, minHeight: 48),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: C.danger,
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: sh(10, 20, .2),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            LucideIcons.alertTriangle,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            l.sosLabel,
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: state))),
+                  child: Container(
+                    width: 81,
+                    height: 48,
+                    decoration: BoxDecoration(color: C.danger, borderRadius: BorderRadius.circular(24), boxShadow: sh(10, 20, .2)),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(LucideIcons.alertTriangle, size: 16, color: Colors.white),
+                        SizedBox(width: 6),
+                        Text('SOS',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => NotificationsScreen(state: state),
-                        ),
-                      );
-                      state.refreshUnread();
-                    },
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: sh(4, 12, .05),
-                      ),
-                      child: Stack(
-                        children: [
+                const SizedBox(width: 12),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationsScreen(state: state)));
+                    state.refreshUnread();
+                  },
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: sh(4, 12, .05)),
+                    child: Stack(
+                      children: [
+                        const Positioned(left: 14, top: 14, child: Icon(LucideIcons.bell, size: 20, color: C.green)),
+                        if (state.unread > 0)
                           const Positioned(
-                            left: 14,
-                            top: 14,
-                            child: Icon(
-                              LucideIcons.bell,
-                              size: 20,
-                              color: C.green,
+                            left: 29,
+                            top: 21,
+                            child: SizedBox(
+                              width: 5,
+                              height: 5,
+                              child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFE5484D), shape: BoxShape.circle)),
                             ),
                           ),
-                          if (state.unread > 0)
-                            const Positioned(
-                              left: 29,
-                              top: 21,
-                              child: SizedBox(
-                                width: 5,
-                                height: 5,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Color(0xFFE5484D),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -336,77 +332,69 @@ class _HomeTabState extends State<HomeTab> {
           ),
 
           // online bar
+          const DBox(x: 20, y: 121, w: 372, h: 50, r: 25, bg: Colors.white),
           Positioned(
             left: 20,
-            top: 126,
+            top: 121,
             width: 372,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 50),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(25),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 23,
-                    height: 23,
-                    alignment: Alignment.center,
+            height: 50,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const SizedBox(width: 11),
+                Container(
+                  width: 23,
+                  height: 23,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: online ? const Color(0xFFD9F0DF) : const Color(0xFFE6E9E4),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Container(
+                    width: 11,
+                    height: 11,
                     decoration: BoxDecoration(
-                      color: online
-                          ? const Color(0xFFD9F0DF)
-                          : const Color(0xFFE6E9E4),
+                      color: online ? const Color(0xFF2FB463) : const Color(0xFF9AA69E),
                       shape: BoxShape.circle,
                     ),
-                    child: Container(
-                      width: 11,
-                      height: 11,
-                      decoration: BoxDecoration(
-                        color: online
-                            ? const Color(0xFF2FB463)
-                            : const Color(0xFF9AA69E),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    online ? l.online : l.offline,
-                    style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      height: 19.6 / 14,
-                      color: C.ink,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ZoneScreen(state: state),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  online ? l.online : l.offline,
+                  style: const TextStyle(
+                      fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, height: 19.6 / 14, color: C.ink),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: state))),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '· ${asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '')} · ${asInt(partner['deliveryRadiusKm'], 5)} km',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
+                          ),
                         ),
-                      ),
-                      child: Text(
-                        '${l.hubRadiusKm(asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), ''), asInt(partner['deliveryRadiusKm'], 5))} • ${l.change}',
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          height: 1.4,
-                          color: C.muted,
+                        Text(
+                          ' · ${l.change}',
+                          maxLines: 1,
+                          style: const TextStyle(
+                              fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
                         ),
-                      ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  ToggleSwitch(on: online, onChanged: _toggleOnline),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                ToggleSwitch(on: online, onChanged: _toggleOnline),
+                const SizedBox(width: 10),
+              ],
             ),
           ),
 
@@ -431,7 +419,7 @@ class _HomeTabState extends State<HomeTab> {
               w: 168,
               label: next['status'] == 'assigned'
                   ? l.newOrderPill
-                  : l.nextPill(_status(l, asString(next['status']))),
+                  : 'Next · ${_status(l, asString(next['status'])).toLowerCase()}',
               bg: const Color(0xFF356D35),
               fg: const Color(0xFFDFEE91),
             ),
@@ -440,85 +428,53 @@ class _HomeTabState extends State<HomeTab> {
                   ? l.orderOnWay(asString(next['orderCode']))
                   : l.orderAtHub(asString(next['orderCode'])),
               x: 33,
-              y: 244,
+              y: 246,
               w: 346,
               s: 20,
               wt: FontWeight.w700,
               lh: 26,
               c: Colors.white,
               align: TextAlign.center,
-              maxLines: 2,
+              maxLines: 1,
             ),
-            const DBox(x: 110, y: 302, w: 184, h: 184, r: 92, border: null),
+            const DBox(x: 110, y: 292, w: 184, h: 184, r: 92, border: null),
             Positioned(
               left: 110,
-              top: 302,
+              top: 292,
               width: 184,
               height: 184,
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: const Color(0xFFB9C74A),
-                    style: BorderStyle.solid,
-                  ),
+                  border: Border.all(color: const Color(0xFFB9C74A), style: BorderStyle.solid),
                 ),
               ),
             ),
-DBox(
-              x: 119,
-              y: 311,
-              w: 166,
-              h: 166,
-              r: 83,
-              bg: const Color(0xE6286034),
-            ),
-DBox(
-              x: 128,
-              y: 320,
-              w: 148,
-              h: 148,
-              r: 74,
-              bg: const Color(0xFF41652F),
-            ),
-DBox(
+            DBox(x: 119, y: 301, w: 166, h: 166, r: 83, bg: const Color(0xE6286034)),
+            DBox(x: 128, y: 310, w: 148, h: 148, r: 74, bg: const Color(0xFF41652F)),
+            DBox(
               x: 136,
-              y: 328,
+              y: 318,
               w: 132,
               h: 132,
               r: 66,
               gradient: const RadialGradient(
                 center: Alignment(0, -.24),
                 radius: .9,
-                colors: [
-                  Color(0xFFFFF27A),
-                  Color(0xFFF8DC36),
-                  Color(0xFFEFC81F),
-                ],
+                colors: [Color(0xFFFFF27A), Color(0xFFF8DC36), Color(0xFFEFC81F)],
               ),
               onTap: () => _openOrder(next),
               child: Stack(
                 children: [
-                  const Positioned(
-                    left: 45,
-                    top: 23,
-                    child: Icon(LucideIcons.scan, size: 42, color: C.ink),
-                  ),
+                  const Positioned(left: 45, top: 23, child: Icon(LucideIcons.scan, size: 42, color: C.ink)),
                   Positioned(
                     left: 0,
                     top: 66,
                     width: 132,
                     child: Text(
-                      next['status'] == 'assigned'
-                          ? l.viewOrder
-                          : l.continueBtn,
+                      next['status'] == 'assigned' ? l.viewOrder : l.continueBtn,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: C.green,
-                      ),
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.green),
                     ),
                   ),
                   Positioned(
@@ -528,28 +484,16 @@ DBox(
                     child: Text(
                       _status(l, asString(next['status'])),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF49622D),
-                      ),
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF49622D)),
                     ),
                   ),
                 ],
               ),
             ),
-            Pill(
-              x: 44,
-              y: 504,
-              w: 175,
-              label: asString(next['hubName']),
-              bg: const Color(0xFF34825A),
-              fg: Colors.white,
-            ),
+            Pill(x: 44, y: 500.5, w: 175, label: asString(next['hubName']), bg: const Color(0xFF34825A), fg: Colors.white),
             Pill(
               x: 235.75,
-              y: 504,
+              y: 500.5,
               w: 132,
               label: l.crates(asInt(next['crateCount'])),
               bg: const Color(0xFF34825A),
@@ -567,328 +511,115 @@ DBox(
             DTxt(
               _loading ? l.loadingOrders : l.noOrders,
               x: 43,
-              y: 238,
+              y: 244,
               w: 326,
               s: 22,
               wt: FontWeight.w700,
-              lh: 26,
+              lh: 28.2,
               c: Colors.white,
               align: TextAlign.center,
-              maxLines: 2,
             ),
             DTxt(
               online ? l.stayOnline : l.goOnline,
               x: 53,
-              y: 294,
+              y: 280,
               w: 306,
               s: 13,
               wt: FontWeight.w500,
               lh: 19,
               c: const Color(0xFFCFE3D0),
               align: TextAlign.center,
-              maxLines: 3,
             ),
             Positioned(
-              left: 146,
-              top: 372,
-              width: 120,
-              height: 120,
-              child: const Center(
-                child: Icon(
-                  LucideIcons.packagePlus,
-                  size: 50,
-                  color: Color(0xFFDFEE91),
-                ),
-              ),
+              left: 136,
+              top: 340,
+              width: 140,
+              height: 140,
+              child: const Center(child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91))),
             ),
           ],
 
           // secondary card
-          Positioned(
-            left: 20,
-            top: 556,
-            width: 372,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 157),
-              padding: const EdgeInsets.fromLTRB(17, 16, 17, 14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: sh(8, 22, .05),
-              ),
-              child: next != null
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                l.thenDeliverTo,
-                                style: const TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  height: 22.4 / 16,
-                                  color: C.ink,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: C.green,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                _status(l, asString(next['status'])),
-                                style: const TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFFD6EE75),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFF3BF),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: const Icon(LucideIcons.mapPin, size: 21, color: C.green),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    asString(next['customerName']),
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      height: 21 / 15,
-                                      color: C.ink,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    asString(next['dropAddress']),
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12,
-                                      height: 16.8 / 12,
-                                      color: C.muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              money(asInt(next['earningPaise'])),
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                height: 23.8 / 17,
-                                color: C.accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        const Divider(height: 1, thickness: 1, color: C.tint5),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${asInt(next['etaMinutes']) > 0 ? l.orderMeta(asDouble(next['distanceKm']).toStringAsFixed(1), asInt(next['etaMinutes']), l.crates(asInt(next['crateCount']))) : l.orderMetaNoEta(asDouble(next['distanceKm']).toStringAsFixed(1), l.crates(asInt(next['crateCount'])))}${queued > 0 ? ' • ${l.moreQueued(queued)}' : ''}',
-                          style: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            height: 18.2 / 13,
-                            color: C.muted,
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                l.yourDaySoFar,
-                                style: const TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  height: 22.4 / 16,
-                                  color: C.ink,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: online ? pillOk.bg : pillWarn.bg,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                online ? l.online : l.offline,
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: online ? pillOk.fg : pillWarn.fg,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(
-                              width: 36,
-                              height: 36,
-                              child: Center(child: Icon(LucideIcons.wallet, size: 21, color: C.green)),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    l.deliveriesToday(deliveries),
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      height: 21 / 15,
-                                      color: C.ink,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    l.earningsCreditNote,
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12,
-                                      height: 16.8 / 12,
-                                      color: C.muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              money(net),
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                height: 23.8 / 17,
-                                color: C.accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        const Divider(height: 1, thickness: 1, color: C.tint5),
-                        const SizedBox(height: 8),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.onOpenTab(2),
-                          child: Text(
-                            l.viewEarnings,
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              height: 18.2 / 13,
-                              color: C.green,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+          DBox(x: 20, y: 556, w: 372, h: 157, r: 24, bg: Colors.white, shadow: sh(8, 22, .05)),
+          if (next != null) ...[
+            DTxt(l.thenDeliverTo, x: 37, y: 574, s: 16, wt: FontWeight.w700, lh: 22.4),
+            Pill(x: 240, y: 572, w: 135, label: _status(l, asString(next['status']))),
+            const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
+            DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt(asString(next['dropAddress']), x: 85, y: 629, w: 215, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
+            DTxt(money(asInt(next['earningPaise'])), x: 300, y: 609, w: 75, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
+            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
+            DTxt(
+              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(asInt(next['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              x: 37,
+              y: 668,
+              w: 338,
+              s: 13,
+              wt: FontWeight.w500,
+              lh: 18.2,
+              c: C.muted,
             ),
-          ),
+          ] else ...[
+            DTxt(l.yourDaySoFar, x: 37, y: 574, s: 16, wt: FontWeight.w700, lh: 22.4),
+            Pill(
+              x: 265,
+              y: 572,
+              w: 110,
+              label: online ? l.online : l.offline,
+              bg: online ? pillOk.bg : pillWarn.bg,
+              fg: online ? pillOk.fg : pillWarn.fg,
+              dot: online ? pillOk.fg : pillWarn.fg,
+            ),
+            const Tile(x: 37, y: 609, icon: LucideIcons.wallet),
+            DTxt(l.deliveriesToday(deliveries), x: 85, y: 608, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt(l.earningsCreditNote, x: 85, y: 629, s: 12, lh: 16.8, c: C.muted),
+            DTxt(money(net), x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
+            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
+            DTxt(l.viewEarnings, x: 37, y: 668, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.green, onTap: () => widget.onOpenTab(2)),
+          ],
 
           // Entire Today Earned / Available to withdraw card opens Bank payout.
-          Positioned(
-            left: 20,
-            top: 724,
-            width: 372,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _openBankPayout,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 82),
-                padding: const EdgeInsets.fromLTRB(17, 12, 44, 12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEEF5DB),
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            l.todayEarned(money(net)),
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              height: 22.4 / 14,
-                              color: C.ink,
-                            ),
-                          ),
-                          Text(
-                            l.availableToWithdraw(money(available)),
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11,
-                              height: 18.2 / 11,
-                              color: C.muted,
-                            ),
-                          ),
-                        ],
-                      ),
+          DBox(
+            x: 20,
+            y: 724,
+            w: 372,
+            h: 70,
+            r: 22,
+            bg: const Color(0xFFEEF5DB),
+            onTap: _openBankPayout,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(17, 12, 48, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    l.todayEarned(money(net)),
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      height: 22.4 / 14,
+                      color: C.ink,
                     ),
-                    const SizedBox(width: 8),
-                    const Icon(LucideIcons.chevronRight, size: 20, color: C.green),
-                  ],
-                ),
+                  ),
+                  Text(
+                    l.availableToWithdraw(money(available)),
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      height: 18.2 / 11,
+                      color: C.muted,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-
-          BottomNav(
-            active: 'home',
-            onTap: (k) => widget.onOpenTab(
-              {'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 0,
-            ),
+          const Positioned(
+            left: 350,
+            top: 749,
+            child: Icon(LucideIcons.chevronRight, size: 20, color: C.green),
           ),
         ],
       ),

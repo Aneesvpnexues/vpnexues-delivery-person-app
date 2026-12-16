@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -28,22 +28,22 @@ class ApiClient {
        _http = httpClient ?? http.Client();
 
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
-  /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
-  /// The partner API (Fastify) listens on port 4000.
+  /// Defaults: `10.0.2.2` (Android emulator â†’ host machine), `localhost` (web/desktop).
+  /// Central backend (Spring Boot). App paths are `/v1/...`, so base is host + `/api`.
+  /// For local backend use --dart-define=API_BASE_URL=http://10.0.2.2:8080/api (Android emulator).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
   static const String _kApiBaseUrlOverride = 'vpnexues.apiBaseUrlOverride';
-  static const Duration _defaultTimeout = Duration(seconds: 25);
-  static const Duration _authTimeout = Duration(seconds: 15);
+  static const String _defaultProdBaseUrl =
+      'https://vpnexues-backend-lhju.onrender.com/api';
+  static const Duration _defaultTimeout = Duration(seconds: 45);
+  static const Duration _authTimeout = Duration(seconds: 45);
 
   /// Runtime override stored in SharedPreferences (set from Settings).
   String? _runtimeBaseUrl;
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
-    if (kIsWeb) return 'http://localhost:4000';
-    if (defaultTargetPlatform == TargetPlatform.android)
-      return 'http://10.0.2.2:4000';
-    return 'http://localhost:4000';
+    return _defaultProdBaseUrl;
   }
 
   final SharedPreferences _prefs;
@@ -468,7 +468,7 @@ class ApiClient {
   }
 
   /// The Fastify backend returns database column names in snake_case
-  /// (`delivery_radius_km`, `allowed_radii_km`, …), while this app reads
+  /// (`delivery_radius_km`, `allowed_radii_km`, â€¦), while this app reads
   /// camelCase (`deliveryRadiusKm`). Normalise every successful response so
   /// both API shapes work. Keys that are already camelCase are untouched.
   static dynamic _camelize(dynamic value) {
@@ -510,11 +510,17 @@ class ApiClient {
     if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
     if (data is Map && data['error'] is Map) {
       final e = data['error'] as Map;
+      var message = '${e['message'] ?? 'Something went wrong'}';
+      final details = e['details'];
+      if ((message == 'Some fields are invalid' || message.isEmpty) && details is List && details.isNotEmpty) {
+        final parts = details.whereType<Map>().map((d) => '${d['field'] ?? 'field'}: ${d['message'] ?? 'invalid'}').join('; ');
+        if (parts.isNotEmpty) message = parts;
+      }
       throw ApiException(
         res.statusCode,
         '${e['code'] ?? 'ERROR'}',
-        '${e['message'] ?? 'Something went wrong'}',
-        e['details'],
+        message,
+        details,
       );
     }
     throw ApiException(
@@ -549,3 +555,5 @@ class ApiClient {
     }
   }
 }
+
+

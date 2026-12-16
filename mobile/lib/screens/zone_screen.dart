@@ -3,7 +3,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -29,7 +28,6 @@ class _ZoneScreenState extends State<ZoneScreen> {
   }
 
   Future<void> _load() async {
-    final l = AppLocalizations.of(context);
     try {
       final res = await widget.state.api.get('/v1/me/zone');
       if (!mounted) return;
@@ -42,15 +40,12 @@ class _ZoneScreenState extends State<ZoneScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : l.errLoadZone);
+      showToast(context, e is ApiException ? e.message : 'Could not load your zone');
     }
   }
 
   List<int> get _opts {
-    final allowed = stringList(_zone?['allowedRadiiKm'])
-        .map(asInt)
-        .where((e) => e > 0)
-        .toList();
+    final allowed = stringList(_zone?['allowedRadiiKm']).map(asInt).where((e) => e > 0).toList();
     return (allowed.isEmpty ? [3, 5, 7] : allowed).take(3).toList();
   }
 
@@ -64,17 +59,15 @@ class _ZoneScreenState extends State<ZoneScreen> {
   }
 
   Future<void> _save() async {
-    final l = AppLocalizations.of(context);
     setState(() => _busy = true);
     try {
       await widget.state.api.put('/v1/me/zone/radius', body: {'radiusKm': _km});
       await widget.state.loadMe();
       if (!mounted) return;
-      showToast(context, l.radiusSetTo(_km));
+      showToast(context, 'Delivery radius set to $_km km');
       Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted)
-        showToast(context, e is ApiException ? e.message : l.errSaveRadius);
+      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save the radius');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -82,233 +75,177 @@ class _ZoneScreenState extends State<ZoneScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final opts = _opts;
+    final w = 331 / opts.length;
     final areas = _areas;
     final recommended = asInt(_zone?['recommendedRadiusKm']);
     final hubName = asString(_zone?['hubName']);
 
     return DesignCanvas(
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 322,
-              width: double.infinity,
-              child: Stack(
-                children: [
-                  const DImg('assets/art/map-zone.png', x: 0, y: 0, w: 412, h: 322),
-                  Positioned(
-                    left: 20,
-                    top: 48,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => Navigator.of(context).maybePop(),
-                      child: Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: sh(4, 12, .05)),
-                        child: const Icon(LucideIcons.arrowLeft, size: 20, color: C.green),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 20,
-                    top: 48,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () async {
-                        await _load();
-                        if (mounted) showToast(context, l.zoneRefreshed);
-                      },
-                      child: Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: sh(4, 12, .05)),
-                        child: const Icon(LucideIcons.locateFixed, size: 20, color: C.green),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 20,
-                    bottom: 16,
-                    child: Pill(
-                      label: l.serviceRadius(_km),
-                      bg: Colors.white,
-                      fg: C.ink,
-                      dot: const Color(0xFFB6DC45),
-                    ),
-                  ),
-                ],
+      child: Stack(
+        children: [
+          DImg('assets/art/map-zone.png', x: 0, y: 0, w: 412, h: 322),
+          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 48, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(
+            icon: LucideIcons.locateFixed,
+            x: 344,
+            y: 48,
+            onTap: () async {
+              await _load();
+              if (context.mounted) showToast(context, 'Zone refreshed');
+            },
+          ),
+          Pill(x: 20, y: 279, w: 155, label: '$_km km service radius', bg: Colors.white, fg: C.ink, dot: const Color(0xFFB6DC45)),
+
+          const DTxt('MY ZONE', x: 20, y: 334, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DTxt(
+            hubName.isNotEmpty ? hubName : (_loading ? 'LoadingΓÇª' : 'No hub assigned'),
+            x: 20,
+            y: 349,
+            w: 260,
+            s: 24,
+            wt: FontWeight.w700,
+            lh: 33,
+            maxLines: 1,
+          ),
+          if (hubName.isNotEmpty)
+            Pill(x: 289, y: 344, w: 103, label: 'Your hub', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
+          const DTxt(
+            'Orders are offered only inside your radius. A bigger radius means more orders but longer trips.',
+            x: 20,
+            y: 385,
+            w: 360,
+            s: 13.5,
+            lh: 21,
+            c: C.muted,
+          ),
+
+          DBox(
+            x: 20,
+            y: 438,
+            w: 372,
+            h: 64,
+            r: 22,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ChangeCityScreen(state: widget.state),
+              ));
+              _load();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${asString(_zone?['city'], 'ΓÇª')} ┬╖ Change city / hub',
+                  style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
+                ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l.myZone,
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w700, height: 15.4 / 11, color: C.accent, letterSpacing: 1.2),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          hubName.isNotEmpty ? hubName : (_loading ? l.loadingShort : l.noHubAssigned),
-                          style: const TextStyle(fontFamily: 'Inter', fontSize: 24, fontWeight: FontWeight.w700, height: 33 / 24, color: C.ink),
-                        ),
-                      ),
-                      if (hubName.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Pill(label: l.yourHub, bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    l.zoneExplain,
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, height: 21 / 13.5, color: C.muted),
-                  ),
-                  const SizedBox(height: 16),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeCityScreen(state: widget.state)));
-                      _load();
-                    },
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), border: Border.all(color: C.line), boxShadow: sh(8, 20, .04)),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              l.cityHubChange(asString(_zone?['city'], '—')),
-                              style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: C.line), boxShadow: sh(8, 20, .04)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(l.deliveryRadius, style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, height: 21 / 15, color: C.ink)),
-                            ),
-                            Text(l.kmValue(_km), style: const TextStyle(fontFamily: 'Inter', fontSize: 20, fontWeight: FontWeight.w700, height: 28 / 20, color: C.accent)),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Container(
-                          width: double.infinity,
-                          height: 56,
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(28), border: Border.all(color: C.line)),
-                          child: Row(
-                            children: [
-                              for (var i = 0; i < opts.length; i++)
-                                Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => setState(() => _km = opts[i]),
-                                    child: Container(
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: opts[i] == _km ? C.green : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(24),
-                                      ),
-                                      child: Text(
-                                        l.kmValue(opts[i]),
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: opts[i] == _km ? Colors.white : C.muted,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          recommended > 0 ? l.recommendedRadius(recommended) : l.pickDistance,
-                          style: const TextStyle(fontFamily: 'Inter', fontSize: 12, height: 18 / 12, color: C.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: C.line), boxShadow: sh(8, 20, .04)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(l.areasCovered, style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, height: 21 / 15, color: C.ink)),
-                        const SizedBox(height: 10),
-                        if (areas.isEmpty)
-                          Text(l.areasUnavailable, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, color: C.muted))
-                        else
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final a in areas)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                                  decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
-                                  child: Text(a, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF405947))),
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Btn(w: double.infinity, label: _busy ? l.saving : l.saveRadius, onTap: _busy ? null : _save),
-                  const SizedBox(height: 12),
-                  Center(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () async {
-                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeCityScreen(state: widget.state)));
-                        _load();
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-                        child: Text(
-                          l.changeCityHub,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: C.green),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+          ),
+
+          DBox(x: 20, y: 519, w: 372, h: 177, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Delivery radius', x: 36, y: 538, s: 15, wt: FontWeight.w700, lh: 21),
+          DTxt('$_km km', x: 275, y: 534, w: 100, s: 20, wt: FontWeight.w700, lh: 28, c: C.accent, align: TextAlign.right),
+          DBox(x: 36, y: 577, w: 339, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
+          if (opts.contains(_km))
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 200),
+              left: 40 + opts.indexOf(_km) * w,
+              top: 581,
+              width: w,
+              height: 48,
+              child: Container(
+                decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(24)),
               ),
             ),
-          ],
-        ),
+          for (var i = 0; i < opts.length; i++)
+            Positioned(
+              left: 40 + i * w,
+              top: 581,
+              width: w,
+              height: 48,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _km = opts[i]),
+                child: Center(
+                  child: Text(
+                    '${opts[i]} km',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: opts[i] == _km ? Colors.white : C.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          DTxt(
+            recommended > 0 ? 'Recommended for this hub: $recommended km.' : 'Pick the distance youΓÇÖre comfortable riding.',
+            x: 36,
+            y: 645,
+            w: 335,
+            s: 12,
+            lh: 18,
+            c: C.muted,
+          ),
+
+          DBox(x: 20, y: 710, w: 372, h: 80, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Areas covered', x: 36, y: 721, s: 15, wt: FontWeight.w700, lh: 21),
+          Positioned(
+            left: 36,
+            top: 747,
+            width: 340,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: areas.isEmpty
+                    ? const [
+                        Text('Area list not available for this hub yet',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, color: C.muted)),
+                      ]
+                    : [
+                        for (final a in areas)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Container(
+                              height: 32,
+                              padding: const EdgeInsets.symmetric(horizontal: 13),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                border: Border.all(color: C.line),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Text(a,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF405947))),
+                            ),
+                          ),
+                      ],
+              ),
+            ),
+          ),
+          Btn(y: 806, label: _busy ? 'SAVINGΓÇª' : 'SAVE RADIUS', onTap: _busy ? null : _save),
+          DTxt(
+            'Change city or request a different hub',
+            x: 20,
+            y: 876,
+            w: 372,
+            s: 13,
+            wt: FontWeight.w600,
+            c: C.green,
+            align: TextAlign.center,
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ChangeCityScreen(state: widget.state),
+              ));
+              _load();
+            },
+          ),
+        ],
       ),
     );
   }
@@ -339,7 +276,6 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
   }
 
   Future<void> _load() async {
-    final l = AppLocalizations.of(context);
     try {
       final res = await widget.state.api.get('/v1/cities');
       if (!mounted) return;
@@ -351,7 +287,7 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : l.errLoadCities);
+      showToast(context, e is ApiException ? e.message : 'Could not load cities');
     }
   }
 
@@ -364,26 +300,21 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
   }
 
   Future<void> _request() async {
-    final l = AppLocalizations.of(context);
     if (_cityId == null) {
-      showToast(context, l.chooseCityToast);
+      showToast(context, 'Choose a city');
       return;
     }
     setState(() => _sending = true);
     try {
-      await widget.state.api.post(
-        '/v1/me/zone/change-request',
-        body: {
-          'cityId': _cityId,
-          if (_hubs.isNotEmpty) 'hubId': asString(_hubs.first['id']),
-        },
-      );
+      await widget.state.api.post('/v1/me/zone/change-request', body: {
+        'cityId': _cityId,
+        if (_hubs.isNotEmpty) 'hubId': asString(_hubs.first['id']),
+      });
       if (!mounted) return;
-      showToast(context, l.requestSent);
+      showToast(context, 'Request sent. Support will confirm the change.');
       Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted)
-        showToast(context, e is ApiException ? e.message : l.errSendRequest);
+      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not send the request');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -391,67 +322,38 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
     final selected = _cities.where((c) => asInt(c['id']) == _cityId).toList();
     final hub = _hubs.isNotEmpty ? asString(_hubs.first['name']) : '';
 
     return DesignCanvas(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).maybePop(),
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Stack(
-                      children: const [
-                        DSvg('assets/ui/back-button.svg', x: -12, y: -8, w: 72, h: 72),
-                        DSvg('assets/ui/back-icon.svg', x: 15, y: 14, w: 20, h: 20),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    l.changeCityTitle,
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 20, fontWeight: FontWeight.w700, height: 28 / 20, color: C.ink),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Text(l.chooseCity, style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 30 / 22, color: C.ink)),
-            const SizedBox(height: 6),
-            Text(l.currentCity(city), style: const TextStyle(fontFamily: 'Inter', fontSize: 13, height: 18.2 / 13, color: C.muted)),
-            const SizedBox(height: 16),
-            if (_loading)
-              Text(l.loadingCities, style: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted))
-            else
-              for (var i = 0; i < (_cities.length > 3 ? 3 : _cities.length); i++) ...[
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    setState(() => _cityId = asInt(_cities[i]['id']));
-                    _loadHubs(asInt(_cities[i]['id']));
-                  },
-                  child: Container(
-                    width: double.infinity,
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: asInt(_cities[i]['id']) == _cityId ? C.green : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: asInt(_cities[i]['id']) == _cityId ? null : Border.all(color: C.line),
-                    ),
+      child: Stack(
+        children: [
+          const Backdrop(),
+          const BackBar(title: 'Change city or hub'),
+          const DTxt('Choose your delivery city', x: 20, y: 122, s: 22, wt: FontWeight.w700, lh: 30),
+          DTxt('Current city: $city', x: 20, y: 164, s: 13, lh: 18.2, c: C.muted),
+          if (_loading)
+            const DTxt('Loading citiesΓÇª', x: 20, y: 201, s: 13, c: C.muted)
+          else
+            for (var i = 0; i < (_cities.length > 3 ? 3 : _cities.length); i++)
+              DBox(
+                x: 20,
+                y: 201 + i * 58,
+                w: 372,
+                h: 48,
+                r: 16,
+                bg: asInt(_cities[i]['id']) == _cityId ? C.green : Colors.white,
+                border: asInt(_cities[i]['id']) == _cityId ? null : Border.all(color: C.line),
+                onTap: () {
+                  setState(() => _cityId = asInt(_cities[i]['id']));
+                  _loadHubs(asInt(_cities[i]['id']));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       asString(_cities[i]['name']),
                       style: TextStyle(
@@ -463,56 +365,55 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
-              ],
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), border: Border.all(color: C.line)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l.deliveryHub, style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, height: 21 / 15, color: C.ink)),
-                  const SizedBox(height: 10),
-                  Text(
-                    hub.isNotEmpty ? hub : l.hubToConfirm(selected.isNotEmpty ? asString(selected.first['name']) : l.thisCity),
-                    style: const TextStyle(fontFamily: 'Inter', fontSize: 20, fontWeight: FontWeight.w700, height: 28 / 20, color: C.ink),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(l.changeHubNote, style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, height: 19 / 13.5, color: C.muted)),
-                ],
               ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(color: const Color(0xFFEAF2D9), borderRadius: BorderRadius.circular(22)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l.keepZoneTitle, style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, height: 21 / 15, color: C.ink)),
-                  const SizedBox(height: 10),
-                  Text(l.keepZoneNote(city), style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, height: 19 / 13.5, color: Color(0xFF333333))),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            Btn(w: double.infinity, label: _sending ? l.sending : l.sendRequestSupport, onTap: _sending ? null : _request),
-            const SizedBox(height: 12),
-            Center(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(context).maybePop(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-                  child: Text(l.keepCurrentLocation, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, height: 20 / 14, color: C.ink)),
-                ),
-              ),
-            ),
-          ],
-        ),
+
+          DBox(x: 20, y: 400, w: 372, h: 172, r: 22, bg: Colors.white, border: Border.all(color: C.line)),
+          const DTxt('Delivery hub', x: 38, y: 421, s: 15, wt: FontWeight.w700, lh: 21),
+          DTxt(
+            hub.isNotEmpty ? hub : '${selected.isNotEmpty ? asString(selected.first['name']) : 'This city'} ┬╖ hub to be confirmed',
+            x: 38,
+            y: 456,
+            w: 340,
+            s: 20,
+            wt: FontWeight.w700,
+            lh: 28,
+            maxLines: 1,
+          ),
+          const DTxt(
+            'Changing your hub or city? Support will confirm coverage before the change takes effect.',
+            x: 38,
+            y: 495,
+            w: 300,
+            s: 13.5,
+            lh: 19,
+            c: C.muted,
+          ),
+
+          DBox(x: 20, y: 596, w: 372, h: 148, r: 22, bg: const Color(0xFFEAF2D9)),
+          const DTxt('Keep your current zone active', x: 38, y: 617, s: 15, wt: FontWeight.w700, lh: 21),
+          DTxt(
+            'Your current $city zone stays unchanged until support confirms the move.',
+            x: 38,
+            y: 650,
+            w: 330,
+            s: 13.5,
+            lh: 19,
+            c: const Color(0xFF333333),
+          ),
+
+          Btn(y: 784, label: _sending ? 'SENDINGΓÇª' : 'SEND REQUEST TO SUPPORT', onTap: _sending ? null : _request),
+          DTxt(
+            'Keep my current location',
+            x: 20,
+            y: 860,
+            w: 372,
+            s: 14,
+            wt: FontWeight.w700,
+            lh: 20,
+            align: TextAlign.center,
+            onTap: () => Navigator.of(context).maybePop(),
+          ),
+        ],
       ),
     );
   }

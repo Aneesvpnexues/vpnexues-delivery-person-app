@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import 'bank_screen.dart';
 
@@ -81,17 +80,16 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
   }
 
   Future<void> _transfer() async {
-    final l = AppLocalizations.of(context);
     if (!_hasPrimaryAccount) {
-      setState(() => _error = l.errAddPrimary);
+      setState(() => _error = 'Please add and verify a primary payout account first.');
       return;
     }
     if (_amountRupees < 100) {
-      setState(() => _error = l.errMinInstant);
+      setState(() => _error = 'Minimum instant payout amount is Γé╣100.');
       return;
     }
     if (_amountRupees > _balanceRupees) {
-      setState(() => _error = l.errOverBalance);
+      setState(() => _error = 'Amount cannot be higher than your available balance.');
       return;
     }
     setState(() { _busy = true; _error = null; });
@@ -103,11 +101,11 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l.payoutSubmitted)),
+        const SnackBar(content: Text('Payout request submitted successfully.')),
       );
       Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) setState(() => _error = e is ApiException ? e.message : l.errSubmitPayout);
+      if (mounted) setState(() => _error = e is ApiException ? e.message : 'Could not submit the payout. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -116,13 +114,12 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final nextPayout = DateTime.now().add(Duration(
       days: (DateTime.monday - DateTime.now().weekday + 7) % 7 == 0
           ? 7
           : (DateTime.monday - DateTime.now().weekday + 7) % 7,
     ));
-    final dateLabel = MaterialLocalizations.of(context).formatMediumDate(nextPayout);
+    final dateLabel = DateFormatForPayout.short(nextPayout);
 
     return Scaffold(
       backgroundColor: _pale,
@@ -147,7 +144,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                         child: Transform.rotate(
                           angle: -.55,
                           child: Icon(Icons.eco_rounded, size: 120,
-                              color: const Color(0xFFB9D69B).withOpacity(.18)),
+                              color: const Color(0xFFB9D69B).withValues(alpha: .18)),
                         ),
                       ),
                       Padding(
@@ -172,21 +169,19 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 17),
-                                  Expanded(
-                                    child: Text(l.bankPayoutTitle,
-                                      style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: _ink)),
-                                  ),
+                                  const Text('Bank payout',
+                                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: _ink)),
                                 ],
                               ),
                             ),
                             const SizedBox(height: 10),
-                            _balanceCard(dateLabel, l),
+                            _balanceCard(dateLabel),
                             const SizedBox(height: 14),
                             _payoutChoice(
                               selected: !_instant,
-                              title: l.weeklyPayout,
-                              subtitle: l.weeklyPayoutSub(l.weekdayMonday),
-                              badge: l.freeBadge,
+                              title: 'Weekly payout',
+                              subtitle: 'Free ┬╖ lands Monday by 6 PM',
+                              badge: 'ΓùÅ  Free',
                               badgeColor: const Color(0xFFDDF1E7),
                               badgeText: _green,
                               onTap: () => setState(() { _instant = false; _error = null; }),
@@ -194,26 +189,26 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                             const SizedBox(height: 13),
                             _payoutChoice(
                               selected: _instant,
-                              title: l.instantPayout,
-                              subtitle: l.instantPayoutSub,
-                              badge: l.instantFeeBadge,
+                              title: 'Instant payout',
+                              subtitle: 'Within 30 min ┬╖ min Γé╣100',
+                              badge: 'ΓùÅ  Γé╣10 fee',
                               badgeColor: const Color(0xFFFFF0C9),
                               badgeText: const Color(0xFF8B6412),
                               onTap: () => setState(() { _instant = true; _error = null; }),
                             ),
                             const SizedBox(height: 17),
-                            _amountCard(l),
+                            _amountCard(),
                             const SizedBox(height: 17),
-                            _accountCard(l),
+                            _accountCard(),
                             const SizedBox(height: 17),
-                            _summaryRow(l.summaryAmount, '${l.rupee}${_amountRupees.toStringAsFixed(2)}'),
+                            _summaryRow('Amount', 'Γé╣${_amountRupees.toStringAsFixed(2)}'),
                             const SizedBox(height: 9),
                             _summaryRow(
-                              _instant ? l.instantFeeFromBalance : l.payoutFee,
-                              _instant ? '${l.rupee}${_feeRupees.toStringAsFixed(2)}' : '${l.rupee}0.00',
+                              _instant ? 'Instant fee (from balance)' : 'Payout fee',
+                              _instant ? 'Γé╣${_feeRupees.toStringAsFixed(2)}' : 'Γé╣0.00',
                             ),
                             const SizedBox(height: 9),
-                            _summaryRow(l.youReceive, '${l.rupee}${_receiveRupees.toStringAsFixed(2)}', emphasize: true),
+                            _summaryRow('You receive', 'Γé╣${_receiveRupees.toStringAsFixed(2)}', emphasize: true),
                             if (_error != null) ...[
                               const SizedBox(height: 7),
                               Text(_error!, maxLines: 2,
@@ -229,28 +224,20 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                   disabledBackgroundColor: const Color(0xFF9EB8AA),
                                   foregroundColor: Colors.white,
                                   elevation: 7,
-                                  shadowColor: _green.withOpacity(.20),
+                                  shadowColor: _green.withValues(alpha: .20),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
                                 ),
                                 child: _busy
                                   ? const SizedBox(width: 21, height: 21,
                                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                  : FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        _instant
-                                            ? l.transferNow('${l.rupee}$_amountRupees')
-                                            : l.weeklyPayoutSelected,
-                                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                                      ),
-                                    ),
+                                  : Text(_instant ? 'TRANSFER Γé╣$_amountRupees NOW' : 'WEEKLY PAYOUT SELECTED',
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
                               ),
                             ),
                             const SizedBox(height: 9),
-                            Text(l.payoutFootnote,
+                            const Text('Payouts go only to your verified primary account.',
                               textAlign: TextAlign.center,
-                              maxLines: 2,
-                              style: const TextStyle(fontSize: 11, color: _muted)),
+                              style: TextStyle(fontSize: 11, color: _muted)),
                             const SizedBox(height: 7),
                           ],
                         ),
@@ -266,7 +253,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
     );
   }
 
-  Widget _balanceCard(String dateLabel, AppLocalizations l) => Container(
+  Widget _balanceCard(String dateLabel) => Container(
     height: 108,
     width: double.infinity,
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -279,7 +266,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       ),
       boxShadow: [
         BoxShadow(
-          color: _green.withOpacity(.14),
+          color: _green.withValues(alpha: .14),
           blurRadius: 16,
           offset: const Offset(0, 7),
         ),
@@ -292,9 +279,11 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
-            l.availableToWithdrawLabel,
+          const Text(
+            'Available to withdraw',
             textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Color(0xFFD7E9DD),
               fontSize: 11,
@@ -304,8 +293,10 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${l.rupee}${_balanceRupees.toStringAsFixed(2)}',
+            'Γé╣${_balanceRupees.toStringAsFixed(2)}',
             textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 29,
@@ -315,8 +306,10 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            l.autoPayoutDate('${l.weekdayMonday}, $dateLabel'),
+            'Auto-payout Mon, $dateLabel',
             textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Color(0xFFD7E9DD),
               fontSize: 10,
@@ -374,7 +367,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
     ),
   );
 
-  Widget _amountCard(AppLocalizations l) => Container(
+  Widget _amountCard() => Container(
     height: 126,
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
     decoration: BoxDecoration(
@@ -386,9 +379,9 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l.amountLabel,
-          style: const TextStyle(
+        const Text(
+          'Amount',
+          style: TextStyle(
             color: _ink,
             fontSize: 13,
             height: 1.0,
@@ -399,8 +392,8 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           height: 39,
           child: Row(
             children: [
-              Text(
-                l.rupee,
+              const Text(
+                'Γé╣',
                 style: TextStyle(
                   fontSize: 25,
                   height: 1.0,
@@ -441,19 +434,19 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           height: 34,
           child: Row(
             children: [
-              Expanded(child: _quickAmount('${l.rupee}500', 500)),
+              Expanded(child: _quickAmount('Γé╣500', 500)),
               const SizedBox(width: 5),
-              Expanded(child: _quickAmount('${l.rupee}1,000', 1000)),
+              Expanded(child: _quickAmount('Γé╣1,000', 1000)),
               const SizedBox(width: 5),
-              Expanded(child: _quickAmount('${l.rupee}2,000', 2000)),
+              Expanded(child: _quickAmount('Γé╣2,000', 2000)),
               const SizedBox(width: 5),
               Expanded(
                 child: ActionChip(
                   visualDensity: VisualDensity.compact,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: Text(
-                    l.allAmount,
-                    style: const TextStyle(
+                  label: const Text(
+                    'All',
+                    style: TextStyle(
                       color: _ink,
                       fontWeight: FontWeight.w700,
                       fontSize: 11,
@@ -487,7 +480,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
     padding: EdgeInsets.zero,
   );
 
-  Widget _accountCard(AppLocalizations l) => Material(
+  Widget _accountCard() => Material(
     color: Colors.white,
     borderRadius: BorderRadius.circular(25),
     child: InkWell(
@@ -508,16 +501,16 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_loadingMethods ? l.checkingPayoutAccount : _hasPrimaryAccount ? l.primaryPayoutAccount : l.noPayoutAccount,
+                Text(_loadingMethods ? 'Checking payout account' : _hasPrimaryAccount ? 'Primary payout account' : 'No payout account yet',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: _ink, fontSize: 13, height: 1.1, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 2),
-                Text(_hasPrimaryAccount ? l.savedAccountDetails : l.addOneToGetPaid,
+                Text(_hasPrimaryAccount ? 'Your saved account details' : 'Add one to get paid',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.1)),
               ],
             )),
-            Text(_hasPrimaryAccount ? l.viewBtn : l.addBtn,
+            Text(_hasPrimaryAccount ? 'View' : 'Add',
               style: const TextStyle(color: _green, fontSize: 14, fontWeight: FontWeight.w800)),
           ]),
         ),
@@ -534,4 +527,11 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
         fontSize: 13.5, fontWeight: FontWeight.w800)),
     ],
   );
+}
+
+class DateFormatForPayout {
+  static String short(DateTime date) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${date.day} ${months[date.month - 1]}';
+  }
 }

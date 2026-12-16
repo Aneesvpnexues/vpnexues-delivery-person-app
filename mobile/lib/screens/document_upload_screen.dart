@@ -5,8 +5,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
-import '../core/labels.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -70,45 +68,40 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       builder: (sheetContext) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: Builder(builder: (context) {
-            final l = AppLocalizations.of(sheetContext);
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: C.line,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: C.line,
+                  borderRadius: BorderRadius.circular(4),
                 ),
-                const SizedBox(height: 18),
-                Text(
-                  l.chooseHowToAdd,
-                  maxLines: 2,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: C.ink,
-                  ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Choose how to add your document',
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: C.ink,
                 ),
-                const SizedBox(height: 12),
-                ListTile(
-                  leading: const Icon(LucideIcons.camera),
-                  title: Text(l.takePhoto),
-                  onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
-                ),
-                ListTile(
-                  leading: const Icon(LucideIcons.image),
-                  title: Text(l.chooseFromGallery),
-                  onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
-                ),
-              ],
-            );
-          }),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(LucideIcons.camera),
+                title: const Text('Take photo'),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(LucideIcons.image),
+                title: const Text('Choose from gallery'),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -125,7 +118,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty || !mounted) {
-        setState(() => _error = AppLocalizations.of(context).errImageEmpty);
+        setState(() => _error = 'The selected image is empty. Please try again.');
         return;
       }
       setState(() {
@@ -134,7 +127,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
         _error = null;
       });
     } catch (_) {
-      if (mounted) setState(() => _error = AppLocalizations.of(context).errPickerFailed);
+      if (mounted) setState(() => _error = 'Could not open the camera or gallery. Please try again.');
     }
   }
 
@@ -158,13 +151,12 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   }
 
   void _save() {
-    final l = AppLocalizations.of(context);
     if (_bytes == null || _bytes!.isEmpty) {
-      setState(() => _error = l.errChoosePhotoFirst);
+      setState(() => _error = 'Choose a photo of the document first');
       return;
     }
     if (_needsConsent && !_consent) {
-      setState(() => _error = l.errConsentRequired);
+      setState(() => _error = 'Consent is required for e-KYC');
       return;
     }
 
@@ -182,7 +174,6 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final existing = widget.state.getLocalDocument(widget.type) ?? widget.existing;
     final hasImage = _bytes != null && _bytes!.isNotEmpty;
 
@@ -190,11 +181,11 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       child: Stack(
         children: [
           const Backdrop(),
-          BackBar(title: docText(l, widget.type)),
+          BackBar(title: docLabel(widget.type)),
           DTxt(
             existing == null
-                ? l.uploadClearPhoto
-                : l.documentSelectedReplace,
+                ? 'Upload a clear photo of the original.'
+                : 'Document selected. You can replace it with a new photo.',
             x: 20,
             y: 104,
             w: 372,
@@ -202,7 +193,6 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             wt: FontWeight.w500,
             lh: 19,
             c: C.muted,
-            maxLines: 2,
           ),
           DBox(
             x: 20,
@@ -233,7 +223,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          _fileName ?? l.selectedDocument,
+                          _fileName ?? 'Selected document',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 11,
@@ -248,9 +240,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                       children: [
                         Icon(LucideIcons.camera, size: 30, color: C.muted),
                         const SizedBox(height: 8),
-                        Text(
-                          l.choosePhoto,
-                          style: const TextStyle(
+                        const Text(
+                          'Choose photo',
+                          style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
@@ -258,9 +250,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          l.photoFormats,
-                          style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                        const Text(
+                          'JPG or PNG · up to 10 MB',
+                          style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                         ),
                       ],
                     ),
@@ -278,16 +270,13 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _pick,
                     icon: const Icon(LucideIcons.image, size: 17),
-                    label: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(hasImage ? l.replacePhoto : l.takePhotoGallery, maxLines: 1),
-                    ),
+                    label: Text(hasImage ? 'Replace photo' : 'Take photo / Gallery'),
                   ),
                 ),
                 if (hasImage) ...[
                   const SizedBox(width: 8),
                   IconButton(
-                    tooltip: l.removeSelectedPhoto,
+                    tooltip: 'Remove selected photo',
                     onPressed: _busy ? null : _removePhoto,
                     icon: const Icon(LucideIcons.trash2, color: C.danger),
                   ),
@@ -302,9 +291,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  l.documentNumberOptional,
-                  style: const TextStyle(
+                const Text(
+                  'Document number (optional)',
+                  style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -321,7 +310,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                     color: C.ink,
                   ),
                   decoration: InputDecoration(
-                    hintText: l.last4Hint,
+                    hintText: 'Only the last 4 digits will be shown',
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,
@@ -346,7 +335,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               ],
             ),
           ),
-          DTxt(l.expiryDateOptional, x: 20, y: 477, s: 13, wt: FontWeight.w600, lh: 18.2, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const DTxt('Expiry date (optional)', x: 20, y: 477, s: 13, wt: FontWeight.w600, lh: 18.2),
           DBox(
             x: 20,
             y: 502,
@@ -362,7 +351,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      _validUntil == null ? l.selectDate : dateOnly(_validUntil),
+                      _validUntil == null ? 'Select date' : dateOnly(_validUntil),
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 16,
@@ -401,11 +390,10 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                       child: _consent ? const Icon(LucideIcons.check, size: 15, color: Colors.white) : null,
                     ),
                     const SizedBox(width: 12),
-                    Expanded(
+                    const Expanded(
                       child: Text(
-                        l.ekycConsent,
-                        maxLines: 2,
-                        style: const TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w500, color: C.muted, height: 18 / 12.5),
+                        'I consent to e-KYC verification of this document',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w500, color: C.muted, height: 18 / 12.5),
                       ),
                     ),
                   ],
@@ -413,10 +401,10 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               ),
             ),
           if (_error != null)
-            DTxt(_error!, x: 20, y: _needsConsent ? 642 : 585, w: 372, s: 12.5, wt: FontWeight.w600, lh: 18, c: C.danger, maxLines: 2, overflow: TextOverflow.ellipsis),
+            DTxt(_error!, x: 20, y: _needsConsent ? 642 : 585, w: 372, s: 12.5, wt: FontWeight.w600, lh: 18, c: C.danger),
           Btn(
             y: 782,
-            label: _busy ? l.savingEllipsis : l.saveDocumentBtn,
+            label: _busy ? 'SAVING…' : 'SAVE DOCUMENT',
             onTap: _busy || !hasImage ? null : _save,
           ),
         ],

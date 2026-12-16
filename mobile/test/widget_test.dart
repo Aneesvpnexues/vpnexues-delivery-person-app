@@ -40,7 +40,7 @@ void main() {
     ));
 
     expect(find.text('Welcome back.'), findsOneWidget);
-    expect(find.text('LOG IN'), findsOneWidget);
+    expect(find.text('SEND CODE'), findsOneWidget);
     expect(find.text('Mobile number'), findsOneWidget);
   });
 }

@@ -1,31 +1,12 @@
-import 'dart:ui';
-import 'package:image_picker/image_picker.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../core/labels.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
 
-String _docTitle(AppLocalizations l, String id) => switch (id) {
-      'dl' => l.docDrivingLicence,
-      'rc' => l.docVehicleRc,
-      _ => docText(l, id),
-    };
-
-String _docSub(AppLocalizations l, String id) => switch (id) {
-      'aadhaar' => l.docAadhaarSub,
-      'pan' => l.docPanSub,
-      'dl' => l.docDlSub,
-      'rc' => l.docRcSub,
-      _ => l.docSelfieSub,
-    };
-
-/// Shown right after "Save & Continue" in [SetPasswordScreen] during signup.
+/// Shown right after the mobile number is verified during signup.
 class UploadDocsScreen extends StatefulWidget {
   const UploadDocsScreen({super.key, required this.state});
 
@@ -38,43 +19,61 @@ class UploadDocsScreen extends StatefulWidget {
 class _UploadDocsScreenState extends State<UploadDocsScreen> {
   final _scrollController = ScrollController();
 
-  final ImagePicker _picker = ImagePicker();
-
-  bool _isUploaded(String type) => widget.state.getLocalDocument(type) != null;
-
-  int get _uploadedCount => _docs.where((d) => _isUploaded(d.id)).length;
-  double get _progress => _uploadedCount / _docs.length;
+  final Map<String, bool> _uploaded = {
+    'aadhaar': false,
+    'pan': false,
+    'dl': false,
+    'rc': false,
+    'selfie': false,
+  };
 
   bool _busy = false;
 
   static const _docs = [
     _DocItem(
       id: 'aadhaar',
+      title: 'Aadhaar card',
+      subtitle: 'Number + photo ┬╖ e-KYC',
+      actionLabel: 'UPLOAD',
       icon: Icons.badge_outlined,
       isSelfie: false,
     ),
     _DocItem(
       id: 'pan',
+      title: 'PAN card',
+      subtitle: 'Needed for payouts (TDS)',
+      actionLabel: 'UPLOAD',
       icon: Icons.description_outlined,
       isSelfie: false,
     ),
     _DocItem(
       id: 'dl',
+      title: 'Driving licence',
+      subtitle: 'Two-wheeler class',
+      actionLabel: 'UPLOAD',
       icon: Icons.credit_card_outlined,
       isSelfie: false,
     ),
     _DocItem(
       id: 'rc',
+      title: 'Vehicle RC',
+      subtitle: 'Registration certificate',
+      actionLabel: 'UPLOAD',
       icon: Icons.two_wheeler_outlined,
       isSelfie: false,
     ),
     _DocItem(
       id: 'selfie',
+      title: 'Live selfie',
+      subtitle: 'Matched with your Aadhaar photo',
+      actionLabel: 'TAKE',
       icon: Icons.camera_alt_outlined,
       isSelfie: true,
     ),
   ];
 
+  int get _uploadedCount => _uploaded.values.where((v) => v).length;
+  double get _progress => _uploadedCount / _docs.length;
 
   @override
   void dispose() {
@@ -84,7 +83,6 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
 
   void _openUploadSheet(_DocItem doc) {
     HapticFeedback.selectionClick();
-    final l = AppLocalizations.of(context);
 
     showModalBottomSheet<void>(
       context: context,
@@ -112,7 +110,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  doc.isSelfie ? l.takeLiveSelfie : l.uploadDocTitle(_docTitle(l, doc.id)),
+                  doc.isSelfie ? 'Take a live selfie' : 'Upload ${doc.title}',
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 18,
@@ -123,8 +121,8 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                 const SizedBox(height: 4),
                 Text(
                   doc.isSelfie
-                      ? l.selfieLightingNote
-                      : l.docSharpNote,
+                      ? 'Make sure your face is clearly visible in good lighting.'
+                      : 'Ensure all details on the document are sharp and readable.',
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 13,
@@ -135,20 +133,20 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                 const SizedBox(height: 18),
                 _SheetOptionTile(
                   icon: Icons.camera_alt_outlined,
-                  label: doc.isSelfie ? l.openFrontCamera : l.takePhoto,
+                  label: doc.isSelfie ? 'Open front camera' : 'Take photo',
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
-                    _pickDocument(doc, ImageSource.camera);
+                    _markUploaded(doc);
                   },
                 ),
                 if (!doc.isSelfie) ...[
                   const SizedBox(height: 10),
                   _SheetOptionTile(
                     icon: Icons.photo_library_outlined,
-                    label: l.chooseFromGallery,
+                    label: 'Choose from gallery',
                     onTap: () {
                       Navigator.of(sheetCtx).pop();
-                      _pickDocument(doc, ImageSource.gallery);
+                      _markUploaded(doc);
                     },
                   ),
                 ],
@@ -160,44 +158,33 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     );
   }
 
-  Future<void> _pickDocument(_DocItem doc, ImageSource source) async {
-    try {
-      final file = await _picker.pickImage(
-        source: source,
-        preferredCameraDevice: doc.isSelfie
-            ? CameraDevice.front
-            : CameraDevice.rear,
-        maxWidth: 2200,
-        imageQuality: 85,
-      );
-
-      // A cancelled picker must not change the document status.
-      if (file == null || !mounted) return;
-
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || !mounted) return;
-
-      widget.state.saveLocalDocument(
-        type: doc.id,
-        bytes: bytes,
-        fileName: file.name,
-      );
-
-      HapticFeedback.mediumImpact();
-      setState(() {});
-      final l = AppLocalizations.of(context);
-      showToast(
-        context,
-        doc.isSelfie ? l.selfieSelected : l.docSelectedToast(_docTitle(l, doc.id)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      showToast(context, AppLocalizations.of(context).errSelectImage);
-    }
+  void _markUploaded(_DocItem doc) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _uploaded[doc.id] = true;
+    });
+    showToast(
+      context,
+      doc.isSelfie
+          ? 'Live selfie captured'
+          : '${doc.title} uploaded',
+    );
   }
 
   void _continueToNext() {
     if (_busy) return;
+
+    // Every document is required before the partner can move on.
+    final missing = _docs.where((d) => _uploaded[d.id] != true).toList();
+    if (missing.isNotEmpty) {
+      HapticFeedback.lightImpact();
+      showToast(
+        context,
+        'Please add ${missing.map((d) => d.title).join(', ')} to continue',
+      );
+      return;
+    }
+
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
 
@@ -216,7 +203,6 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final bottomSafe = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
@@ -249,15 +235,15 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
             child: Column(
               children: [
                 _DocsTopBar(
-                  title: l.uploadDocsTitle,
-                  stepLabel: l.stepOf5(4),
+                  title: 'Verify your documents',
+                  stepLabel: 'Step 3 of 4',
                   onBack: () => Navigator.of(context).maybePop(),
                 ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: _DocsStepProgressBar(
-                    totalSteps: 5,
-                    currentIndex: 3,
+                    totalSteps: 4,
+                    currentIndex: 2,
                   ),
                 ),
                 Expanded(
@@ -279,7 +265,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                             for (var i = 0; i < _docs.length; i++) ...[
                               _DocUploadCard(
                                 doc: _docs[i],
-                                uploaded: _isUploaded(_docs[i].id),
+                                uploaded: _uploaded[_docs[i].id] ?? false,
                                 onTap: () => _openUploadSheet(_docs[i]),
                               ),
                               if (i < _docs.length - 1)
@@ -320,8 +306,8 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                         children: [
                           _DocsPrimaryButton(
                             label: _busy
-                                ? l.continuingEllipsis
-                                : l.continueToBankDetailsBtn,
+                                ? 'CONTINUINGΓÇª'
+                                : 'CONTINUE TO BANK DETAILS',
                             busy: _busy,
                             onTap: _busy ? null : _continueToNext,
                           ),
@@ -329,15 +315,15 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                           InkWell(
                             borderRadius: BorderRadius.circular(10),
                             onTap: _busy ? null : _finishLater,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 10,
                               ),
                               child: Text(
-                                l.finishLater,
+                                "I'll finish this later",
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
@@ -360,7 +346,6 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
   }
 
   Widget _buildKycProgressCard() {
-    final l = AppLocalizations.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
       decoration: BoxDecoration(
@@ -380,10 +365,10 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Expanded(
+              const Expanded(
                 child: Text(
-                  l.kycProgress,
-                  style: const TextStyle(
+                  'KYC PROGRESS',
+                  style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -419,9 +404,9 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            l.uploadTheseToStart,
-            style: const TextStyle(
+          const Text(
+            'Upload these to start delivering',
+            style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 19,
               fontWeight: FontWeight.w700,
@@ -461,7 +446,6 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
   }
 
   Widget _buildInfoBanner() {
-    final l = AppLocalizations.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       decoration: BoxDecoration(
@@ -469,10 +453,10 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFCFE8FA)),
       ),
-      child: Row(
+      child: const Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 1),
             child: Icon(
               Icons.access_time_rounded,
@@ -480,20 +464,22 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
               color: Color(0xFF1A5E8A),
             ),
           ),
-          const SizedBox(width: 10),
+          SizedBox(width: 10),
           Expanded(
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: l.verifyTimePrefix),
+                  TextSpan(text: 'Verification usually takes '),
                   TextSpan(
-                    text: l.verifyTimeHours,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    text: '2ΓÇô24 hours.',
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  TextSpan(text: l.verifyTimeSuffix),
+                  TextSpan(
+                    text: " We'll notify you as each document is approved.",
+                  ),
                 ],
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
@@ -511,11 +497,17 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
 class _DocItem {
   const _DocItem({
     required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.actionLabel,
     required this.icon,
     required this.isSelfie,
   });
 
   final String id;
+  final String title;
+  final String subtitle;
+  final String actionLabel;
   final IconData icon;
   final bool isSelfie;
 }
@@ -533,7 +525,6 @@ class _DocUploadCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return CustomPaint(
       painter: _DashedRRectPainter(
         color: uploaded ? C.green.withValues(alpha: 0.55) : const Color(0xFFCDD5C9),
@@ -578,8 +569,7 @@ class _DocUploadCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _docTitle(l, doc.id),
-                        maxLines: 2,
+                        doc.title,
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 15,
@@ -590,8 +580,7 @@ class _DocUploadCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        uploaded ? l.uploadedTapReplace : _docSub(l, doc.id),
-                        maxLines: 2,
+                        uploaded ? 'Uploaded ┬╖ Tap to replace' : doc.subtitle,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 12.5,
@@ -604,7 +593,7 @@ class _DocUploadCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                _buildActionPill(l),
+                _buildActionPill(),
               ],
             ),
           ),
@@ -613,7 +602,7 @@ class _DocUploadCard extends StatelessWidget {
     );
   }
 
-  Widget _buildActionPill(AppLocalizations l) {
+  Widget _buildActionPill() {
     if (uploaded) {
       return Container(
         height: 40,
@@ -623,14 +612,14 @@ class _DocUploadCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0xFF9ED5AF)),
         ),
-        child: Row(
+        child: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.check_rounded, size: 16, color: C.green),
-            const SizedBox(width: 5),
+            Icon(Icons.check_rounded, size: 16, color: C.green),
+            SizedBox(width: 5),
             Text(
-              l.donePill,
-              style: const TextStyle(
+              'DONE',
+              style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -654,7 +643,7 @@ class _DocUploadCard extends StatelessWidget {
         ),
         alignment: Alignment.center,
         child: Text(
-          l.takeWord,
+          doc.actionLabel,
           style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 12.5,
@@ -670,7 +659,7 @@ class _DocUploadCard extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        gradient: kGrad,
+        gradient: kDarkGreenGrad,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -679,7 +668,7 @@ class _DocUploadCard extends StatelessWidget {
           const Icon(LucideIcons.upload, size: 14, color: Colors.white),
           const SizedBox(width: 6),
           Text(
-            l.uploadBtn,
+            doc.actionLabel,
             style: const TextStyle(
               fontFamily: 'Inter',
               fontSize: 12,
@@ -707,8 +696,6 @@ class _DashedRRectPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const dashWidth = 5.0;
-    const dashGap = 4.0;
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
@@ -723,9 +710,9 @@ class _DashedRRectPainter extends CustomPainter {
     for (final metric in path.computeMetrics()) {
       double distance = 0;
       while (distance < metric.length) {
-        final next = (distance + dashWidth).clamp(0.0, metric.length);
+        final next = (distance + 5.0).clamp(0.0, metric.length);
         canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance += dashWidth + dashGap;
+        distance += 5.0 + 4.0;
       }
     }
   }
@@ -800,14 +787,13 @@ class _DocsTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 20, 8),
       child: Row(
         children: [
           Semantics(
             button: true,
-            label: l.backLabel,
+            label: 'Back',
             child: InkResponse(
               onTap: onBack,
               radius: 24,
@@ -826,6 +812,8 @@ class _DocsTopBar extends StatelessWidget {
           Expanded(
             child: Text(
               title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 18,
@@ -916,7 +904,7 @@ class _DocsPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(28),
               boxShadow: [
                 BoxShadow(

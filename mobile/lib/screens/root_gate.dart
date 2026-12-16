@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
@@ -38,15 +37,48 @@ class _RootGateState extends State<RootGate> {
   Widget build(BuildContext context) {
     final state = widget.state;
 
-    // Authenticated user goes straight to HomeShell. Everyone else sees the
-    // welcome splash immediately: the boot check runs in the background, so
-    // login is never blocked by loading or API-connect errors.
+    // While restoring a saved session, show a branded loading screen so
+    // logged-in users don't see the login screen flash on restart.
+    if (state.booting) {
+      return const _BootSplash();
+    }
+
     if (state.loggedIn) {
       return HomeShell(state: state);
     }
 
     // Unauthenticated user sees welcome screen.
     return SplashScreen(state: state);
+  }
+}
+
+class _BootSplash extends StatelessWidget {
+  const _BootSplash();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Colors.white,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 72,
+              height: 72,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Logo(x: 0, y: 0, s: 72),
+                ],
+              ),
+            ),
+            SizedBox(height: 20),
+            CircularProgressIndicator(color: C.green, strokeWidth: 2.6),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -60,7 +92,6 @@ class SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final bottomSafe = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
@@ -154,8 +185,10 @@ class SplashScreen extends StatelessWidget {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            AppLocalizations.of(context).brandName,
+                                          const Text(
+                                            'VP NEXUES',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontFamily: 'Inter',
                                               fontSize: 30,
@@ -175,9 +208,9 @@ class SplashScreen extends StatelessWidget {
                                               borderRadius:
                                                   BorderRadius.circular(12),
                                             ),
-                                            child: Text(
-                                              l.splashBrandTag,
-                                              style: const TextStyle(
+                                            child: const Text(
+                                              'Delivery partner app',
+                                              style: TextStyle(
                                                 fontFamily: 'Inter',
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.w700,
@@ -208,16 +241,16 @@ class SplashScreen extends StatelessWidget {
                                 const Spacer(flex: 2),
 
                                 // Headline & subtitle
-                                GradientText(
-                                  l.splashHeadline,
-                                  style: const TextStyle(
+                                const GradientText(
+                                  'Fresh Deliveries',
+                                  style: TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 46,
                                     fontWeight: FontWeight.w700,
-                                    height: 1.2,
+                                    height: 1.04,
                                     letterSpacing: -1,
                                   ),
-                                  gradient: const LinearGradient(
+                                  gradient: LinearGradient(
                                     colors: [
                                       Color(0xFF247947),
                                       Color(0xFFE9D231),
@@ -225,9 +258,9 @@ class SplashScreen extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 10),
-                                Text(
-                                  l.splashTitle,
-                                  style: const TextStyle(
+                                const Text(
+                                  'Delivery Partner App',
+                                  style: TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 22,
                                     fontWeight: FontWeight.w700,
@@ -241,7 +274,7 @@ class SplashScreen extends StatelessWidget {
                                 // Bottom CTA
                                 ...[
                                   _SplashPrimaryButton(
-                                    label: l.getStartedBtn,
+                                    label: 'GET STARTED',
                                     backgroundColor: C.yellow,
                                     foregroundColor: C.green,
                                     onTap: state == null
@@ -260,7 +293,7 @@ class SplashScreen extends StatelessWidget {
                                   const SizedBox(height: 12),
                                   Semantics(
                                     button: true,
-                                    label: l.alreadyHaveAccountSemantics,
+                                    label: 'I already have an account',
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(14),
                                       onTap: state == null
@@ -275,24 +308,18 @@ class SplashScreen extends StatelessWidget {
                                                 ),
                                               );
                                             },
-                                      child: SizedBox(
+                                      child: const SizedBox(
                                         height: 48,
                                         child: Center(
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                                            child: FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Text(
-                                                l.alreadyHaveAccountBtn,
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.4,
-                                                  color: C.green,
-                                                ),
-                                              ),
+                                          child: Text(
+                                            'I ALREADY HAVE AN ACCOUNT',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.4,
+                                              color: C.green,
                                             ),
                                           ),
                                         ),
@@ -382,24 +409,130 @@ class _SplashPrimaryButton extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(18),
             child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.6,
-                      color: foregroundColor,
-                    ),
-                  ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                  color: foregroundColor,
                 ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fixed-canvas splash design retained from origin/anees. The responsive
+/// [SplashScreen] above is the active implementation; this alternate keeps
+/// the original absolute-position artwork/branding and loading state intact.
+class DesignCanvasSplash extends StatelessWidget {
+  const DesignCanvasSplash({
+    super.key,
+    this.state,
+    this.loading = false,
+  });
+
+  final AppState? state;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: DesignCanvas(
+        child: Stack(
+          children: [
+            const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
+            const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
+            const DSvg('assets/leaf-deco.svg', x: 358, y: 90, w: 60, h: 90),
+            const CornerLeaves(),
+            const Logo(x: 48, y: 56, s: 68),
+            Positioned(
+              left: 134,
+              top: 56,
+              width: 262,
+              height: 68,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'VPNEXUES',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 30, fontWeight: FontWeight.w700, height: 1.15, color: C.green),
+                      ),
+                      const SizedBox(height: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                        decoration: BoxDecoration(color: const Color(0xFFFFCD24), borderRadius: BorderRadius.circular(12)),
+                        child: const Text(
+                          'Delivery partner app',
+                          style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, height: 1.2, color: Color(0xFF3A3E34)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const DSvg('assets/illustration-scooter.svg', x: 105, y: 234, w: 200, h: 232),
+            Positioned(
+              left: 47.7,
+              top: 540,
+              width: 244,
+              child: const GradientText(
+                'Fresh Deliveries',
+                style: TextStyle(fontFamily: 'Inter', fontSize: 50, fontWeight: FontWeight.w700, height: 1, letterSpacing: -1),
+                gradient: LinearGradient(colors: [Color(0xFF247947), Color(0xFFE9D231)]),
+              ),
+            ),
+            const DTxt('Delivery Partner App', x: 47.7, y: 653, w: 260, s: 24, wt: FontWeight.w700, lh: 36, c: C.inkSoft),
+            if (loading)
+              const Positioned(
+                left: 186,
+                top: 720,
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: CircularProgressIndicator(strokeWidth: 2.6, color: C.green),
+                ),
+              )
+            else ...[
+              PrimaryButton(
+                y: 735,
+                label: 'GET STARTED',
+                bg: C.yellow,
+                color: C.green,
+                onTap: state == null
+                    ? null
+                    : () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => SignupScreen(state: state!)),
+                        ),
+              ),
+              DTxt(
+                'I ALREADY HAVE AN ACCOUNT',
+                x: 30,
+                y: 821.5,
+                w: 352,
+                s: 14,
+                wt: FontWeight.w700,
+                lh: 21,
+                c: C.green,
+                align: TextAlign.center,
+                onTap: state == null
+                    ? null
+                    : () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => LoginScreen(state: state!)),
+                        ),
+              ),
+            ],
+          ],
         ),
       ),
     );
