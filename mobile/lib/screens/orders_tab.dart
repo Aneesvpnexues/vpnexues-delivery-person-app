@@ -151,10 +151,12 @@ class _OrdersTabState extends State<OrdersTab> {
       await _load();
     } catch (e) {
       if (mounted) {
-        if (e is ApiException && e.status == 403) {
+        if (e is ApiException && e.status == 404) {
+          final code = e.code.isEmpty ? '' : ', ${e.code}';
           showToast(
             context,
-            'Demo order is not available (HTTP 403). Your account/server is not configured for trial demo orders. Ask backend to allow demo orders for this environment/account.',
+            'Demo order is unavailable (HTTP 404$code): ${e.message}. '
+            'Trial mode may be disabled for this environment.',
           );
         } else {
           final msg = e is ApiException ? e.message : 'Could not create a demo order';
