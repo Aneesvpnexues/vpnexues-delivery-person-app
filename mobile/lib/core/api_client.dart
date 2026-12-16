@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -23,21 +23,27 @@ class ApiClient {
     SharedPreferences prefs, {
     TokenVault? vault,
     http.Client? httpClient,
-  })  : _prefs = prefs,
-        _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
-        _http = httpClient ?? http.Client();
+  }) : _prefs = prefs,
+       _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
+       _http = httpClient ?? http.Client();
 
-  /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:8080`.
-  /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
+  /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
+  /// Defaults: `10.0.2.2` (Android emulator â†’ host machine), `localhost` (web/desktop).
+  /// Central backend (Spring Boot). App paths are `/v1/...`, so base is host + `/api`.
+  /// For local backend use --dart-define=API_BASE_URL=http://10.0.2.2:8080/api (Android emulator).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
-  static const Duration _defaultTimeout = Duration(seconds: 25);
-  static const Duration _authTimeout = Duration(seconds: 15);
+  static const String _kApiBaseUrlOverride = 'vpnexues.apiBaseUrlOverride';
+  static const String _defaultProdBaseUrl =
+      'https://vpnexues-backend-lhju.onrender.com/api';
+  static const Duration _defaultTimeout = Duration(seconds: 45);
+  static const Duration _authTimeout = Duration(seconds: 45);
+
+  /// Runtime override stored in SharedPreferences (set from Settings).
+  String? _runtimeBaseUrl;
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
-    if (kIsWeb) return 'http://localhost:8080';
-    if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:8080';
-    return 'http://localhost:8080';
+    return _defaultProdBaseUrl;
   }
 
   final SharedPreferences _prefs;
@@ -52,6 +58,24 @@ class ApiClient {
   Future<bool>? _refreshing;
   Future<void>? _expiring;
   int _generation = 0;
+
+  /// Effective base URL, runtime override first, then compile-time/default.
+  String get effectiveBaseUrl => _runtimeBaseUrl ?? baseUrl;
+
+  /// Reads the runtime API base URL override saved by Settings.
+  String? getBaseUrlOverride() => _prefs.getString(_kApiBaseUrlOverride);
+
+  /// Saves (or clears with null) the runtime API base URL override.
+  Future<void> setBaseUrlOverride(String? value) async {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(_kApiBaseUrlOverride);
+      _runtimeBaseUrl = null;
+    } else {
+      await _prefs.setString(_kApiBaseUrlOverride, trimmed);
+      _runtimeBaseUrl = trimmed;
+    }
+  }
 
   /// Refresh tokens are the source of truth for a restorable session.
   bool get hasSession => accessToken != null || refreshToken != null;
@@ -71,6 +95,7 @@ class ApiClient {
     accessToken = pair?.accessToken;
     refreshToken = pair?.refreshToken;
     expiresAt = pair?.expiresAt;
+    _runtimeBaseUrl = getBaseUrlOverride();
   }
 
   // ---- Local storage (no database yet) ----
@@ -79,6 +104,8 @@ class ApiClient {
   static const _kSignupDraft = 'vpnexues.signupDraft';
   static const _kLoginPhone = 'vpnexues.loginPhone';
   static const _kLocalPartner = 'vpnexues.localPartner';
+  static const _kLocalSettings = 'vpnexues.localSettings';
+  static const _kLocalContacts = 'vpnexues.localContacts';
 
   /// Development sessions use a local token and do not require the API.
   bool get isLocalSession => accessToken?.startsWith('dev-') ?? false;
@@ -113,7 +140,9 @@ class ApiClient {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
-        return Map<String, dynamic>.from(decoded);
+        // Older builds cached the backend's snake_case shape; normalise it so
+        // an offline session still renders hub/radius/profile fields.
+        return Map<String, dynamic>.from(_camelize(decoded) as Map);
       }
     } catch (e) {
       debugPrint('Local partner profile could not be decoded: $e');
@@ -131,19 +160,65 @@ class ApiClient {
     await _prefs.remove(_kLocalPartner);
   }
 
+  /// Last known Settings-screen preferences, kept on the device so toggles
+  /// survive navigation and an app restart even when the API is unreachable.
+  Map<String, dynamic> getLocalSettings() {
+    final raw = _prefs.getString(_kLocalSettings);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveLocalSettings(Map<String, dynamic> settings) =>
+      _prefs.setString(_kLocalSettings, jsonEncode(settings));
+
+  Future<void> clearLocalSettings() => _prefs.remove(_kLocalSettings);
+
+  /// Emergency contacts saved by an offline/test session.
+  List<Map<String, dynamic>> getLocalContacts() {
+    final raw = _prefs.getString(_kLocalContacts);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveLocalContacts(List<Map<String, dynamic>> contacts) =>
+      _prefs.setString(_kLocalContacts, jsonEncode(contacts));
+
   Future<void> setTokens(Map<String, dynamic> tokens) async {
     // Login/OTP verification always issues a new refresh token. Requiring it
     // prevents a new login from silently reusing a stale refresh token.
-    final applied = await _applyTokenResponse(tokens, requireRefreshToken: true);
+    final applied = await _applyTokenResponse(
+      tokens,
+      requireRefreshToken: true,
+    );
     if (!applied) {
-      throw ApiException(401, 'UNAUTHENTICATED', 'Invalid authentication response');
+      throw ApiException(
+        401,
+        'UNAUTHENTICATED',
+        'Invalid authentication response',
+      );
     }
   }
 
   /// Clear active credentials. Offline logout keeps only a one-shot revocation
   /// token in secure storage so the server session can be revoked on reconnect.
   Future<void> clear({bool retainForRevocation = false}) async {
-    if (retainForRevocation && refreshToken != null && refreshToken!.isNotEmpty) {
+    if (retainForRevocation &&
+        refreshToken != null &&
+        refreshToken!.isNotEmpty) {
       await _vault.writePendingRevocation(refreshToken!);
     }
     accessToken = null;
@@ -187,19 +262,29 @@ class ApiClient {
     await _vault.clearPendingRevocation();
   }
 
-  Future<dynamic> get(String path,
-          {Map<String, String>? query, bool auth = true}) =>
-      _send('GET', path, query: query, auth: auth);
+  Future<dynamic> get(
+    String path, {
+    Map<String, String>? query,
+    bool auth = true,
+  }) => _send('GET', path, query: query, auth: auth);
 
-  Future<dynamic> post(String path,
-          {Object? body,
-          Map<String, String>? headers,
-          bool auth = true,
-          Duration timeout = _defaultTimeout}) =>
-      _send('POST', path,
-          body: body, headers: headers, auth: auth, timeout: timeout);
+  Future<dynamic> post(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+    bool auth = true,
+    Duration timeout = _defaultTimeout,
+  }) => _send(
+    'POST',
+    path,
+    body: body,
+    headers: headers,
+    auth: auth,
+    timeout: timeout,
+  );
 
-  Future<dynamic> put(String path, {Object? body}) => _send('PUT', path, body: body);
+  Future<dynamic> put(String path, {Object? body}) =>
+      _send('PUT', path, body: body);
 
   Future<dynamic> patch(String path, {Object? body}) =>
       _send('PATCH', path, body: body);
@@ -216,7 +301,7 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
-    final base = Uri.parse('$baseUrl$path');
+    final base = Uri.parse('$effectiveBaseUrl$path');
     final uri = query == null
         ? base
         : base.replace(queryParameters: {...base.queryParameters, ...query});
@@ -233,8 +318,11 @@ class ApiClient {
         return http.Response.fromStream(streamed);
       })().timeout(timeout);
     } catch (_) {
-      throw ApiException(0, 'NETWORK',
-          'Cannot reach the server. Check your connection and API address.');
+      throw ApiException(
+        0,
+        'NETWORK',
+        'Cannot reach the server. Check your connection and API address.',
+      );
     }
 
     if (res.statusCode == 401 &&
@@ -246,13 +334,16 @@ class ApiClient {
       final usedGeneration = _generation;
       final refreshed = await _ensureRefreshed(usedToken, usedGeneration);
       if (refreshed) {
-        return _send(method, path,
-            body: body,
-            query: query,
-            headers: headers,
-            retry: false,
-            auth: auth,
-            timeout: timeout);
+        return _send(
+          method,
+          path,
+          body: body,
+          query: query,
+          headers: headers,
+          retry: false,
+          auth: auth,
+          timeout: timeout,
+        );
       }
     }
     return _decode(res);
@@ -264,13 +355,16 @@ class ApiClient {
   Future<bool> _ensureRefreshed(String usedToken, int usedGeneration) async {
     if (usedGeneration != _generation || usedToken != refreshToken) return true;
 
-    final pending = _refreshing ??=
-        _performRefresh(usedToken).whenComplete(() => _refreshing = null);
+    final pending = _refreshing ??= _performRefresh(usedToken)
+        .whenComplete(() => _refreshing = null);
     final ok = await pending;
     if (!ok) {
       await expireSession();
       throw ApiException(
-          401, 'UNAUTHENTICATED', 'Your session has expired. Sign in again.');
+        401,
+        'UNAUTHENTICATED',
+        'Your session has expired. Sign in again.',
+      );
     }
     return true;
   }
@@ -279,51 +373,66 @@ class ApiClient {
     try {
       final res = await _http
           .post(
-            Uri.parse('$baseUrl/v1/auth/refresh'),
+            Uri.parse('$effectiveBaseUrl/v1/auth/refresh'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'refreshToken': usedToken}),
           )
           .timeout(_authTimeout);
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final applied = await _applyTokenResponse(_decode(res),
-            requireRefreshToken: true);
+        final applied = await _applyTokenResponse(
+          _decode(res),
+          requireRefreshToken: true,
+        );
         if (!applied) return false;
         _generation++;
         return true;
       }
       if (res.statusCode >= 500) {
         throw ApiException(
-            res.statusCode, 'SERVER', 'Server error while renewing the session.');
+          res.statusCode,
+          'SERVER',
+          'Server error while renewing the session.',
+        );
       }
       return false;
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw ApiException(0, 'NETWORK',
-          'Cannot reach the server. Check your connection and API address.');
+      throw ApiException(
+        0,
+        'NETWORK',
+        'Cannot reach the server. Check your connection and API address.',
+      );
     }
   }
 
-  Future<bool> _applyTokenResponse(dynamic decoded,
-      {required bool requireRefreshToken}) async {
+  Future<bool> _applyTokenResponse(
+    dynamic decoded, {
+    required bool requireRefreshToken,
+  }) async {
     if (decoded is! Map) return false;
     final access = decoded['accessToken'] as String?;
     final rotated = decoded['refreshToken'] as String?;
     if (access == null || access.isEmpty) return false;
-    if (requireRefreshToken && (rotated == null || rotated.isEmpty)) return false;
+    if (requireRefreshToken && (rotated == null || rotated.isEmpty))
+      return false;
 
-    final refresh = (rotated != null && rotated.isNotEmpty) ? rotated : refreshToken;
+    final refresh = (rotated != null && rotated.isNotEmpty)
+        ? rotated
+        : refreshToken;
     if (refresh == null || refresh.isEmpty) return false;
 
     accessToken = access;
     refreshToken = refresh;
     expiresAt = _parseExpiry(decoded['expiresIn']);
-    await _vault.write(TokenPair(
-      accessToken: access,
-      refreshToken: refresh,
-      expiresAt: expiresAt,
-    ));
+    await _vault.write(
+      TokenPair(
+        accessToken: access,
+        refreshToken: refresh,
+        expiresAt: expiresAt,
+      ),
+    );
     return true;
   }
 
@@ -358,6 +467,37 @@ class ApiClient {
     return 'HTTP_${res.statusCode}';
   }
 
+  /// The Fastify backend returns database column names in snake_case
+  /// (`delivery_radius_km`, `allowed_radii_km`, â€¦), while this app reads
+  /// camelCase (`deliveryRadiusKm`). Normalise every successful response so
+  /// both API shapes work. Keys that are already camelCase are untouched.
+  static dynamic _camelize(dynamic value) {
+    if (value is List) {
+      return value.map(_camelize).toList(growable: false);
+    }
+    if (value is Map) {
+      final out = <String, dynamic>{};
+      value.forEach((key, item) {
+        final name = '$key';
+        out[name.contains('_') ? _snakeToCamel(name) : name] = _camelize(item);
+      });
+      return out;
+    }
+    return value;
+  }
+
+  static String _snakeToCamel(String key) {
+    final parts = key.split('_');
+    final buffer = StringBuffer(parts.first);
+    for (final part in parts.skip(1)) {
+      if (part.isEmpty) continue;
+      buffer
+        ..write(part[0].toUpperCase())
+        ..write(part.substring(1));
+    }
+    return buffer.toString();
+  }
+
   dynamic _decode(http.Response res) {
     dynamic data;
     if (res.bodyBytes.isNotEmpty) {
@@ -367,18 +507,27 @@ class ApiClient {
         data = utf8.decode(res.bodyBytes, allowMalformed: true);
       }
     }
-    if (res.statusCode >= 200 && res.statusCode < 300) return data;
+    if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
     if (data is Map && data['error'] is Map) {
       final e = data['error'] as Map;
+      var message = '${e['message'] ?? 'Something went wrong'}';
+      final details = e['details'];
+      if ((message == 'Some fields are invalid' || message.isEmpty) && details is List && details.isNotEmpty) {
+        final parts = details.whereType<Map>().map((d) => '${d['field'] ?? 'field'}: ${d['message'] ?? 'invalid'}').join('; ');
+        if (parts.isNotEmpty) message = parts;
+      }
       throw ApiException(
         res.statusCode,
         '${e['code'] ?? 'ERROR'}',
-        '${e['message'] ?? 'Something went wrong'}',
-        e['details'],
+        message,
+        details,
       );
     }
-    throw ApiException(res.statusCode, _errorCode(res),
-        'Request failed (${res.statusCode}). Please try again.');
+    throw ApiException(
+      res.statusCode,
+      _errorCode(res),
+      'Request failed (${res.statusCode}). Please try again.',
+    );
   }
 
   Future<void> upload(String url, Uint8List bytes, String contentType) async {
@@ -398,8 +547,13 @@ class ApiClient {
       throw ApiException(0, 'NETWORK', 'Upload failed. Check your connection.');
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw ApiException(res.statusCode, 'UPLOAD_FAILED',
-          'Could not upload the file. Please try again.');
+      throw ApiException(
+        res.statusCode,
+        'UPLOAD_FAILED',
+        'Could not upload the file. Please try again.',
+      );
     }
   }
 }
+
+

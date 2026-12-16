@@ -33,17 +33,17 @@ class _SupportScreenState extends State<SupportScreen> {
     (
       LucideIcons.fileText,
       'Why is my document still in review?',
-      'Reviews take 2–24 hours. You’ll get a notification as each document is approved.',
+      'Reviews take 2ΓÇô24 hours. YouΓÇÖll get a notification as each document is approved.',
     ),
     (
       LucideIcons.lock,
       'Customer has no delivery code',
-      'Ask them to open the order in their app or check SMS. If it still fails, tap “Contact support” on the hand-over screen.',
+      'Ask them to open the order in their app or check SMS. If it still fails, tap ΓÇ£Contact supportΓÇ¥ on the hand-over screen.',
     ),
     (
       LucideIcons.mapPin,
       'Changing my delivery zone',
-      'Open Settings → City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.',
+      'Open Settings ΓåÆ City, hub & delivery radius. Radius changes apply at once; city or hub changes are confirmed by support.',
     ),
     (
       LucideIcons.shield,
@@ -209,10 +209,10 @@ class _SupportScreenState extends State<SupportScreen> {
                         child: _QuickActionCard(
                           icon: LucideIcons.phone,
                           title: 'Call',
-                          subtitle: '24 × 7 line',
+                          subtitle: '24 ├ù 7 line',
                           onTap: () => showToast(
                             context,
-                            'The partner helpline number will appear here once it’s set up',
+                            'The partner helpline number will appear here once itΓÇÖs set up',
                           ),
                         ),
                       ),
@@ -244,7 +244,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     ),
                     child: _loading
                         ? const Text(
-                            'Checking your orders…',
+                            'Checking your ordersΓÇª',
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 13,
@@ -380,7 +380,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 28),
                       child: Text(
-                        'No topics match “${_search.text.trim()}”.',
+                        'No topics match ΓÇ£${_search.text.trim()}ΓÇ¥.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontFamily: 'Inter',
@@ -516,7 +516,7 @@ class _SupportScreenState extends State<SupportScreen> {
                               border: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'Search: payout, OTP, insurance…',
+                              hintText: 'Search: payout, OTP, insuranceΓÇª',
                               hintStyle: TextStyle(
                                 color: C.muted,
                                 fontSize: 14.5,
@@ -800,7 +800,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('earning') ||
         text.contains('bank') ||
         text.contains('withdraw')) {
-      return 'VP Nexues weekly earnings (Mon–Sun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
+      return 'VP Nexues weekly earnings (MonΓÇôSun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
     }
 
     if (text.contains('verif') ||
@@ -811,7 +811,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('pan') ||
         text.contains('license') ||
         text.contains('rc')) {
-      return 'Document verification at VP Nexues usually takes 2–24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
+      return 'Document verification at VP Nexues usually takes 2ΓÇô24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
     }
 
     if (text.contains('unreachable') ||
@@ -830,7 +830,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('veggie') ||
         text.contains('vegetable') ||
         text.contains('fresh')) {
-      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket — return the affected items to the VP Nexues hub so we can log a quality replacement.';
+      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket ΓÇö return the affected items to the VP Nexues hub so we can log a quality replacement.';
     }
 
     if (text.contains('missing') ||
@@ -868,7 +868,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('city') ||
         text.contains('radius') ||
         text.contains('shift')) {
-      return 'To update your delivery area, go to Settings → City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
+      return 'To update your delivery area, go to Settings ΓåÆ City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
     }
 
     if (text.contains('accident') ||
@@ -895,10 +895,10 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('okay') ||
         text.contains('great') ||
         text.contains('done')) {
-      return 'You’re welcome! Ride safe and let us know anytime if you need help with a VP Nexues delivery.';
+      return 'YouΓÇÖre welcome! Ride safe and let us know anytime if you need help with a VP Nexues delivery.';
     }
 
-    return 'Got it! We’ve noted your message: "$input". You can also tap one of the quick options or FAQ shortcuts below for instant VP Nexues partner guidance.';
+    return 'Got it! WeΓÇÖve noted your message: "$input". You can also tap one of the quick options or FAQ shortcuts below for instant VP Nexues partner guidance.';
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -1009,7 +1009,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       'id': '0',
       'sender': 'bot',
       'body':
-          'Hi ${firstName(asString(me['fullName']))}! Welcome to VP Nexues Partner Support. Ask about a vegetable/grocery delivery, hub delay, OTP, documents, or payouts — we’ll reply right away.',
+          'Hi ${firstName(asString(me['fullName']))}! Welcome to VP Nexues Partner Support. Ask about a vegetable/grocery delivery, hub delay, OTP, documents, or payouts ΓÇö weΓÇÖll reply right away.',
       'createdAt': '',
     };
     final all = [greeting, ..._messages];
@@ -1096,7 +1096,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               physics: const ClampingScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: all.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final m = all[i];
                 final mine = asString(m['sender']) == 'partner';
@@ -1152,7 +1152,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           Container(
             decoration: BoxDecoration(
               color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              border: Border(top: BorderSide(color: C.line.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               16,
@@ -1172,7 +1172,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _quickReplies.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final item = _quickReplies[i];
                       return OutlinedButton(
@@ -1209,7 +1209,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _faqShortcuts.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final question = _faqShortcuts[i];
                       return InkWell(
@@ -1271,7 +1271,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                           decoration: const InputDecoration(
                             border: InputBorder.none,
                             isCollapsed: true,
-                            hintText: 'Type your message…',
+                            hintText: 'Type your messageΓÇª',
                             hintStyle: TextStyle(color: C.muted, fontSize: 14),
                           ),
                           onSubmitted: (_) => _send(),
@@ -1294,7 +1294,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                           ),
                         ),
                         child: Text(
-                          _busy ? '…' : 'SEND',
+                          _busy ? 'ΓÇª' : 'SEND',
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12.5,

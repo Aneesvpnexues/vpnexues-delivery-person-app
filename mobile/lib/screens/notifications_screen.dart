@@ -161,7 +161,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           border: _cat == c ? null : Border.all(color: C.line),
                         ),
                         child: Text(
-                          c == 'All' && _unread > 0 ? 'All · $_unread new' : c,
+                          c == 'All' && _unread > 0 ? 'All ┬╖ $_unread new' : c,
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13,
@@ -183,7 +183,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             height: 725,
             child: _loading && _items.isEmpty
                 ? const Center(
-                    child: Text('Loading…', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
+                    child: Text('LoadingΓÇª', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
                   )
                 : list.isEmpty
                     ? const Padding(
@@ -197,7 +197,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     : ListView.separated(
                         padding: const EdgeInsets.only(bottom: 24),
                         itemCount: list.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 11),
+                        separatorBuilder: (_, _) => const SizedBox(height: 11),
                         itemBuilder: (_, i) => _tile(list[i]),
                       ),
           ),

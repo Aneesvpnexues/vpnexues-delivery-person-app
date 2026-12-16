@@ -89,7 +89,7 @@ class _AboutScreenState extends State<AboutScreen> {
               }
               showToast(
                 context,
-                "${_links[i].$1} will open here once itâ€™s published. "
+                "${_links[i].$1} will open here once itGÇÖs published. "
                 "This content isn't available yet.",
               );
             },
@@ -145,7 +145,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
     try {
       await widget.state.api.post(
-        '/v1/app-ratings',
+        '/v1/app-rating',
         body: {'stars': _stars, 'appVersion': '0.1.0'},
       );
 
@@ -323,7 +323,7 @@ class _AboutScreenState extends State<AboutScreen> {
                                   InkWell(
                                     onTap: () => showToast(
                                       context,
-                                      '${_links[i].$1} will open here once itâ€™s published',
+                                      '${_links[i].$1} will open here once itGÇÖs published',
                                     ),
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(

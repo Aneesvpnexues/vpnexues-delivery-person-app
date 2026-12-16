@@ -118,3 +118,12 @@ export const showError = (e: unknown) => {
   if (e instanceof ApiError && e.status === 401 && !tokens) return
   toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.')
 }
+
+/** Fire-and-forget warm-up to reduce cold-start latency on first real request. */
+export function warmServer() {
+  const ctrl = new AbortController()
+  const timeout = setTimeout(() => ctrl.abort(), 15_000)
+  void fetch(API_URL + '/health', { method: 'GET', signal: ctrl.signal })
+    .catch(() => {})
+    .finally(() => clearTimeout(timeout))
+}

@@ -268,7 +268,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVING…'
+                              ? 'SAVINGΓÇª'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -322,7 +322,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'You’ll use it with your mobile number to log in.',
+                'YouΓÇÖll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
@@ -1174,16 +1174,14 @@ class _StickyPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              // HEAD's dark-green styling kept; Shizan's kGrad direction hook
-              // is reused so theme-level gradient direction stays shared.
-              gradient: LinearGradient(
-                colors: const [
-                  Color(0xFF064E32), // Dark green
-                  Color(0xFF0B6B43), // Slightly lighter green
-                ],
-                begin: kGrad.begin,
-                end: kGrad.end,
-              ),
+              gradient: const LinearGradient(
+  colors: [
+    Color(0xFF064E32), // Dark green
+    Color(0xFF0B6B43), // Slightly lighter green
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(

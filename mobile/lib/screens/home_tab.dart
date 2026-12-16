@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -27,13 +30,20 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
-  bool _creating = false;
+  Timer? _unreadPoll;
 
   @override
   void initState() {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
     _load();
+    // Keep the bell badge, active orders, and today's earnings fresh.
+    _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+        widget.state.refreshUnread();
+        _load();
+      }
+    });
   }
 
   void _onAppStateChanged() {
@@ -52,11 +62,31 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void dispose() {
     widget.state.removeListener(_onAppStateChanged);
+    _unreadPoll?.cancel();
     super.dispose();
   }
 
   Future<void> _load() async {
-    // Temporary dev mode: no server calls from splash to home screen.
+    if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      try {
+        final results = await Future.wait<dynamic>([
+          widget.state.refreshEarnings(range: 'today'),
+          widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
+        ]);
+        final ordersRes = results[1];
+        if (ordersRes is List) {
+          _orders
+            ..clear()
+            ..addAll(
+              ordersRes
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e)),
+            );
+        }
+      } catch (_) {
+        // Keep last known orders/earnings if offline.
+      }
+    }
     if (!mounted) return;
     setState(() => _loading = false);
   }
@@ -66,24 +96,26 @@ class _HomeTabState extends State<HomeTab> {
       MaterialPageRoute(
         builder: (_) => BankPayoutScreen(
           state: widget.state,
-          availableBalancePaise: widget.state.demoAvailableEarnings,
+          availableBalancePaise: widget.state.availableBalancePaise,
         ),
       ),
     );
+    await _load();
   }
 
   Future<void> _toggleOnline(bool value) async {
-    // Going online is not available yet. Keep the partner offline and
-    // show an informational message instead of calling the API.
-    if (value == true) {
-      showToast(context, 'Going online is under development.');
-      return;
-    }
-
     try {
+      if (value) {
+        final ok = await _ensureLocationReady();
+        if (!ok) return;
+      }
       await widget.state.toggleOnline(value);
-      if (value == false && mounted) {
+      if (!mounted) return;
+      if (value == false) {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
+      } else {
+        // Coming online must immediately pull any orders already waiting.
+        await _load();
       }
     } catch (e) {
       if (mounted) {
@@ -93,50 +125,54 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
-  Future<void> _createDemo() async {
-    if (_creating) return;
-
-    setState(() => _creating = true);
-
-    // Local preview order: this does not require a backend request.
-    final demoOrder = <String, dynamic>{
-      'id': 'DEMO-VPN-2025',
-      'orderCode': 'VPN-2025',
-      'status': 'assigned',
-      'distanceKm': 3.2,
-      'etaMinutes': 18,
-      'payBasePaise': 8500,
-      'payDistancePaise': 0,
-      'tipPaise': 0,
-      'customerName': 'Priya Sharma',
-      'customerPhoneMasked': 'XXXXXX',
-      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
-      'dropInstructions': 'Ring the bell twice. Leave with security if not home.',
-      'dropLat': 0,
-      'dropLng': 0,
-      'pickup': <String, dynamic>{'lat': 0, 'lng': 0},
-      'crates': <Map<String, dynamic>>[],
-      'timeline': <Map<String, dynamic>>[
-        <String, dynamic>{
-          'status': 'assigned',
-          'at': DateTime.now().toIso8601String(),
-        },
-      ],
-    };
-
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => OrderDetailScreen(
-            state: widget.state,
-            orderId: 'DEMO-VPN-2025',
-            demoOrder: demoOrder,
-          ),
+  Future<bool> _ensureLocationReady() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      if (!mounted) return false;
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable location'),
+          content: const Text('Location is turned off. Turn on location to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
+          ],
         ),
       );
-    } finally {
-      if (mounted) setState(() => _creating = false);
+      if (goSettings == true) {
+        await Geolocator.openLocationSettings();
+      }
+      return false;
     }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      if (mounted) showToast(context, 'Location permission is required to go online.');
+      return false;
+    }
+    if (permission == LocationPermission.deniedForever) {
+      if (!mounted) return false;
+      final openApp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Location permission needed'),
+          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
+          ],
+        ),
+      );
+      if (openApp == true) {
+        await Geolocator.openAppSettings();
+      }
+      return false;
+    }
+    return true;
   }
 
   String _greeting(AppLocalizations l) {
@@ -193,11 +229,9 @@ class _HomeTabState extends State<HomeTab> {
     final online = state.online;
     final next = _orders.isNotEmpty ? _orders.first : null;
     final queued = _orders.length - 1;
-    // Include locally completed demo deliveries in the Home summary.
-    // Real backend earnings can be connected here when API loading is enabled.
-    final net = state.demoEarningsToday;
-    final available = state.demoAvailableEarnings;
-    final deliveries = state.demoDeliveriesToday;
+    final net = state.todayEarningsPaise;
+    final available = state.availableBalancePaise;
+    final deliveries = state.todayDeliveries;
 
     return DesignCanvas(
       bottomNav: BottomNav(
@@ -503,20 +537,6 @@ class _HomeTabState extends State<HomeTab> {
               height: 140,
               child: const Center(child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91))),
             ),
-            if (!_loading)
-              Positioned(
-                left: 56,
-                top: 490,
-                width: 300,
-                child: Btn(
-                  w: 300,
-                  h: 40,
-                  fs: 12,
-                  kind: BtnKind.yellow,
-                  label: _creating ? l.creating : l.createDemo,
-                  onTap: _creating ? null : _createDemo,
-                ),
-              ),
           ],
 
           // secondary card
@@ -595,6 +615,11 @@ class _HomeTabState extends State<HomeTab> {
                 ],
               ),
             ),
+          ),
+          const Positioned(
+            left: 350,
+            top: 749,
+            child: Icon(LucideIcons.chevronRight, size: 20, color: C.green),
           ),
         ],
       ),

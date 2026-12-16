@@ -62,7 +62,7 @@ class _BankScreenState extends State<BankScreen> {
   static String methodName(Map<String, dynamic> m) =>
       asString(m['type']) == 'upi'
           ? asString(m['upiVpa'])
-          : '${asString(m['bankName'], 'Bank')} •• ${asString(m['accountLast4'])}';
+          : '${asString(m['bankName'], 'Bank')} ΓÇóΓÇó ${asString(m['accountLast4'])}';
 
   Future<void> _makePrimary(Map<String, dynamic> m) async {
     try {
@@ -193,7 +193,7 @@ class _BankScreenState extends State<BankScreen> {
                                               ),
                                               SizedBox(height: 3),
                                               Text(
-                                                'Every Monday · automatic',
+                                                'Every Monday ┬╖ automatic',
                                                 style: TextStyle(
                                                   fontFamily: 'Inter',
                                                   fontSize: 12,
@@ -256,7 +256,7 @@ class _BankScreenState extends State<BankScreen> {
                                               Text(
                                                 pan == null
                                                     ? 'Add your PAN in Documents'
-                                                    : '${asString(pan['numberMasked'], 'PAN')} · ${asString(pan['status']).replaceAll('_', ' ')}',
+                                                    : '${asString(pan['numberMasked'], 'PAN')} ┬╖ ${asString(pan['status']).replaceAll('_', ' ')}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
@@ -442,7 +442,7 @@ class _BankScreenState extends State<BankScreen> {
                       icon: const Icon(LucideIcons.trash2, size: 17),
                       label: Text(
                         asBool(_pick!['isPrimary'])
-                            ? 'PRIMARY CAN’T BE REMOVED'
+                            ? 'PRIMARY CANΓÇÖT BE REMOVED'
                             : 'REMOVE',
                         style: const TextStyle(
                           fontFamily: 'Inter',
@@ -608,7 +608,7 @@ class _BankScreenState extends State<BankScreen> {
                 Text(
                   isUpi
                       ? asString(main['upiVpa'])
-                      : '••••  ••••  ${asString(main['accountLast4'])}',
+                      : 'ΓÇóΓÇóΓÇóΓÇó  ΓÇóΓÇóΓÇóΓÇó  ${asString(main['accountLast4'])}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -628,7 +628,7 @@ class _BankScreenState extends State<BankScreen> {
                             ? (asString(main['verification']) == 'verified'
                                 ? 'VERIFIED'
                                 : 'VERIFICATION PENDING')
-                            : '${asString(main['accountHolderName']).toUpperCase()} · ${asString(main['accountType']).toUpperCase()}',
+                            : '${asString(main['accountHolderName']).toUpperCase()} ┬╖ ${asString(main['accountType']).toUpperCase()}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -659,7 +659,7 @@ class _BankScreenState extends State<BankScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _loading ? 'Loading…' : 'No payout account yet',
+                  _loading ? 'LoadingΓÇª' : 'No payout account yet',
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 20,
@@ -762,7 +762,7 @@ class _BankScreenState extends State<BankScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${asString(m['type']) == 'upi' ? 'UPI' : 'Bank'} · added ${dateOnly(m['createdAt'])}${asBool(m['isPrimary']) ? ' · primary' : asBool(m['isBackup']) ? ' · backup' : ''}',
+                      '${asString(m['type']) == 'upi' ? 'UPI' : 'Bank'} ┬╖ added ${dateOnly(m['createdAt'])}${asBool(m['isPrimary']) ? ' ┬╖ primary' : asBool(m['isBackup']) ? ' ┬╖ backup' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
