@@ -178,11 +178,11 @@ class LanguageScreen extends StatefulWidget {
 class _LanguageScreenState extends State<LanguageScreen> {
   static const _langs = [
     ('Aa', 'English', 'Default', 'en', false),
-    ('α«ñ', 'α«ñα««α«┐α«┤α»ì', 'Tamil', 'ta', false),
-    ('αñ╣αñ┐', 'αñ╣αñ┐αñ¿αÑìαñªαÑÇ', 'Hindi', 'hi', false),
-    ('α┤«', 'α┤«α┤▓α┤»α┤╛α┤│α┤é', 'Malayalam', 'ml', false),
-    ('α░ñα▒å', 'α░ñα▒åα░▓α▒üα░ùα▒ü', 'Telugu ┬╖ coming soon', 'te', true),
-    ('α▓ò', 'α▓òα▓¿α│ìα▓¿α▓í', 'Kannada ┬╖ coming soon', 'kn', true),
+    ('த', 'தமிழ்', 'Tamil', 'ta', false),
+    ('हि', 'हिन्दी', 'Hindi', 'hi', false),
+    ('മ', 'മലയാളം', 'Malayalam', 'ml', false),
+    ('తె', 'తెలుగు', 'Telugu · coming soon', 'te', true),
+    ('ಕ', 'ಕನ್ನಡ', 'Kannada · coming soon', 'kn', true),
   ];
 
   String _sel = 'en';
@@ -239,7 +239,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
               height: 73,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _langs[i].$5 ? null : () => setState(() => _sel = _langs[i].$4),
+                onTap: (_busy || _langs[i].$5) ? null : () => setState(() => _sel = _langs[i].$4),
                 child: Opacity(
                   opacity: _langs[i].$5 ? .5 : 1,
                   child: Container(

@@ -71,11 +71,20 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
         _error = null;
       });
+
+      if (order != null &&
+          asString(order['id']) == widget.orderId &&
+          widget.state.demoOrders.any(
+            (item) => asString(item['id']) == widget.orderId,
+          )) {
+        widget.state.upsertDemoOrder(order);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -113,7 +122,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
         updatedOrder['status'] = 'accepted';
         updatedOrder['timeline'] = updatedTimeline;
-
         widget.state.upsertDemoOrder(updatedOrder);
         if (!mounted) return;
         setState(() {
@@ -125,7 +133,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           PickupQrScreen(
             state: widget.state,
             orderId: widget.orderId,
-            demoOrder: o,
+            demoOrder: _order ?? o,
           ),
         );
       } else {
