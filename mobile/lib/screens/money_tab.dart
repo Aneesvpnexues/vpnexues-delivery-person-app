@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'transactions_screen.dart';
+import '../i18n/tr_text.dart';
 
 class MoneyTab extends StatefulWidget {
   const MoneyTab({super.key, required this.state, required this.onOpenTab});
@@ -139,9 +140,15 @@ class _MoneyTabState extends State<MoneyTab> {
         active: 'earnings',
         onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
       ),
-      child: Stack(
-        children: [
-          const Backdrop(),
+      child: SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 170),
+        child: SizedBox(
+          height: 790,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Backdrop(),
           const DTxt('Earnings', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: LucideIcons.receipt,
@@ -262,25 +269,25 @@ class _MoneyTabState extends State<MoneyTab> {
             ),
           ],
 
-          DBox(x: 20, y: 572, w: 372, h: 174, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Every rupee, explained', x: 37, y: 590, s: 16, wt: FontWeight.w700, lh: 22.4),
+          DBox(x: 20, y: 564, w: 372, h: 156, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Every rupee, explained', x: 37, y: 580, s: 16, wt: FontWeight.w700, lh: 22.4),
           if (total == 0)
-            DBox(x: 37, y: 619, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
+            DBox(x: 37, y: 606, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
           else ...[
-            DBox(x: 37, y: 619, w: widths[0], h: 12, r: 6, bg: C.green),
-            DBox(x: 37 + widths[0] + 3, y: 619, w: widths[1], h: 12, r: 6, bg: const Color(0xFF9CC42C)),
-            DBox(x: 37 + widths[0] + widths[1] + 6, y: 619, w: widths[2], h: 12, r: 6, bg: const Color(0xFFE0B021)),
+            DBox(x: 37, y: 606, w: widths[0], h: 12, r: 6, bg: C.green),
+            DBox(x: 37 + widths[0] + 3, y: 606, w: widths[1], h: 12, r: 6, bg: const Color(0xFF9CC42C)),
+            DBox(x: 37 + widths[0] + widths[1] + 6, y: 606, w: widths[2], h: 12, r: 6, bg: const Color(0xFFE0B021)),
           ],
           for (var i = 0; i < 3; i++) ...[
-            if (i > 0) DBox(x: 37, y: 639 + i * 26, w: 338, h: 1, bg: C.tint5),
-            DBox(x: 37, y: 647 + i * 26, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
-            DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 643 + i * 26, s: 13, lh: 18.2, c: const Color(0xFF333333)),
-            DTxt(money([base, dist, extras][i]), x: 235, y: 642 + i * 26, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+            if (i > 0) DBox(x: 37, y: 626 + i * 24, w: 338, h: 1, bg: C.tint5),
+            DBox(x: 37, y: 634 + i * 24, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
+            DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 630 + i * 24, s: 13, lh: 18.2, c: const Color(0xFF333333)),
+            DTxt(money([base, dist, extras][i]), x: 235, y: 629 + i * 24, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
           ],
 
           DBox(
             x: 20,
-            y: 758,
+            y: 726,
             w: 372,
             h: 42,
             r: 21,
@@ -292,6 +299,8 @@ class _MoneyTabState extends State<MoneyTab> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   'Next weekly payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])} · Withdraw now',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A4A40)),
                 ),
               ),
@@ -313,6 +322,8 @@ class _MoneyTabState extends State<MoneyTab> {
               ),
             ),
         ],
+          ),
+        ),
       ),
     );
   }

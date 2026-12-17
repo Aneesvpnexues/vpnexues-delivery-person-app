@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'delivered_screen.dart';
+import '../i18n/tr_text.dart';
 
 class HandOverScreen extends StatefulWidget {
   const HandOverScreen({

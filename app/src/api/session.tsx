@@ -43,8 +43,11 @@ const PENDING_KEY = 'vpn.pending'
 const readPending = (): PendingOtp | null => { try { return JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null') } catch { return null } }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<Session['status']>(getTokens() ? 'loading' : 'out')
-  const [me, setMeState] = useState<Me | null>(getStoredMe()) // Load from local storage initially
+  const cachedMe = getStoredMe()
+  const [status, setStatus] = useState<Session['status']>(
+    getTokens() ? (cachedMe ? 'in' : 'loading') : 'out',
+  )
+  const [me, setMeState] = useState<Me | null>(cachedMe) // Use cached profile for instant app open
   const [pending, setPendingState] = useState<PendingOtp | null>(readPending)
   const [trial, setTrial] = useState(false)
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -6,6 +6,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'trip_screen.dart';
+import '../i18n/tr_text.dart';
 
 class PickupQrScreen extends StatefulWidget {
   const PickupQrScreen({

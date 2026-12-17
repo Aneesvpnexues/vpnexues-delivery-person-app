@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -9,6 +9,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 /// Temporarily pauses all server/API/database calls in this screen.
 /// Set to `false` when you are ready to reconnect the backend.
@@ -209,10 +210,10 @@ class _SupportScreenState extends State<SupportScreen> {
                         child: _QuickActionCard(
                           icon: LucideIcons.phone,
                           title: 'Call',
-                          subtitle: '24 ├ù 7 line',
+                          subtitle: '24 × 7 line',
                           onTap: () => showToast(
                             context,
-                            'The partner helpline number will appear here once itΓÇÖs set up',
+                            'The partner helpline number will appear here once it’s set up',
                           ),
                         ),
                       ),
@@ -244,7 +245,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     ),
                     child: _loading
                         ? const Text(
-                            'Checking your ordersΓÇª',
+                            'Checking your orders…',
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 13,
@@ -380,7 +381,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 28),
                       child: Text(
-                        'No topics match ΓÇ£${_search.text.trim()}ΓÇ¥.',
+                        'No topics match “${_search.text.trim()}”.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontFamily: 'Inter',
@@ -512,11 +513,11 @@ class _SupportScreenState extends State<SupportScreen> {
                               fontWeight: FontWeight.w600,
                               color: C.ink,
                             ),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               border: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'Search: payout, OTP, insuranceΓÇª',
+                              hintText: tr(context, 'Search: payout, OTP, insurance…'),
                               hintStyle: TextStyle(
                                 color: C.muted,
                                 fontSize: 14.5,
@@ -811,7 +812,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('pan') ||
         text.contains('license') ||
         text.contains('rc')) {
-      return 'Document verification at VP Nexues usually takes 2ΓÇô24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
+      return 'Document verification at VP Nexues usually takes 2–24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
     }
 
     if (text.contains('unreachable') ||
@@ -830,7 +831,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('veggie') ||
         text.contains('vegetable') ||
         text.contains('fresh')) {
-      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket ΓÇö return the affected items to the VP Nexues hub so we can log a quality replacement.';
+      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket — return the affected items to the VP Nexues hub so we can log a quality replacement.';
     }
 
     if (text.contains('missing') ||
@@ -868,7 +869,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('city') ||
         text.contains('radius') ||
         text.contains('shift')) {
-      return 'To update your delivery area, go to Settings ΓåÆ City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
+      return 'To update your delivery area, go to Settings → City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
     }
 
     if (text.contains('accident') ||
@@ -895,10 +896,10 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         text.contains('okay') ||
         text.contains('great') ||
         text.contains('done')) {
-      return 'YouΓÇÖre welcome! Ride safe and let us know anytime if you need help with a VP Nexues delivery.';
+      return 'You’re welcome! Ride safe and let us know anytime if you need help with a VP Nexues delivery.';
     }
 
-    return 'Got it! WeΓÇÖve noted your message: "$input". You can also tap one of the quick options or FAQ shortcuts below for instant VP Nexues partner guidance.';
+    return 'Got it! We’ve noted your message: "$input". You can also tap one of the quick options or FAQ shortcuts below for instant VP Nexues partner guidance.';
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -1268,10 +1269,10 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                             fontSize: 14,
                             color: C.ink,
                           ),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             border: InputBorder.none,
                             isCollapsed: true,
-                            hintText: 'Type your messageΓÇª',
+                            hintText: tr(context, 'Type your message…'),
                             hintStyle: TextStyle(color: C.muted, fontSize: 14),
                           ),
                           onSubmitted: (_) => _send(),
@@ -1294,7 +1295,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                           ),
                         ),
                         child: Text(
-                          _busy ? 'ΓÇª' : 'SEND',
+                          _busy ? '…' : 'SEND',
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12.5,

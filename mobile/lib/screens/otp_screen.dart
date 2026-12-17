@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -10,7 +10,10 @@ import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import 'login_screen.dart';
 import 'set_password_screen.dart';
+import '../i18n/tr_text.dart';
+import 'signup_screen.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -147,6 +150,22 @@ class _OtpScreenState extends State<OtpScreen> {
       }
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.code == 'ACCOUNT_ALREADY_EXISTS') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
+      if (e is ApiException && e.code == 'ACCOUNT_NOT_FOUND') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => SignupScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
       final msg = _friendlyError(e);
       setState(() => _errorText = msg);
       showToast(context, msg);
@@ -194,6 +213,22 @@ class _OtpScreenState extends State<OtpScreen> {
       showToast(context, 'A new verification code has been sent.');
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.code == 'ACCOUNT_ALREADY_EXISTS') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
+      if (e is ApiException && e.code == 'ACCOUNT_NOT_FOUND') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => SignupScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
       final msg = _friendlyError(e);
       setState(() => _errorText = msg);
       showToast(context, msg);
@@ -299,8 +334,8 @@ class _OtpScreenState extends State<OtpScreen> {
                               const SizedBox(height: 6),
                               Text.rich(
                                 TextSpan(children: [
-                                  TextSpan(text: 'Sent to $_masked • '),
-                                  TextSpan(text: 'Edit', style: const TextStyle(color: C.green, fontWeight: FontWeight.w700), recognizer: _editTapRecognizer),
+                                  TextSpan(text: tr(context, 'Sent to $_masked • ')),
+                                  TextSpan(text: tr(context, 'Edit'), style: const TextStyle(color: C.green, fontWeight: FontWeight.w700), recognizer: _editTapRecognizer),
                                 ]),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(fontFamily: 'Inter', fontSize: 14.5, fontWeight: FontWeight.w500, color: C.muted, height: 1.4),
