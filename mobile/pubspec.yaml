@@ -49,6 +49,10 @@ dependencies:
   firebase_auth: ^7.1.0
   country_code_picker: ^3.4.1
   geolocator: ^13.0.2
+  supabase_flutter: ^2.8.0
+  audioplayers: ^6.1.0
+  vibration: ^2.0.0
+  flutter_local_notifications: ^17.2.3
 
 dev_dependencies:
   flutter_test:
@@ -80,6 +84,7 @@ flutter:
     - assets/ui/
     - assets/art/
     - assets/fonts/
+    - assets/audio/
 
   fonts:
     - family: Inter

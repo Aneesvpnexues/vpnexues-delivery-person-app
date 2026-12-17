@@ -82,7 +82,7 @@ export function Earnings() {
         </div>
       ))}
 
-      <Box onClick={() => nav(P('1:2083'))} x={20} y={758} w={372} h={42} r={21} bg="#eef5db" style={{ font: '700 12px/17px Inter', color: '#3a4a40', textAlign: 'left', paddingLeft: 17 }}>
+      <Box onClick={() => nav(P('1:2083'))} x={20} y={752} w={372} h={42} r={21} bg="#eef5db" style={{ font: '700 12px/17px Inter', color: '#3a4a40', textAlign: 'left', paddingLeft: 17, paddingRight: 17, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center' }}>
         {`Next weekly payout · ${date(d?.nextWeeklyPayoutAt, { weekday: 'short', day: 'numeric', month: 'short' }) || 'Monday'} · Withdraw now`}
       </Box>
       <BottomNav active="earnings" />

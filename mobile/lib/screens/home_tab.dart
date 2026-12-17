@@ -10,6 +10,8 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
+import '../core/delivery_order_listener.dart';
+import 'new_order_alert_screen.dart';
 import '../ui/design.dart';
 import 'notifications_screen.dart';
 import 'order_detail_screen.dart';
@@ -33,6 +35,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _loading = true;
   bool _loadingInFlight = false;
   Timer? _unreadPoll;
+  StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
   @override
   void initState() {
@@ -45,6 +48,12 @@ class _HomeTabState extends State<HomeTab> {
         widget.state.refreshUnread();
         _load();
       }
+    });
+    _orderSub = DeliveryOrderListener.instance.stream.listen((req) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => NewOrderAlertScreen(request: req)),
+      );
     });
   }
 
@@ -65,6 +74,7 @@ class _HomeTabState extends State<HomeTab> {
   void dispose() {
     widget.state.removeListener(_onAppStateChanged);
     _unreadPoll?.cancel();
+    _orderSub?.cancel();
     super.dispose();
   }
 

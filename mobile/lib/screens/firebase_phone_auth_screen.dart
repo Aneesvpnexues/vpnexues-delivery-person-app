@@ -29,7 +29,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   PhoneOtpService? _defaultService;
   PhoneOtpService get _service =>
-      widget.service ?? (_defaultService ??= FirebasePhoneOtpService());
+      widget.service ?? (_defaultService ??= PhoneOtpService());
 
   _Step _step = _Step.phone;
   bool _busy = false;
@@ -94,39 +94,23 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     });
 
     try {
-      await _service.sendCode(
+      final result = await _service.sendCode(
         phoneNumber: '+91$digits',
         resendToken: resend ? _resendToken : null,
-        onCodeSent: (verificationId, resendToken) {
-          if (!mounted) return;
-          setState(() {
-            _verificationId = verificationId;
-            _resendToken = resendToken;
-            _step = _Step.code;
-            _error = null;
-            _status = resend
-                ? 'A new code was sent by Firebase SMS.'
-                : 'Code sent by Firebase SMS.';
-            _clearCode();
-            _startTimer();
-          });
-        },
-        onError: (message) {
-          if (!mounted) return;
-          setState(() {
-            _error = message;
-            _status = null;
-          });
-        },
-        onAutoSignedIn: _complete,
-        onTimeout: (verificationId) {
-          if (!mounted) return;
-          setState(() {
-            _verificationId ??= verificationId;
-            _status = 'Auto-retrieval timed out. Enter the code manually.';
-          });
-        },
+        onAutoVerified: _complete,
       );
+      if (!mounted) return;
+      setState(() {
+        _verificationId = result.verificationId;
+        _resendToken = result.resendToken;
+        _step = _Step.code;
+        _error = null;
+        _status = resend
+            ? 'A new code was sent by Firebase SMS.'
+            : 'Code sent by Firebase SMS.';
+        _clearCode();
+        _startTimer();
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
@@ -166,9 +150,9 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   void _complete(FirebasePhoneOtpResult result) {
     if (!mounted) return;
     _timer?.cancel();
-    if (!result.currentUserAvailable) {
+    if (!result.isComplete) {
       setState(() {
-        _error = 'Firebase sign-in did not return a current user.';
+        _error = 'Firebase sign-in did not return a complete result.';
         _busy = false;
       });
       return;
@@ -177,9 +161,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _step = _Step.signedIn;
       _busy = false;
       _error = null;
-      _status = result.idTokenAvailable
-          ? 'Current user is available. ID token obtained without storing or logging it.'
-          : 'Current user is available.';
+      _status = 'Current user is available. ID token obtained without storing or logging it.';
     });
   }
 

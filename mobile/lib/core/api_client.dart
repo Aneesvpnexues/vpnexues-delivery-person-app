@@ -59,8 +59,16 @@ class ApiClient {
   Future<void>? _expiring;
   int _generation = 0;
 
+  static String _normalizeBaseUrl(String value) {
+    var normalized = value.trim();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
+
   /// Effective base URL, runtime override first, then compile-time/default.
-  String get effectiveBaseUrl => _runtimeBaseUrl ?? baseUrl;
+  String get effectiveBaseUrl => _normalizeBaseUrl(_runtimeBaseUrl ?? baseUrl);
 
   /// Reads the runtime API base URL override saved by Settings.
   String? getBaseUrlOverride() => _prefs.getString(_kApiBaseUrlOverride);
@@ -72,8 +80,9 @@ class ApiClient {
       await _prefs.remove(_kApiBaseUrlOverride);
       _runtimeBaseUrl = null;
     } else {
-      await _prefs.setString(_kApiBaseUrlOverride, trimmed);
-      _runtimeBaseUrl = trimmed;
+      final normalized = _normalizeBaseUrl(trimmed);
+      await _prefs.setString(_kApiBaseUrlOverride, normalized);
+      _runtimeBaseUrl = normalized;
     }
   }
 
@@ -95,7 +104,11 @@ class ApiClient {
     accessToken = pair?.accessToken;
     refreshToken = pair?.refreshToken;
     expiresAt = pair?.expiresAt;
-    _runtimeBaseUrl = getBaseUrlOverride();
+    final savedBaseUrl = getBaseUrlOverride();
+    _runtimeBaseUrl =
+        (savedBaseUrl == null || savedBaseUrl.trim().isEmpty)
+            ? null
+            : _normalizeBaseUrl(savedBaseUrl);
   }
 
   // ---- Local storage (no database yet) ----
@@ -301,7 +314,8 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
-    final base = Uri.parse('$effectiveBaseUrl$path');
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    final base = Uri.parse('$effectiveBaseUrl$normalizedPath');
     final uri = query == null
         ? base
         : base.replace(queryParameters: {...base.queryParameters, ...query});
@@ -464,6 +478,10 @@ class ApiClient {
       if (decoded is Map && decoded['error'] is Map) {
         return '${decoded['error']['code'] ?? 'ERROR'}';
       }
+      if (decoded is Map && decoded['error'] is String) {
+        final status = decoded['status']?.toString() ?? '${res.statusCode}';
+        return 'HTTP_$status';
+      }
     } catch (_) {}
     return 'HTTP_${res.statusCode}';
   }
@@ -523,6 +541,24 @@ class ApiClient {
         message,
         details,
       );
+    }
+    // Spring Boot default error shape: {"status":403,"error":"Forbidden","message":"...","path":"..."}
+    if (data is Map && data['error'] is String) {
+      final message = (data['message'] is String && (data['message'] as String).trim().isNotEmpty)
+          ? (data['message'] as String).trim()
+          : (data['error'] as String).trim();
+      final code = (data['code'] is String && (data['code'] as String).trim().isNotEmpty)
+          ? (data['code'] as String).trim()
+          : _errorCode(res);
+      throw ApiException(res.statusCode, code, message, data);
+    }
+    if (data is String && data.trim().isNotEmpty) {
+      final trimmed = data.trim();
+      // Avoid surfacing raw HTML error pages to users.
+      final looksLikeHtml = trimmed.startsWith('<') || trimmed.contains('<html');
+      if (!looksLikeHtml) {
+        throw ApiException(res.statusCode, _errorCode(res), trimmed);
+      }
     }
     throw ApiException(
       res.statusCode,

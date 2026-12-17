@@ -4,11 +4,13 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.api) {
     api.onSessionExpired = () {
+      unawaited(DeliveryOrderListener.instance.setOnline(false, partnerId: ''));
       partner = null;
       settings = {};
       unread = 0;
@@ -233,6 +235,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _runBoot() async {
     booting = true;
+    var openedFromCache = false;
     try {
       await api.restore();
       settings = api.getLocalSettings();
@@ -244,8 +247,29 @@ class AppState extends ChangeNotifier {
       unawaited(loadCities());
 
       if (api.hasSession) {
+        final cachedPartner = api.getLocalPartner();
+        if (cachedPartner != null) {
+          // Open immediately with the cached session/profile, then refresh
+          // in the background so startup is not blocked by network calls.
+          partner = cachedPartner;
+          offline = false;
+          booting = false;
+          openedFromCache = true;
+          if (!_disposed) notifyListeners();
+          unawaited(_refreshSessionInBackground());
+          return;
+        }
+
         await api.ensureFreshToken();
         await loadMe();
+        try {
+          await DeliveryOrderListener.instance.setOnline(
+            online,
+            partnerId: asString(partner?['id']),
+          );
+        } catch (e) {
+          debugPrint('Delivery order listener setup failed: $e');
+        }
         offline = false;
       } else {
         offline = false;
@@ -262,9 +286,38 @@ class AppState extends ChangeNotifier {
       debugPrintStack(stackTrace: stack);
       offline = true;
     } finally {
-      booting = false;
-      if (!_disposed) notifyListeners();
+      if (!openedFromCache) {
+        booting = false;
+        if (!_disposed) notifyListeners();
+      }
     }
+  }
+
+  Future<void> _refreshSessionInBackground() async {
+    try {
+      await api.ensureFreshToken();
+      await loadMe();
+      try {
+        await DeliveryOrderListener.instance.setOnline(
+          online,
+          partnerId: asString(partner?['id']),
+        );
+      } catch (e) {
+        debugPrint('Delivery order listener setup failed: $e');
+      }
+      offline = false;
+    } on ApiException catch (e) {
+      if (_invalidSession(e)) {
+        await api.expireSession();
+        _clearSessionState();
+      } else {
+        offline = true;
+      }
+    } catch (e) {
+      debugPrint('Background session refresh failed: $e');
+      offline = true;
+    }
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> resumeSession() {
@@ -433,6 +486,10 @@ class AppState extends ChangeNotifier {
   Future<void> toggleOnline(bool value) async {
     final res = await api.put('/v1/me/online', body: {'online': value});
     partner?['isOnline'] = res is Map ? res['online'] : value;
+    await DeliveryOrderListener.instance.setOnline(
+      asBool(partner?['isOnline']),
+      partnerId: asString(partner?['id']),
+    );
     if (!_disposed) notifyListeners();
   }
 

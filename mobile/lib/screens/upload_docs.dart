@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../state/app_state.dart';
@@ -29,6 +30,8 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
   };
 
   bool _busy = false;
+  bool _picking = false;
+  final ImagePicker _picker = ImagePicker();
 
   static const _docs = [
     _DocItem(
@@ -75,6 +78,17 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
 
   int get _uploadedCount => _uploaded.values.where((v) => v).length;
   double get _progress => _uploadedCount / _docs.length;
+
+  @override
+  void initState() {
+    super.initState();
+    // Reflect any documents already selected earlier in this session.
+    for (final doc in _docs) {
+      if (widget.state.getLocalDocument(doc.id) != null) {
+        _uploaded[doc.id] = true;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -137,7 +151,11 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                   label: doc.isSelfie ? 'Open front camera' : 'Take photo',
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
-                    _markUploaded(doc);
+                    _pickAndUpload(
+                      doc,
+                      source: ImageSource.camera,
+                      useFrontCamera: doc.isSelfie,
+                    );
                   },
                 ),
                 if (!doc.isSelfie) ...[
@@ -147,7 +165,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                     label: 'Choose from gallery',
                     onTap: () {
                       Navigator.of(sheetCtx).pop();
-                      _markUploaded(doc);
+                      _pickAndUpload(doc, source: ImageSource.gallery);
                     },
                   ),
                 ],
@@ -159,17 +177,58 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     );
   }
 
-  void _markUploaded(_DocItem doc) {
-    HapticFeedback.mediumImpact();
-    setState(() {
-      _uploaded[doc.id] = true;
-    });
-    showToast(
-      context,
-      doc.isSelfie
-          ? 'Live selfie captured'
-          : '${doc.title} uploaded',
-    );
+  Future<void> _pickAndUpload(
+    _DocItem doc, {
+    required ImageSource source,
+    bool useFrontCamera = false,
+  }) async {
+    if (_picking) return;
+    _picking = true;
+    try {
+      final file = await _picker.pickImage(
+        source: source,
+        preferredCameraDevice:
+            useFrontCamera ? CameraDevice.front : CameraDevice.rear,
+        maxWidth: 2200,
+        imageQuality: 85,
+      );
+      // User cancelled the camera/gallery — do not mark as uploaded.
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty || !mounted) {
+        if (mounted) {
+          showToast(context, 'The selected image is empty. Please try again.');
+        }
+        return;
+      }
+
+      widget.state.saveLocalDocument(
+        type: doc.id,
+        bytes: bytes,
+        fileName: file.name,
+      );
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      setState(() {
+        _uploaded[doc.id] = true;
+      });
+      showToast(
+        context,
+        doc.isSelfie ? 'Live selfie captured' : '${doc.title} uploaded',
+      );
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          doc.isSelfie
+              ? 'Could not open the front camera. Please try again.'
+              : 'Could not open the camera or gallery. Please try again.',
+        );
+      }
+    } finally {
+      _picking = false;
+    }
   }
 
   void _continueToNext() {

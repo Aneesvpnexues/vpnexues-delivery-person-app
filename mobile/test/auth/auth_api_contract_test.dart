@@ -134,36 +134,30 @@ void main() {
     expect(res, {'ok': true});
   });
 
-  test('OTP and signup verification use the backend verify routes', () async {
+  test('Firebase auth routes use the backend firebase endpoints', () async {
     final calls = <String, Map<String, dynamic>>{};
     final state = await buildState(
       MockClient((request) async {
         final path = request.url.path;
-        if (path.endsWith('/v1/auth/signup/verify') ||
-            path.endsWith('/v1/auth/login/otp/verify')) {
+        if (path.endsWith('/v1/auth/firebase/login') ||
+            path.endsWith('/v1/auth/firebase/signup')) {
           calls[path] = jsonDecode(request.body);
-          return jsonResponse(200, backendTokenResponse('access-verify', 'refresh-verify'));
+          return jsonResponse(200, backendTokenResponse('access-fb', 'refresh-fb'));
         }
         if (path.endsWith('/v1/me')) return partnerPayload();
         if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
         if (path.endsWith('/v1/notifications')) {
           return jsonResponse(200, {'unreadCount': 0});
         }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected $path'}});
       }),
     );
 
-    await state.signupVerify('9000000000', '123456');
-    await state.loginOtpVerify('9000000000', '654321');
-
-    expect(calls['/v1/auth/signup/verify'], {
-      'phone': '9000000000',
-      'code': '123456',
+    await state.firebaseLogin(idToken: 'id-token', phone: '+919000000000');
+    expect(calls['/v1/auth/firebase/login'], {
+      'idToken': 'id-token',
+      'phone': '+919000000000',
     });
-    expect(calls['/v1/auth/login/otp/verify'], {
-      'phone': '9000000000',
-      'code': '654321',
-    });
-    expect(state.api.refreshToken, 'refresh-verify');
+    expect(state.api.refreshToken, 'refresh-fb');
   });
 }

@@ -10,8 +10,10 @@ import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import 'login_screen.dart';
 import 'set_password_screen.dart';
 import '../i18n/tr_text.dart';
+import 'signup_screen.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({
@@ -148,6 +150,22 @@ class _OtpScreenState extends State<OtpScreen> {
       }
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.code == 'ACCOUNT_ALREADY_EXISTS') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
+      if (e is ApiException && e.code == 'ACCOUNT_NOT_FOUND') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => SignupScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
       final msg = _friendlyError(e);
       setState(() => _errorText = msg);
       showToast(context, msg);
@@ -195,6 +213,22 @@ class _OtpScreenState extends State<OtpScreen> {
       showToast(context, 'A new verification code has been sent.');
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.code == 'ACCOUNT_ALREADY_EXISTS') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
+      if (e is ApiException && e.code == 'ACCOUNT_NOT_FOUND') {
+        showToast(context, e.message);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => SignupScreen(state: widget.state)),
+          (route) => route.isFirst,
+        );
+        return;
+      }
       final msg = _friendlyError(e);
       setState(() => _errorText = msg);
       showToast(context, msg);

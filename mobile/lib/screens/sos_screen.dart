@@ -793,6 +793,9 @@ AnimatedBuilder(
                                 const Expanded(
                                   child: Text(
                                     'EMERGENCY CONTACTS',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontFamily: 'Inter',
                                       fontSize: 11,
