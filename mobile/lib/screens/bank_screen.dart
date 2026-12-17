@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'add_payout_screen.dart';
+import '../i18n/tr_text.dart';
 
 class BankScreen extends StatefulWidget {
   const BankScreen({super.key, required this.state});
@@ -27,7 +28,43 @@ class _BankScreenState extends State<BankScreen> {
   @override
   void initState() {
     super.initState();
+    widget.state.addListener(_onStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    if (!mounted) return;
+    final localPan = widget.state.getLocalDocument('pan');
+    if (localPan != null && !_samePan(_pan, localPan)) {
+      setState(() => _pan = localPan);
+    }
+  }
+
+  static bool _samePan(Map<String, dynamic>? a, Map<String, dynamic>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return a == b;
+    return asString(a['status']) == asString(b['status']) &&
+        asString(a['numberMasked']) == asString(b['numberMasked']) &&
+        asString(a['fileName']) == asString(b['fileName']);
+  }
+
+  static bool _panIsAdded(Map<String, dynamic>? pan) {
+    if (pan == null) return false;
+    final status = asString(pan['status']).toLowerCase().replaceAll(' ', '_');
+    return const {
+      'uploaded',
+      'submitted',
+      'under_review',
+      'in_review',
+      'verified',
+      'pending',
+    }.contains(status);
   }
 
   Future<void> _load() async {
@@ -44,14 +81,22 @@ class _BankScreenState extends State<BankScreen> {
       final panList = mapList(docs['documents'])
           .where((d) => asString(d['type']) == 'pan')
           .toList();
+      final backendPan = panList.isNotEmpty ? panList.first : null;
+      // Local session/selected PAN overlays backend so uploaded PAN is reflected.
+      final localPan = widget.state.getLocalDocument('pan');
       setState(() {
         _methods = mapList(res[0]);
-        _pan = panList.isNotEmpty ? panList.first : null;
+        _pan = localPan ?? backendPan;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      // Fall back to any locally saved PAN so the screen still reflects uploads.
+      final localPan = widget.state.getLocalDocument('pan');
+      setState(() {
+        _pan = localPan ?? _pan;
+        _loading = false;
+      });
       showToast(
         context,
         e is ApiException ? e.message : 'Could not load payout methods',
@@ -227,9 +272,9 @@ class _BankScreenState extends State<BankScreen> {
                                 InkWell(
                                   onTap: () => showToast(
                                     context,
-                                    pan == null
+                                    !_panIsAdded(pan)
                                         ? 'Upload your PAN in My documents'
-                                        : 'PAN ${asString(pan['numberMasked'], '')} is ${asString(pan['status']).replaceAll('_', ' ')}',
+                                        : 'PAN ${asString(pan?['numberMasked']).isNotEmpty ? asString(pan?['numberMasked']) : 'document'} is ${asString(pan?['status'], 'uploaded').replaceAll('_', ' ')}',
                                   ),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -254,9 +299,11 @@ class _BankScreenState extends State<BankScreen> {
                                               ),
                                               const SizedBox(height: 3),
                                               Text(
-                                                pan == null
+                                                !_panIsAdded(pan)
                                                     ? 'Add your PAN in Documents'
-                                                    : '${asString(pan['numberMasked'], 'PAN')} · ${asString(pan['status']).replaceAll('_', ' ')}',
+                                                    : asString(pan?['numberMasked']).isNotEmpty
+                                                        ? '${asString(pan?['numberMasked'])} - ${asString(pan?['status'], 'uploaded').replaceAll('_', ' ')}'
+                                                        : 'PAN ${asString(pan?['status'], 'uploaded').replaceAll('_', ' ')}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
@@ -268,26 +315,20 @@ class _BankScreenState extends State<BankScreen> {
                                             ],
                                           ),
                                         ),
-                                        if (pan != null) ...[
+                                        if (_panIsAdded(pan)) ...[
                                           const SizedBox(width: 10),
-                                          Pill(
-                                            label: asString(pan['status']) ==
-                                                    'verified'
-                                                ? 'Linked'
-                                                : 'In review',
-                                            bg: asString(pan['status']) ==
-                                                    'verified'
-                                                ? pillOk.bg
-                                                : pillWarn.bg,
-                                            fg: asString(pan['status']) ==
-                                                    'verified'
-                                                ? pillOk.fg
-                                                : pillWarn.fg,
-                                            dot: asString(pan['status']) ==
-                                                    'verified'
-                                                ? pillOk.fg
-                                                : pillWarn.fg,
-                                          ),
+                                          Builder(builder: (_) {
+                                            final status = asString(pan?['status']).toLowerCase().replaceAll(' ', '_');
+                                            final verified = status == 'verified';
+                                            return Pill(
+                                              label: verified
+                                                  ? 'Linked'
+                                                  : (status == 'uploaded' ? 'Uploaded' : 'In review'),
+                                              bg: verified ? pillOk.bg : pillWarn.bg,
+                                              fg: verified ? pillOk.fg : pillWarn.fg,
+                                              dot: verified ? pillOk.fg : pillWarn.fg,
+                                            );
+                                          }),
                                         ],
                                       ],
                                     ),

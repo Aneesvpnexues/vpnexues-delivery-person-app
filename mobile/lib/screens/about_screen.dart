@@ -1,12 +1,14 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'privacy_policy_screen.dart';
+import '../i18n/tr_text.dart';
 
 class AboutScreen extends StatefulWidget {
   const AboutScreen({super.key, required this.state});
@@ -59,6 +61,26 @@ class _AboutScreenState extends State<AboutScreen> {
 
   bool _rate = false;
   int _stars = 5;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRating();
+  }
+
+  Future<void> _loadRating() async {
+    try {
+      final res = await widget.state.api.get('/v1/app-rating');
+      if (!mounted) return;
+      final rating = res is Map ? res['rating'] : null;
+      if (rating is Map) {
+        final stars = asInt(rating['stars'], 0);
+        if (stars >= 1 && stars <= 5) {
+          setState(() => _stars = stars);
+        }
+      }
+    } catch (_) {}
+  }
 
   List<Widget> _buildLinks(double y) {
     const heights = [48.0, 48.0, 72.0, 48.0];
@@ -145,7 +167,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
     try {
       await widget.state.api.post(
-        '/v1/app-ratings',
+        '/v1/app-rating',
         body: {'stars': _stars, 'appVersion': '0.1.0'},
       );
 
@@ -153,10 +175,12 @@ class _AboutScreenState extends State<AboutScreen> {
       showToast(context, 'Thanks for the $_stars-star rating!');
     } catch (e) {
       if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not submit the rating',
-        );
+        final message = e is ApiException
+            ? (e.status == 403
+                ? 'Unable to submit your rating right now. Please try again later.'
+                : e.message)
+            : 'Could not submit the rating';
+        showToast(context, message);
       }
     }
   }

@@ -157,10 +157,28 @@ public class EngagementService {
 
     // ---------------- app rating ----------------
 
+    public Map<String, Object> myRating() {
+        Map<String, Object> row = db.one(
+                "SELECT id, partner_id, stars, comment, app_version, created_at FROM app_ratings " +
+                        "WHERE partner_id = ? ORDER BY created_at DESC LIMIT 1",
+                current.partnerId());
+        return Json.map("rating", row);
+    }
+
     public Map<String, Object> rate(Dtos.RatingBody b) {
         if (b.stars() < 1 || b.stars() > 5) throw ApiException.badRequest("INVALID_STARS", "Choose 1 to 5 stars");
-        Map<String, Object> row = db.one("INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES (?, ?, ?, ?) " +
-                "RETURNING id, stars, created_at", current.partnerId(), b.stars(), b.comment(), b.appVersion());
-        return Json.map("rating", row);
+        String pid = current.partnerId();
+        Map<String, Object> existing = db.one("SELECT id FROM app_ratings WHERE partner_id = ? ORDER BY created_at DESC LIMIT 1", pid);
+        Map<String, Object> row;
+        if (existing != null) {
+            row = db.one("UPDATE app_ratings SET stars = ?, comment = ?, app_version = ?, created_at = now() " +
+                    "WHERE id = ? RETURNING id, partner_id, stars, comment, app_version, created_at",
+                    b.stars(), b.comment(), b.appVersion(), existing.get("id"));
+        } else {
+            row = db.one("INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES (?, ?, ?, ?) " +
+                    "RETURNING id, partner_id, stars, comment, app_version, created_at",
+                    pid, b.stars(), b.comment(), b.appVersion());
+        }
+        return Json.map("ok", true, "rating", row);
     }
 }
