@@ -13,6 +13,7 @@ export default function Home() {
   const today = useApi<EarningsSummary>('/v1/earnings/summary?range=today')
   const notes = useApi<{ unreadCount: number }>('/v1/notifications?limit=1')
   const [creating, setCreating] = useState(false)
+  const [todayIso] = useState(() => new Date().toISOString())
   const next = orders.data?.[0]
   const queued = (orders.data?.length ?? 0) - 1
 
@@ -26,7 +27,7 @@ export default function Home() {
   return (
     <Screen ol="c">
       <Logo x={20} y={51} s={44} />
-      <T x={76} y={41} w={175} s={12} wt={700} lh={16.8} c={C.muted}>{date(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</T>
+      <T x={76} y={41} w={175} s={12} wt={700} lh={16.8} c={C.muted}>{date(todayIso, { weekday: 'long', day: 'numeric', month: 'long' })}</T>
       <T x={76} y={59} w={170} s={18} wt={700} lh={22.5}>{`${greeting()},\n${firstName(me?.full_name) || 'partner'}`}</T>
       <Box onClick={() => nav(P('1:3533'))} x={251} y={49} w={81} h={48} r={24} bg="#c92526" shadow="0 10px 20px rgba(9,83,52,.2)">
         <Ic icon={TriangleAlert} x={15} y={15} s={16} c="#fff" />
