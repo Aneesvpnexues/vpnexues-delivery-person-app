@@ -72,7 +72,7 @@ class _OtpScreenState extends State<OtpScreen> {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
         if (!mounted || !node.hasFocus) return;
         final ctx = _otpRowKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic, alignment: 0.3);
         }
       });

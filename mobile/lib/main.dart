@@ -40,7 +40,7 @@ Future<void> main() async {
       final url = (cfg['SUPABASE_URL'] ?? '').toString().trim();
       final key = (cfg['SUPABASE_ANON_KEY'] ?? '').toString().trim();
       if (url.isNotEmpty && key.isNotEmpty) {
-        await Supabase.initialize(url: url, anonKey: key);
+        await Supabase.initialize(url: url, publishableKey: key);
         // If session was restored before Supabase was ready, attach listener now.
         if (state.partner != null && state.online) {
           try {

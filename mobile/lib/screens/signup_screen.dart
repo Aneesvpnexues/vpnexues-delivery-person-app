@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart' hide Text;
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/firebase_phone_auth.dart';
@@ -353,51 +351,6 @@ class _SignupScreenState extends State<SignupScreen> {
       );
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<(String, int?)> _requestFirebaseOtp(
-    String phone, {
-    int? forceResendingToken,
-  }) async {
-    final completer = Completer<(String, int?)>();
-
-    await FirebaseAuth.instance.verifyPhoneNumber(
-      phoneNumber: phone,
-      timeout: const Duration(seconds: 60),
-      forceResendingToken: forceResendingToken,
-      verificationCompleted: (PhoneAuthCredential credential) {
-        // Keep manual code entry available. Firebase may also auto-verify on
-        // supported Android devices; the user can still continue via the code.
-      },
-      verificationFailed: (FirebaseAuthException error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      },
-      codeSent: (String verificationId, int? resendToken) {
-        if (!completer.isCompleted) {
-          completer.complete((verificationId, resendToken));
-        }
-      },
-      codeAutoRetrievalTimeout: (String verificationId) {
-        // The current verification ID remains valid for manual SMS entry.
-      },
-    );
-
-    return completer.future;
-  }
-
-  String _firebaseErrorMessage(FirebaseAuthException error) {
-    switch (error.code) {
-      case 'invalid-phone-number':
-        return 'Please enter a valid mobile number.';
-      case 'too-many-requests':
-        return 'Too many attempts. Please try again later.';
-      case 'quota-exceeded':
-        return 'SMS verification limit reached. Please try again later.';
-      case 'app-not-authorized':
-        return 'This app is not authorised for Firebase phone verification.';
-      default:
-        return error.message ?? 'Unable to send the verification code.';
     }
   }
 

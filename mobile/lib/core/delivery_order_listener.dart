@@ -43,8 +43,14 @@ class DeliveryOrderListener {
   DeliveryOrderListener._();
   static final DeliveryOrderListener instance = DeliveryOrderListener._();
 
-  final FlutterLocalNotificationsPlugin _notifications = FlutterLocalNotificationsPlugin();
-  final AudioPlayer _player = AudioPlayer();
+  // Plugin instances are created lazily so constructing the singleton (and
+  // clearing a session in tests or headless code) does not require a Flutter
+  // binding or platform channels.
+  FlutterLocalNotificationsPlugin? _notificationsInstance;
+  FlutterLocalNotificationsPlugin get _notifications =>
+      _notificationsInstance ??= FlutterLocalNotificationsPlugin();
+  AudioPlayer? _playerInstance;
+  AudioPlayer get _player => _playerInstance ??= AudioPlayer();
   RealtimeChannel? _channel;
   Timer? _pollTimer;
   bool _started = false;
@@ -57,20 +63,24 @@ class DeliveryOrderListener {
 
   Future<void> init() async {
     if (_started) return;
-    _started = true;
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(android: androidInit);
-    await _notifications.initialize(initSettings);
-    const AndroidNotificationChannel channel = AndroidNotificationChannel(
-      'delivery_new_orders',
-      'New delivery orders',
-      description: 'Alerts when a new delivery order is available',
-      importance: Importance.max,
-      playSound: true,
-    );
-    await _notifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(channel);
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidInit);
+      await _notifications.initialize(initSettings);
+      const AndroidNotificationChannel channel = AndroidNotificationChannel(
+        'delivery_new_orders',
+        'New delivery orders',
+        description: 'Alerts when a new delivery order is available',
+        importance: Importance.max,
+        playSound: true,
+      );
+      await _notifications
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(channel);
+      _started = true;
+    } catch (e) {
+      debugPrint('[DeliveryOrderListener] init failed: $e');
+    }
   }
 
   Future<void> setOnline(bool online, {required String partnerId}) async {
@@ -205,13 +215,13 @@ class DeliveryOrderListener {
   }
 
   Future<void> stopAlert() async {
-    try { await _player.stop(); } catch (_) {}
+    try { await _playerInstance?.stop(); } catch (_) {}
     try { await Vibration.cancel(); } catch (_) {}
   }
 
   void dispose() {
     stop();
     _controller.close();
-    _player.dispose();
+    _playerInstance?.dispose();
   }
 }

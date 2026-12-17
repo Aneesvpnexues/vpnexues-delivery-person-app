@@ -10,7 +10,13 @@ import '../core/format.dart';
 class AppState extends ChangeNotifier {
   AppState(this.api) {
     api.onSessionExpired = () {
-      unawaited(DeliveryOrderListener.instance.setOnline(false, partnerId: ''));
+      unawaited(
+        DeliveryOrderListener.instance
+            .setOnline(false, partnerId: '')
+            .catchError(
+              (Object e) => debugPrint('Delivery order listener stop failed: $e'),
+            ),
+      );
       partner = null;
       settings = {};
       unread = 0;
@@ -224,7 +230,7 @@ class AppState extends ChangeNotifier {
   void _clearSessionState() {
     partner = null;
     final lang = settings['appLanguage'];
-    settings = {if (lang != null) 'appLanguage': lang};
+    settings = {'appLanguage': ?lang};
     api.saveLocalSettings(settings);
     unread = 0;
   }
