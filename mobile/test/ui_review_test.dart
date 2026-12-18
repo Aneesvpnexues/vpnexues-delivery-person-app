@@ -15,7 +15,12 @@ Future<AppState> makeState(Map<String, dynamic> partner) async {
   final prefs = await SharedPreferences.getInstance();
   return AppState(ApiClient(prefs, httpClient: MockClient((request) async {
     expect(request.method, 'GET');
-    return http.Response(request.url.path.endsWith('/v1/documents') ? '{"documents":[]}' : '[]', 200);
+    return http.Response(
+      request.url.path.endsWith('/v1/documents')
+          ? '{"documents":[],"requiredDocuments":["license","selfie"]}'
+          : '[]',
+      200,
+    );
   })))..partner = partner;
 }
 
@@ -49,7 +54,7 @@ void main() {
   });
 
   testWidgets('document cards fit narrow and wide viewports', (tester) async {
-    final state = await makeState({});
+    final state = await makeState({'id': 'partner-docs'});
     for (final size in [const Size(360, 740), const Size(800, 1000)]) {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;

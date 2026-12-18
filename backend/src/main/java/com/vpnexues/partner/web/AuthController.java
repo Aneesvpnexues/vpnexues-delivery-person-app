@@ -1,6 +1,7 @@
 package com.vpnexues.partner.web;
 
 import com.vpnexues.partner.service.AuthService;
+import com.vpnexues.partner.common.ApiException;
 import com.vpnexues.partner.web.dto.Dtos;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -17,29 +18,54 @@ public class AuthController {
         this.service = service;
     }
 
+    @PostMapping("/signup/start")
+    public Map<String, Object> signupStart() {
+        throw legacy("Partner registration requires Firebase phone verification");
+    }
+
+    @PostMapping("/signup/verify")
+    public ResponseEntity<Map<String, Object>> signupVerify() {
+        throw legacy("Partner registration requires Firebase phone verification");
+    }
+
     @PostMapping("/signup/firebase")
-    public ResponseEntity<Map<String, Object>> firebaseSignup(@Valid @RequestBody Dtos.FirebaseSignup body) {
-        return ResponseEntity.status(201).body(service.firebaseSignup(body));
-    }
-
-    @PostMapping("/login")
-    public Map<String, Object> login(@Valid @RequestBody Dtos.LoginBody body) {
-        return service.login(body);
-    }
-
-    @PostMapping("/login/firebase")
-    public Map<String, Object> firebaseLogin(@Valid @RequestBody Dtos.FirebaseLogin body) {
-        return service.firebaseLogin(body);
+    public ResponseEntity<Map<String, Object>> signupFirebase(@Valid @RequestBody Dtos.FirebaseSignup body) {
+        return ResponseEntity.status(201).body(service.signupWithFirebaseIdToken(body));
     }
 
     @PostMapping("/password")
-    public Map<String, Object> setPassword(@Valid @RequestBody Dtos.PasswordBody body) {
-        return service.setPassword(body);
+    public Map<String, Object> setPassword() {
+        throw legacy("Partner password authentication has been removed");
     }
 
-    @PostMapping("/password/reset/firebase")
-    public Map<String, Object> firebasePasswordReset(@Valid @RequestBody Dtos.FirebasePasswordReset body) {
-        return service.firebasePasswordReset(body);
+    @PostMapping("/login")
+    public Map<String, Object> login() {
+        throw legacy("Partner sign-in requires Firebase phone verification");
+    }
+
+    @PostMapping("/login/otp/start")
+    public Map<String, Object> loginOtpStart() {
+        throw legacy("Partner sign-in requires Firebase phone verification");
+    }
+
+    @PostMapping("/login/otp/verify")
+    public Map<String, Object> loginOtpVerify() {
+        throw legacy("Partner sign-in requires Firebase phone verification");
+    }
+
+    @PostMapping("/login/firebase")
+    public Map<String, Object> loginFirebase(@Valid @RequestBody Dtos.FirebaseExchange body) {
+        return service.loginWithFirebaseIdToken(body.idToken());
+    }
+
+    @PostMapping("/password/reset/start")
+    public Map<String, Object> passwordResetStart() {
+        throw legacy("Partner password reset has been removed");
+    }
+
+    @PostMapping("/password/reset/verify")
+    public Map<String, Object> passwordResetVerify() {
+        throw legacy("Partner password reset has been removed");
     }
 
     @PostMapping("/refresh")
@@ -50,5 +76,9 @@ public class AuthController {
     @PostMapping("/logout")
     public Map<String, Object> logout(@Valid @RequestBody Dtos.RefreshBody body) {
         return service.logout(body);
+    }
+
+    private ApiException legacy(String message) {
+        return new ApiException(410, "PARTNER_PASSWORDLESS_AUTH_ONLY", message);
     }
 }

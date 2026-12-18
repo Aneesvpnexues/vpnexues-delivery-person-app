@@ -93,7 +93,7 @@ class _ProfileTabState extends State<ProfileTab> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     final me = widget.state.partner ?? {};
     final kycStatus = asString(me['kycStatus'], 'not_started');
     final kycColor = _kycColors[kycStatus] ?? _kycColors['not_started']!;

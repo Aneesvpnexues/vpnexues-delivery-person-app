@@ -1,4 +1,4 @@
-﻿-- V13 – Service coverage: all major Tamil Nadu cities and Bengaluru
+-- V20 – Service coverage: all major Tamil Nadu cities and Bengaluru
 
 INSERT INTO cities (name, state) VALUES
   ('Ariyalur', 'Tamil Nadu'),

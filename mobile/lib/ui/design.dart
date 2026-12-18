@@ -9,6 +9,14 @@ import '../i18n/tr_text.dart';
 
 const double kDesignW = 412;
 const double kDesignH = 915;
+const double kBottomSlack = 30;
+
+/// Localized strings with an English fallback so isolated screens/widgets
+/// still render when a host app omits [AppLocalizations.delegate].
+AppLocalizations l10nOf(BuildContext context) {
+  return Localizations.of<AppLocalizations>(context, AppLocalizations) ??
+      lookupAppLocalizations(const Locale('en'));
+}
 
 class C {
   static const bg = Color(0xFFF7F8F1);
@@ -314,19 +322,11 @@ class Logo extends StatelessWidget {
     final body = SizedBox(
       width: s,
       height: s,
-      child: ClipOval(
-        child: Stack(
-          clipBehavior: Clip.hardEdge,
-          children: [
-            Positioned(
-              left: -1.1589 * s,
-              top: -0.7059 * s,
-              width: 3.3113 * s,
-              height: 7.3529 * s,
-              child: Image.asset('assets/logo.png', fit: BoxFit.fill, gaplessPlayback: true),
-            ),
-          ],
-        ),
+      child: Image.asset(
+        'assets/vpnexues_official_logo.png',
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.high,
       ),
     );
     if (x == null || y == null) return body;
@@ -361,12 +361,20 @@ class CornerLeaves extends StatelessWidget {
 }
 
 class BackBar extends StatelessWidget {
-  const BackBar({super.key, this.title, this.onBack, this.right, this.step});
+  const BackBar({
+    super.key,
+    this.title,
+    this.onBack,
+    this.right,
+    this.step,
+    this.totalSteps = 5,
+  });
 
   final String? title;
   final VoidCallback? onBack;
   final Widget? right;
   final int? step;
+  final int totalSteps;
 
   @override
   Widget build(BuildContext context) {
@@ -395,7 +403,19 @@ class BackBar extends StatelessWidget {
         if (title != null)
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
-          DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(
+            totalSteps == 5
+                ? (l?.stepOf5(step!) ?? 'Step ${step!} of 5')
+                : 'Step $step of $totalSteps',
+            x: 325,
+            y: 57,
+            w: 68,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.muted,
+            align: TextAlign.right,
+          ),
         ?right,
       ],
     );
@@ -642,7 +662,7 @@ class OutlineButton extends StatelessWidget {
 enum BtnKind { primary, outline, yellow, muted, danger }
 
 class Btn extends StatelessWidget {
-  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon});
+  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon, this.iconAfter = false});
 
   final double x;
   final double? y;
@@ -653,6 +673,7 @@ class Btn extends StatelessWidget {
   final BtnKind kind;
   final double fs;
   final IconData? icon;
+  final bool iconAfter;
 
   @override
   Widget build(BuildContext context) {
@@ -673,7 +694,7 @@ class Btn extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
+            if (icon != null && !iconAfter) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
             Flexible(
               child: Text(
                 label,
@@ -683,6 +704,7 @@ class Btn extends StatelessWidget {
                 style: TextStyle(fontFamily: 'Inter', fontSize: fs, fontWeight: FontWeight.w700, color: fg),
               ),
             ),
+            if (icon != null && iconAfter) ...[const SizedBox(width: 8), Icon(icon, size: 16, color: fg)],
           ],
         ),
       ),
@@ -810,7 +832,7 @@ class BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     final bottomInset = MediaQuery.of(context).padding.bottom;
     // Keep navigation above the system inset.
     final bottom = 16.0 + bottomInset;
@@ -884,21 +906,35 @@ class BottomNav extends StatelessWidget {
 }
 
 class Steps extends StatelessWidget {
-  const Steps({super.key, required this.step});
+  const Steps({super.key, required this.step, this.totalSteps = 5});
 
   final int step;
+  final int totalSteps;
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final AppLocalizations? l =
+        Localizations.of<AppLocalizations>(context, AppLocalizations);
     return Stack(
       children: [
-        DTxt(l.stepOf5(step), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
-        for (var i = 0; i < 5; i++)
+        DTxt(
+          totalSteps == 5
+              ? (l?.stepOf5(step) ?? 'Step $step of 5')
+              : 'Step $step of $totalSteps',
+          x: 325,
+          y: 57,
+          w: 68,
+          s: 11,
+          wt: FontWeight.w700,
+          lh: 15.4,
+          c: C.muted,
+          align: TextAlign.right,
+        ),
+        for (var i = 0; i < totalSteps; i++)
           DBox(
-            x: 20 + i * 76.0,
+            x: totalSteps == 2 ? 20 + i * 192.0 : 20 + i * 76.0,
             y: 104,
-            w: 70,
+            w: totalSteps == 2 ? 180 : 70,
             h: 6,
             r: 3,
             bg: i < step - 1 ? C.green : (i == step - 1 ? C.lime : C.line),

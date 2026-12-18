@@ -1,4 +1,4 @@
-﻿-- V12 – Expand service cities across Indian states/UTs
+-- V19 – Expand service cities across Indian states/UTs
 
 INSERT INTO cities (name, state) VALUES
   ('Visakhapatnam', 'Andhra Pradesh'),

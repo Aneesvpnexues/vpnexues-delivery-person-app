@@ -5,32 +5,25 @@ import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
 import '../core/delivery_order_listener.dart';
+import '../core/firebase_startup.dart';
 import '../core/format.dart';
+import '../core/token_vault.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.api) {
-    api.onSessionExpired = () {
-      unawaited(
-        DeliveryOrderListener.instance
-            .setOnline(false, partnerId: '')
-            .catchError(
-              (Object e) => debugPrint('Delivery order listener stop failed: $e'),
-            ),
-      );
-      partner = null;
-      settings = {};
-      unread = 0;
-      earningsByRange.clear();
-      if (!_disposed) notifyListeners();
-    };
+    api.onSessionExpired = _handleSessionExpired;
   }
 
   final ApiClient api;
 
   bool booting = true;
   bool offline = false;
+  bool retrying = false;
+  bool firebaseReady = false;
+  String? firebaseNotice;
   Future<void>? _resuming;
   Map<String, dynamic>? partner;
+  CachedPartnerProfile? cachedPartner;
   Map<String, dynamic> settings = {};
 
   // Frontend-only document selections shared by signup and My Documents.
@@ -49,7 +42,8 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Map<String, dynamic>? getLocalDocument(String type) => localDocuments[documentTypeKey(type)];
+  Map<String, dynamic>? getLocalDocument(String type) =>
+      localDocuments[documentTypeKey(type)];
 
   void saveLocalDocument({
     required String type,
@@ -94,8 +88,9 @@ class AppState extends ChangeNotifier {
   void upsertDemoOrder(Map<String, dynamic> order) {
     final id = asString(order['id']);
     final copy = Map<String, dynamic>.from(order);
-    final index =
-        id.isEmpty ? -1 : demoOrders.indexWhere((o) => asString(o['id']) == id);
+    final index = id.isEmpty
+        ? -1
+        : demoOrders.indexWhere((o) => asString(o['id']) == id);
     if (index >= 0) {
       demoOrders[index] = copy;
     } else {
@@ -106,7 +101,7 @@ class AppState extends ChangeNotifier {
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
   Map<String, dynamic>? earningsFor(String range) => earningsByRange[range];
@@ -128,17 +123,22 @@ class AppState extends ChangeNotifier {
 
   void setEarningsSummary(String range, Map<String, dynamic> summary) {
     earningsByRange[range] = Map<String, dynamic>.from(summary);
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
-  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) async {
+  Future<Map<String, dynamic>?> refreshEarnings({
+    String range = 'today',
+  }) async {
     if (!loggedIn) return earningsByRange[range];
     try {
-      final res = await api.get('/v1/earnings/summary', query: {'range': range});
+      final res = await api.get(
+        '/v1/earnings/summary',
+        query: {'range': range},
+      );
       if (res is Map) {
         final map = Map<String, dynamic>.from(res);
         earningsByRange[range] = map;
-        if (!_disposed) notifyListeners();
+        _notify();
         return map;
       }
     } catch (_) {}
@@ -153,14 +153,22 @@ class AppState extends ChangeNotifier {
 
   bool _disposed = false;
   Future<void>? _bootFuture;
+  int _authGeneration = 0;
 
-  static String displayNameFrom(String? raw, {String? phone, String fallback = 'Partner'}) {
+  static String displayNameFrom(
+    String? raw, {
+    String? phone,
+    String fallback = 'Partner',
+  }) {
     final name = (raw ?? '').trim();
     if (name.isEmpty) return fallback;
     final nameDigits = name.replaceAll(RegExp(r'\D'), '');
     final phoneDigits = (phone ?? '').replaceAll(RegExp(r'\D'), '');
     if (nameDigits.length >= 10 &&
-        (phoneDigits.isNotEmpty && (nameDigits == phoneDigits || phoneDigits.endsWith(nameDigits) || nameDigits.endsWith(phoneDigits)))) {
+        (phoneDigits.isNotEmpty &&
+            (nameDigits == phoneDigits ||
+                phoneDigits.endsWith(nameDigits) ||
+                nameDigits.endsWith(phoneDigits)))) {
       return fallback;
     }
     // If name is just digits and looks like a phone number, don't show it as a name.
@@ -169,12 +177,22 @@ class AppState extends ChangeNotifier {
   }
 
   bool get loggedIn => partner != null;
+  String? get partnerId {
+    final id = partner?['id']?.toString();
+    return id == null || id.isEmpty ? null : id;
+  }
+
   bool get online => asBool(partner?['isOnline']);
-  String get name => displayNameFrom(asString(partner?['fullName']), phone: asString(partner?['phone']));
+  String get name => displayNameFrom(
+    asString(partner?['fullName']),
+    phone: asString(partner?['phone']),
+  );
   String get kycStatus => asString(partner?['kycStatus'], 'not_started');
+  String get accountStatus => asString(partner?['status'], 'onboarding');
 
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
-  Future<void> saveSignupDraft(Map<String, dynamic> draft) => api.saveSignupDraft(draft);
+  Future<void> saveSignupDraft(Map<String, dynamic> draft) =>
+      api.saveSignupDraft(draft);
   Future<void> saveLoginPhone(String phone) => api.saveLoginPhone(phone);
 
   bool get isDarkMode => asBool(settings['darkModeAtNight']);
@@ -183,25 +201,36 @@ class AppState extends ChangeNotifier {
   Locale get locale {
     // The language picked on this phone wins over the server value.
     final String lang = asString(
-        settings['appLanguage'],
-        isLocalizationTestMode
-            ? asString(settings['language'], 'en')
-            : asString(partner?['language'], asString(settings['language'], 'en')));
+      settings['appLanguage'],
+      isLocalizationTestMode
+          ? asString(settings['language'], 'en')
+          : asString(
+              partner?['language'],
+              asString(settings['language'], 'en'),
+            ),
+    );
     switch (lang) {
-      case 'en': return const Locale('en');
-      case 'ta': return const Locale('ta');
-      case 'hi': return const Locale('hi');
-      case 'ml': return const Locale('ml');
-      case 'te': return const Locale('te');
-      case 'kn': return const Locale('kn');
-      default: return const Locale('en');
+      case 'en':
+        return const Locale('en');
+      case 'ta':
+        return const Locale('ta');
+      case 'hi':
+        return const Locale('hi');
+      case 'ml':
+        return const Locale('ml');
+      case 'te':
+        return const Locale('te');
+      case 'kn':
+        return const Locale('kn');
+      default:
+        return const Locale('en');
     }
   }
 
   void updateLocalSettings(Map<String, dynamic> patch) {
     settings = {...settings, ...patch};
     api.saveLocalSettings(settings);
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
   Future<void> saveLanguage(String code) async {
@@ -221,6 +250,22 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
+  void _handleSessionExpired() {
+    _authGeneration++;
+    unawaited(
+      DeliveryOrderListener.instance
+          .setOnline(false, partnerId: '')
+          .catchError((Object e) {
+            debugPrint('Delivery order listener stop failed: $e');
+          }),
+    );
+    _clearSessionState();
+    earningsByRange.clear();
+    localDocuments.clear();
+    demoOrders.clear();
+    _notify();
+  }
+
   static bool _invalidSession(ApiException e) =>
       e.status == 401 ||
       e.code == 'UNAUTHENTICATED' ||
@@ -229,10 +274,82 @@ class AppState extends ChangeNotifier {
 
   void _clearSessionState() {
     partner = null;
+    cachedPartner = null;
     final lang = settings['appLanguage'];
     settings = {'appLanguage': ?lang};
     api.saveLocalSettings(settings);
+    cities = [];
+    citiesFailed = false;
     unread = 0;
+  }
+
+  Future<void> _handleAuthBootstrapFailure(
+    Object error, {
+    required int attempt,
+    required int sessionEpoch,
+  }) async {
+    if (attempt != _authGeneration) return;
+    _clearSessionState();
+    final definitive =
+        error is ApiException &&
+        (_invalidSession(error) ||
+            error.code == 'INVALID_PROFILE' ||
+            error.code == 'SESSION_IDENTITY_MISMATCH');
+    if (sessionEpoch >= 0 && definitive) {
+      await api.clearIfSessionGeneration(sessionEpoch);
+    } else if (sessionEpoch >= 0 &&
+        error is ApiException &&
+        (error.status == 0 || error.status >= 500)) {
+      offline = true;
+    }
+    _notify();
+  }
+
+  /// Records the non-fatal Firebase startup result for UI notice and gating.
+  void applyFirebaseStartup(FirebaseStartupResult result) {
+    firebaseReady = result.ready;
+    firebaseNotice = result.ready ? null : result.message;
+    _notify();
+  }
+
+  void dismissFirebaseNotice() {
+    firebaseNotice = null;
+    _notify();
+  }
+
+  /// Retries startup data after a network failure without discarding tokens.
+  Future<void> retryAfterOffline() async {
+    if (booting || retrying) return;
+    final epoch = api.sessionGeneration;
+    retrying = true;
+    _notify();
+    try {
+      await api.flushPendingLogout();
+      if (epoch != api.sessionGeneration) return;
+      await loadCities();
+      if (epoch != api.sessionGeneration) return;
+      if (api.hasSession) {
+        await api.ensureFreshToken();
+        if (epoch != api.sessionGeneration) return;
+        await loadMe();
+      }
+      offline = citiesFailed;
+    } on ApiException catch (e) {
+      if (epoch != api.sessionGeneration) return;
+      if (_invalidSession(e)) {
+        await api.expireSession();
+        _clearSessionState();
+        offline = false;
+      } else {
+        offline = true;
+      }
+    } catch (_) {
+      if (epoch != api.sessionGeneration) return;
+      offline = true;
+    } finally {
+      retrying = false;
+      _notify();
+    }
   }
 
   Future<void> boot() {
@@ -241,31 +358,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> _runBoot() async {
     booting = true;
-    var openedFromCache = false;
     try {
       await api.restore();
       settings = api.getLocalSettings();
-
-      // Non-blocking: these are not required to decide the initial route.
-      unawaited(api.flushPendingLogout().catchError((Object e) {
-        debugPrint('Pending logout flush failed: $e');
-      }));
-      unawaited(loadCities());
-
+      await api.flushPendingLogout();
+      cachedPartner = await api.readCachedPartnerProfile();
+      await loadCities();
       if (api.hasSession) {
-        final cachedPartner = api.getLocalPartner();
-        if (cachedPartner != null) {
-          // Open immediately with the cached session/profile, then refresh
-          // in the background so startup is not blocked by network calls.
-          partner = cachedPartner;
-          offline = false;
-          booting = false;
-          openedFromCache = true;
-          if (!_disposed) notifyListeners();
-          unawaited(_refreshSessionInBackground());
-          return;
-        }
-
         await api.ensureFreshToken();
         await loadMe();
         try {
@@ -276,40 +375,6 @@ class AppState extends ChangeNotifier {
         } catch (e) {
           debugPrint('Delivery order listener setup failed: $e');
         }
-        offline = false;
-      } else {
-        offline = false;
-      }
-    } on ApiException catch (e) {
-      if (_invalidSession(e)) {
-        await api.expireSession();
-        _clearSessionState();
-      } else {
-        offline = true;
-      }
-    } catch (e, stack) {
-      debugPrint('App initialization failed: $e');
-      debugPrintStack(stackTrace: stack);
-      offline = true;
-    } finally {
-      if (!openedFromCache) {
-        booting = false;
-        if (!_disposed) notifyListeners();
-      }
-    }
-  }
-
-  Future<void> _refreshSessionInBackground() async {
-    try {
-      await api.ensureFreshToken();
-      await loadMe();
-      try {
-        await DeliveryOrderListener.instance.setOnline(
-          online,
-          partnerId: asString(partner?['id']),
-        );
-      } catch (e) {
-        debugPrint('Delivery order listener setup failed: $e');
       }
       offline = false;
     } on ApiException catch (e) {
@@ -317,48 +382,55 @@ class AppState extends ChangeNotifier {
         await api.expireSession();
         _clearSessionState();
       } else {
+        // Network/server errors must not destroy a valid stored session.
         offline = true;
+        cachedPartner = await api.readCachedPartnerProfile();
       }
-    } catch (e) {
-      debugPrint('Background session refresh failed: $e');
+    } catch (_) {
       offline = true;
+    } finally {
+      booting = false;
+      _notify();
     }
-    if (!_disposed) notifyListeners();
   }
 
+  /// Called when the app returns to the foreground. Shares the single-flight
+  /// refresh with boot so startup and resume cannot double-spend a token.
   Future<void> resumeSession() {
     if (booting || !api.hasSession) return Future.value();
     return _resuming ??= _doResume().whenComplete(() => _resuming = null);
   }
 
   Future<void> _doResume() async {
+    final epoch = api.sessionGeneration;
     try {
-      // Non-blocking: don't delay session refresh/user load on logout cleanup.
-      unawaited(api.flushPendingLogout().catchError((Object e) {
-        debugPrint('Pending logout flush failed: $e');
-      }));
+      await api.flushPendingLogout();
+      if (epoch != api.sessionGeneration) return;
       await api.ensureFreshToken();
+      if (epoch != api.sessionGeneration) return;
       await loadMe();
+      if (epoch != api.sessionGeneration) return;
       offline = false;
     } on ApiException catch (e) {
+      if (epoch != api.sessionGeneration) return;
       if (_invalidSession(e)) {
         await api.expireSession();
         _clearSessionState();
       } else {
         offline = true;
       }
-    } catch (e) {
-      debugPrint('Session resume failed: $e');
+    } catch (_) {
+      if (epoch != api.sessionGeneration) return;
       offline = true;
     }
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
   Future<void> loadCities() async {
     if (citiesLoading) return;
     citiesLoading = true;
     citiesFailed = false;
-    if (!_disposed) notifyListeners();
+    _notify();
     try {
       cities = mapList(await api.get('/v1/cities'));
       citiesFailed = cities.isEmpty;
@@ -367,30 +439,54 @@ class AppState extends ChangeNotifier {
       debugPrint('Cities loading failed: $e');
     } finally {
       citiesLoading = false;
-      if (!_disposed) notifyListeners();
+      _notify();
     }
   }
 
   Future<void> loadMe() async {
+    final epoch = api.sessionGeneration;
     final res = await api.get('/v1/me');
-    partner = Map<String, dynamic>.from(res as Map);
-    if (!_disposed) notifyListeners();
-    // Persist profile and load secondary data in parallel to reduce latency.
-    await Future.wait([
-      api.saveLocalPartner(partner!),
-      _loadSettings(),
-      refreshUnread(),
-    ]);
+    if (epoch != api.sessionGeneration) return;
+    final profile = Map<String, dynamic>.from(res as Map);
+    final id = profile['id']?.toString();
+    if (id == null || id.isEmpty) {
+      throw ApiException(
+        502,
+        'INVALID_PROFILE',
+        'The server returned an invalid partner profile',
+      );
+    }
+    // Drop all user-scoped state before applying another identity. This keeps
+    // settings and notification counts from a previous account out of view.
+    if (partnerId != id) {
+      settings = {};
+      unread = 0;
+    }
+    partner = profile;
+    await api.saveValidatedPartnerProfile(profile);
+    await api.saveLocalPartner(profile);
+    if (epoch != api.sessionGeneration) return;
+    cachedPartner = CachedPartnerProfile(
+      partnerId: id,
+      fullName: asString(profile['fullName'], 'Partner'),
+      partnerCode: profile['partnerCode']?.toString(),
+    );
+    await _loadSettings();
+    if (epoch != api.sessionGeneration) return;
+    await refreshUnread();
+    _notify();
   }
 
   Future<void> _loadSettings() async {
     try {
       final result = await api.get('/v1/me/settings');
       final local = api.getLocalSettings();
-      final remote = result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
+      final remote = result is Map
+          ? Map<String, dynamic>.from(result)
+          : <String, dynamic>{};
       settings = {...local, ...remote};
       await api.saveLocalSettings(settings);
-      if (!_disposed) notifyListeners();
+      _notify();
     } catch (e) {
       debugPrint('Settings loading failed: $e');
     }
@@ -398,105 +494,120 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshUnread() async {
     try {
-      final result = await api.get('/v1/notifications', query: {'limit': '1'});
-      unread = result is Map ? asInt(result['unreadCount']) : 0;
-      if (!_disposed) notifyListeners();
-    } catch (e) {
-      debugPrint('Notification loading failed: $e');
+      final n = await api.get('/v1/notifications', query: {'limit': '1'});
+      unread = n is Map ? asInt(n['unreadCount']) : 0;
+      _notify();
+    } catch (_) {}
+  }
+
+  /// Exchanges a server-verified Firebase ID token for the existing backend
+  /// session. The phone identity comes only from the token; the client sends
+  /// no phone number and stores no Firebase credential.
+  Future<void> loginWithFirebaseIdToken(String idToken) async {
+    final attempt = ++_authGeneration;
+    var epoch = -1;
+    if (idToken.trim().isEmpty) {
+      throw ApiException(
+        401,
+        'FIREBASE_TOKEN_INVALID',
+        'Firebase verification failed. Sign in again',
+      );
+    }
+    try {
+      final res = await api.post(
+        '/v1/auth/login/firebase',
+        body: {'idToken': idToken},
+        auth: false,
+      );
+      if (attempt != _authGeneration) return;
+      epoch = await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) {
+        await api.clearIfSessionGeneration(epoch);
+        return;
+      }
+      _clearSessionState();
+      offline = false;
+      await loadMe();
+    } catch (error) {
+      if (attempt == _authGeneration && epoch < 0 && api.hasSession) {
+        await api.clear(retainForRevocation: true);
+      }
+      await _handleAuthBootstrapFailure(
+        error,
+        attempt: attempt,
+        sessionEpoch: epoch,
+      );
+      rethrow;
     }
   }
 
-  Future<void> login(String phone, String password) async {
-    final res = await api.post('/v1/auth/login', body: {'phone': phone, 'password': password});
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await Future.wait([
-      api.saveLoginPhone(phone),
-      loadMe(),
-    ]);
-  }
-
-  Future<void> firebaseLogin({required String idToken, required String phone}) async {
-    final res = await api.post('/v1/auth/login/firebase', body: {'idToken': idToken, 'phone': phone});
-    await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await Future.wait([
-      api.saveLoginPhone(phone),
-      loadMe(),
-    ]);
-  }
-
-  Future<void> firebaseSignup({required String idToken}) async {
-    final draft = signupDraft;
-    final cityId = int.tryParse(draft['cityId']?.toString() ?? '');
-    final cityName = asString(draft['cityName']).trim();
-    if (cityId == null && cityName.isEmpty) {
-      throw Exception('Please select a city.');
+  /// Creates a partner only after the backend verifies the Firebase ID token.
+  /// The phone is deliberately omitted; Spring derives it from the signed token.
+  Future<void> signupWithFirebaseIdToken(
+    String idToken, {
+    required String fullName,
+    required int? cityId,
+    required String vehicleType,
+    String? referralCode,
+  }) async {
+    final attempt = ++_authGeneration;
+    var epoch = -1;
+    if (idToken.trim().isEmpty) {
+      throw ApiException(
+        401,
+        'FIREBASE_TOKEN_INVALID',
+        'Firebase verification failed. Sign in again',
+      );
     }
-    final phone = draft['phoneE164']?.toString() ?? '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
-    if (!phone.startsWith('+')) {
-      throw Exception('The signup phone number is not in international format.');
+    try {
+      final res = await api.post(
+        '/v1/auth/signup/firebase',
+        body: {
+          'idToken': idToken,
+          'fullName': fullName,
+          'cityId': cityId,
+          'vehicleType': vehicleType,
+          'referralCode': (referralCode == null || referralCode.trim().isEmpty)
+              ? null
+              : referralCode.trim(),
+          'acceptedTerms': true,
+        },
+        auth: false,
+      );
+      if (attempt != _authGeneration) return;
+      epoch = await api.setTokens(Map<String, dynamic>.from(res as Map));
+      if (attempt != _authGeneration) {
+        await api.clearIfSessionGeneration(epoch);
+        return;
+      }
+      _clearSessionState();
+      offline = false;
+      await loadMe();
+    } catch (error) {
+      if (attempt == _authGeneration && epoch < 0 && api.hasSession) {
+        await api.clear(retainForRevocation: true);
+      }
+      await _handleAuthBootstrapFailure(
+        error,
+        attempt: attempt,
+        sessionEpoch: epoch,
+      );
+      rethrow;
     }
-    final fullName = asString(draft['fullName']).trim();
-    final vehicleType = asString(draft['vehicleType']).trim();
-    if (fullName.length < 2) throw Exception('Enter your full name.');
-    if (vehicleType.isEmpty) throw Exception('Select a vehicle type.');
-
-    final body = <String, dynamic>{
-      'idToken': idToken,
-      'fullName': fullName,
-      'phone': phone,
-      'vehicleType': vehicleType,
-      'acceptedTerms': draft['acceptedTerms'] == true,
-    };
-    if (cityId != null) {
-      body['cityId'] = cityId;
-    } else {
-      body['cityName'] = cityName;
-    }
-    final referral = draft['referralCode']?.toString().trim();
-    if (referral != null && referral.isNotEmpty) body['referralCode'] = referral;
-
-    final response = await api.post('/v1/auth/signup/firebase', body: body);
-    await api.setTokens(Map<String, dynamic>.from(response as Map));
-    offline = false;
-    await loadMe();
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> setPassword(String password) async {
-    await api.post('/v1/auth/password', body: {'password': password});
-  }
-
-  Future<Map<String, dynamic>> resetStart(String phone) async {
-    final res = await api.post(
-      '/v1/auth/password/reset/start',
-      body: {'phone': phone},
-    );
-    return Map<String, dynamic>.from(res as Map);
-  }
-
-  Future<void> resetVerify(String phone, String code, String password) async {
-    await api.post(
-      '/v1/auth/password/reset/verify',
-      body: {
-        'phone': phone,
-        'code': code,
-        'password': password,
-      },
-    );
-  }
-
-  Future<void> firebasePasswordReset({required String idToken, required String phone, required String password}) async {
-    await api.post('/v1/auth/password/reset/firebase', body: {'idToken': idToken, 'phone': phone, 'password': password});
   }
 
   Future<void> toggleOnline(bool value) async {
     final res = await api.put('/v1/me/online', body: {'online': value});
     partner?['isOnline'] = res is Map ? res['online'] : value;
-    await DeliveryOrderListener.instance.setOnline(
-      asBool(partner?['isOnline']),
-      partnerId: asString(partner?['id']),
-    );
-    if (!_disposed) notifyListeners();
+    try {
+      await DeliveryOrderListener.instance.setOnline(
+        asBool(partner?['isOnline']),
+        partnerId: asString(partner?['id']),
+      );
+    } catch (e) {
+      debugPrint('Delivery order listener update failed: $e');
+    }
+    _notify();
   }
 
   Future<void> saveSettings(Map<String, dynamic> patch) async {
@@ -507,7 +618,7 @@ class AppState extends ChangeNotifier {
       if (res is Map) ...Map<String, dynamic>.from(res),
     };
     await api.saveLocalSettings(settings);
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
   Future<void> saveProfile(Map<String, dynamic> patch) async {
@@ -517,32 +628,47 @@ class AppState extends ChangeNotifier {
 
   Future<void> logout() async {
     final token = api.refreshToken;
+    _authGeneration++;
+    final clearing = api.clear(retainForRevocation: token != null);
+    final stopping = DeliveryOrderListener.instance
+        .setOnline(false, partnerId: '')
+        .catchError((Object e) {
+          debugPrint('Delivery order listener stop failed: $e');
+        });
+    _clearSessionState();
+    earningsByRange.clear();
+    localDocuments.clear();
+    demoOrders.clear();
+    offline = false;
+    _notify();
+    await clearing;
+    await api.clearLocalPartner();
+    await stopping;
     if (token != null) {
       try {
-        await api.post('/v1/auth/logout', body: {'refreshToken': token}, auth: false, timeout: const Duration(seconds: 15));
+        await api.post(
+          '/v1/auth/logout',
+          body: {'refreshToken': token},
+          auth: false,
+          timeout: const Duration(seconds: 15),
+        );
+        await api.removePendingLogout(token);
       } on ApiException catch (e) {
         if (e.status == 0 || e.status >= 500) {
-          await api.clear(retainForRevocation: true);
-          await api.clearLocalPartner();
-          _clearSessionState();
           offline = true;
           _notify();
           return;
         }
-      } catch (e) {
-        debugPrint('Remote logout failed: $e');
-        await api.clear(retainForRevocation: true);
-        await api.clearLocalPartner();
-        _clearSessionState();
+        // 401/404 means the session is already invalid on the server.
+        if (e.status == 401 || e.status == 404) {
+          await api.removePendingLogout(token);
+        }
+      } catch (_) {
         offline = true;
         _notify();
         return;
       }
     }
-    await api.clear();
-    await api.clearLocalPartner();
-    _clearSessionState();
-    _notify();
   }
 
   void _notify() {

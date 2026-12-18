@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -9,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/api_client.dart';
 import 'core/delivery_order_listener.dart';
+import 'core/firebase_startup.dart';
 import 'core/session_lifecycle.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'screens/root_gate.dart';
@@ -17,13 +17,12 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // Start Firebase init immediately, but don't block first paint on it.
-  final firebaseReady = Firebase.initializeApp();
+  // Firebase is optional at startup. A missing or invalid client configuration
+  // must never stop the app from restoring a stored partner session.
+  final firebase = await initializeFirebaseSafely();
   final prefs = await SharedPreferences.getInstance();
-
-  final api = ApiClient(prefs);
-  final state = AppState(api);
+  final state = AppState(ApiClient(prefs));
+  state.applyFirebaseStartup(firebase);
   runApp(PartnerApp(state: state));
 
   // Start boot after the first frame so the splash UI paints immediately.
@@ -57,13 +56,6 @@ Future<void> main() async {
       debugPrint('Supabase init failed: $e');
     }
   }();
-
-  // Ensure Firebase finishes initializing for OTP flows.
-  try {
-    await firebaseReady;
-  } catch (e) {
-    debugPrint('Firebase init failed: $e');
-  }
 }
 
 class PartnerApp extends StatelessWidget {

@@ -19,45 +19,17 @@ public final class Dtos {
     private Dtos() {}
 
     // ---- Auth ----
-    public record SignupStart(
-            @NotBlank String fullName,
-            @NotBlank String phone,
-            @NotNull Integer cityId,
-            @NotBlank String vehicleType,
-            String referralCode,
-            Boolean acceptedTerms) {}
+    public record RefreshBody(@NotBlank String refreshToken) {}
 
-    public record SignupVerify(@NotBlank String phone, @NotBlank String code) {}
+    public record FirebaseExchange(@NotBlank @Size(max = 4096) String idToken) {}
 
     public record FirebaseSignup(
-            @NotBlank String idToken,
-            @NotBlank String fullName,
-            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone,
-            @NotNull Integer cityId,
+            @NotBlank @Size(max = 4096) String idToken,
+            @NotBlank @Size(min = 2, max = 80) String fullName,
+            @Positive Integer cityId,
             @NotBlank String vehicleType,
-            String referralCode,
-            Boolean acceptedTerms) {}
-
-    /** Firebase SMS OTP login: client verifies phone with Firebase, backend verifies ID token and issues session. */
-    public record FirebaseLogin(
-            @NotBlank String idToken,
-            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone) {}
-
-    /** Firebase SMS OTP password reset: client verifies phone with Firebase, backend verifies ID token and sets password. */
-    public record FirebasePasswordReset(
-            @NotBlank String idToken,
-            @NotBlank @Pattern(regexp = "^\\+[1-9]\\d{7,14}$") String phone,
-            @NotBlank String password) {}
-
-    public record PasswordBody(@NotBlank String password) {}
-
-    public record LoginBody(@NotBlank String phone, @NotBlank String password) {}
-
-    public record PhoneBody(@NotBlank String phone) {}
-
-    public record ResetVerify(@NotBlank String phone, @NotBlank String code, @NotBlank String password) {}
-
-    public record RefreshBody(@NotBlank String refreshToken) {}
+            @Size(max = 80) String referralCode,
+            @NotNull Boolean acceptedTerms) {}
 
     // ---- Partner ----
     public record UpdateMe(String email, String dateOfBirth, String bloodGroup, String address, String language) {}
@@ -66,7 +38,7 @@ public final class Dtos {
 
     public record SettingsBody(Boolean autoAcceptNearby, String navigationApp, Boolean newOrderSound,
                                Boolean payoutAlerts, Boolean offersCampaigns, Boolean darkModeAtNight,
-                               Boolean dataSaver, Boolean voiceNavigation, Boolean fingerprintUnlock) {}
+                               Boolean dataSaver, Boolean voiceNavigation) {}
 
     public record RadiusBody(@NotNull Integer radiusKm) {}
 
@@ -145,6 +117,9 @@ public final class Dtos {
     }
 
     public record AssignBody(@NotBlank String partnerId) {}
+
+    /** Payload for a future authenticated seller event integration; no public endpoint accepts it yet. */
+    public record SellerConfirmBody(@Size(max = 80) String actor) {}
 
     public record CancelBody(@NotBlank String reason) {}
 

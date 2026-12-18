@@ -1,24 +1,22 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
-import '../core/delivery_order_listener.dart';
-import 'new_order_alert_screen.dart';
 import '../ui/design.dart';
+import 'home_dashboard_view.dart';
+import 'new_order_alert_screen.dart';
 import 'notifications_screen.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
 import 'zone_screen.dart';
-import 'bank_payout_screen.dart';
-import '../i18n/tr_text.dart';
 
 class HomeTab extends StatefulWidget {
   const HomeTab({super.key, required this.state, required this.onOpenTab});
@@ -31,9 +29,10 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> {
-  final List<Map<String, dynamic>> _orders = [];
+  List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
   bool _loadingInFlight = false;
+  bool _creating = false;
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
@@ -86,39 +85,28 @@ class _HomeTabState extends State<HomeTab> {
         try {
           final results = await Future.wait<dynamic>([
             widget.state.refreshEarnings(range: 'today'),
-            widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
+            widget.state.api.get(
+              '/v1/orders',
+              query: {'tab': 'active', 'limit': '4'},
+            ),
           ]);
           final ordersRes = results[1];
           if (ordersRes is List && mounted) {
-            _orders
-              ..clear()
-              ..addAll(
-                ordersRes
-                    .whereType<Map>()
-                    .map((e) => Map<String, dynamic>.from(e)),
-              );
+            setState(() {
+              _orders = ordersRes
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+            });
           }
         } catch (_) {
           // Keep last known orders/earnings if offline.
         }
       }
-      if (!mounted) return;
-      setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
+      if (mounted) setState(() => _loading = false);
     }
-  }
-
-  Future<void> _openBankPayout() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => BankPayoutScreen(
-          state: widget.state,
-          availableBalancePaise: widget.state.availableBalancePaise,
-        ),
-      ),
-    );
-    await _load();
   }
 
   Future<void> _toggleOnline(bool value) async {
@@ -130,15 +118,21 @@ class _HomeTabState extends State<HomeTab> {
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)),
+        );
       } else {
         // Coming online must immediately pull any orders already waiting.
         await _load();
       }
     } catch (e) {
       if (mounted) {
-        showToast(context,
-            e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
+        showToast(
+          context,
+          e is ApiException
+              ? e.message
+              : l10nOf(context).errStatus,
+        );
       }
     }
   }
@@ -151,10 +145,18 @@ class _HomeTabState extends State<HomeTab> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Enable location'),
-          content: const Text('Location is turned off. Turn on location to go online.'),
+          content: const Text(
+            'Location is turned off. Turn on location to go online.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
-            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Not now'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Open settings'),
+            ),
           ],
         ),
       );
@@ -169,7 +171,9 @@ class _HomeTabState extends State<HomeTab> {
       permission = await Geolocator.requestPermission();
     }
     if (permission == LocationPermission.denied) {
-      if (mounted) showToast(context, 'Location permission is required to go online.');
+      if (mounted) {
+        showToast(context, 'Location permission is required to go online.');
+      }
       return false;
     }
     if (permission == LocationPermission.deniedForever) {
@@ -178,10 +182,18 @@ class _HomeTabState extends State<HomeTab> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Location permission needed'),
-          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
+          content: const Text(
+            'Location permission is permanently denied. Allow it in app settings to go online.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Open app settings'),
+            ),
           ],
         ),
       );
@@ -191,6 +203,39 @@ class _HomeTabState extends State<HomeTab> {
       return false;
     }
     return true;
+  }
+
+  Future<void> _createDemo() async {
+    setState(() => _creating = true);
+    try {
+      final res = await widget.state.api.post('/v1/demo-order');
+      final map = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (!mounted || map == null) return;
+      showToast(
+        context,
+        'Demo order ${asString(map['orderCode'])} created · delivery code ${asString(map['demoCode'], '7391')}',
+      );
+      await _load();
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OrderDetailScreen(
+            state: widget.state,
+            orderId: asString(map['orderId']),
+          ),
+        ),
+      );
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not create a demo order',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
   }
 
   String _greeting(AppLocalizations l) {
@@ -208,463 +253,56 @@ class _HomeTabState extends State<HomeTab> {
     return DateFormat.EEEE(l.localeName).add_d().add_MMMM().format(d);
   }
 
-  /// Status label localized for the Home screen (other screens still use
-  /// the English `statusLabel` from core/format.dart).
-  String _status(AppLocalizations l, String status) {
-    switch (status) {
-      case 'assigned':
-        return l.statusAssigned;
-      case 'accepted':
-        return l.statusAccepted;
-      case 'at_pickup':
-        return l.statusAtPickup;
-      case 'picked_up':
-        return l.statusPickedUp;
-      case 'arrived':
-        return l.statusArrived;
-      case 'delivered':
-        return l.statusDelivered;
-      case 'cancelled':
-        return l.statusCancelled;
-      default:
-        return statusLabel(status);
-    }
-  }
-
   Future<void> _openOrder(Map<String, dynamic> order) async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(order['id'])),
-    ));
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: asString(order['id']),
+        ),
+      ),
+    );
     await _load();
   }
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
+    final l = l10nOf(context);
     final state = widget.state;
-    final partner = state.partner ?? {};
-    final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};
-    final online = state.online;
+    final partner = state.partner ?? <String, dynamic>{};
+    final hub = partner['hub'] is Map
+        ? Map<String, dynamic>.from(partner['hub'] as Map)
+        : <String, dynamic>{};
     final next = _orders.isNotEmpty ? _orders.first : null;
-    final queued = _orders.length - 1;
-    final net = state.todayEarningsPaise;
-    final available = state.availableBalancePaise;
-    final deliveries = state.todayDeliveries;
 
-    return DesignCanvas(
-      bottomNav: BottomNav(
-        active: 'home',
-        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 0),
+    return HomeDashboardView(
+      state: state,
+      greeting: _greeting(l),
+      today: _today(l),
+      hub: hub,
+      order: next,
+      queued: _orders.length > 1 ? _orders.length - 1 : 0,
+      netPaise: state.todayEarningsPaise,
+      availablePaise: state.availableBalancePaise,
+      deliveries: state.todayDeliveries,
+      loading: _loading,
+      creating: _creating,
+      onToggleOnline: _toggleOnline,
+      onChangeArea: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ZoneScreen(state: state)),
       ),
-      child: Stack(
-        children: [
-          const Backdrop(),
-          Positioned(
-            left: 20,
-            top: 40,
-            width: 372,
-            height: 66,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const Logo(s: 44),
-                const SizedBox(width: 12),
-                Expanded(
-                  // Shrinks the text to fit when a translation is long or tall.
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _today(l),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            height: 16.8 / 12,
-                            color: C.muted),
-                      ),
-                      Text(
-                        '${_greeting(l)},\n${firstName(state.name)}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            height: 22.5 / 18,
-                            color: C.ink),
-                      ),
-                    ],
-                  ),
-                  ),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: state))),
-                  child: Container(
-                    width: 81,
-                    height: 48,
-                    decoration: BoxDecoration(color: C.danger, borderRadius: BorderRadius.circular(24), boxShadow: sh(10, 20, .2)),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(LucideIcons.alertTriangle, size: 16, color: Colors.white),
-                        SizedBox(width: 6),
-                        Text('SOS',
-                            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationsScreen(state: state)));
-                    state.refreshUnread();
-                  },
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: sh(4, 12, .05)),
-                    child: Stack(
-                      children: [
-                        const Positioned(left: 14, top: 14, child: Icon(LucideIcons.bell, size: 20, color: C.green)),
-                        if (state.unread > 0)
-                          const Positioned(
-                            left: 29,
-                            top: 21,
-                            child: SizedBox(
-                              width: 5,
-                              height: 5,
-                              child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFE5484D), shape: BoxShape.circle)),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // online bar
-          const DBox(x: 20, y: 121, w: 372, h: 50, r: 25, bg: Colors.white),
-          Positioned(
-            left: 20,
-            top: 121,
-            width: 372,
-            height: 50,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const SizedBox(width: 11),
-                Container(
-                  width: 23,
-                  height: 23,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: online ? const Color(0xFFD9F0DF) : const Color(0xFFE6E9E4),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      color: online ? const Color(0xFF2FB463) : const Color(0xFF9AA69E),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  online ? l.online : l.offline,
-                  style: const TextStyle(
-                      fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, height: 19.6 / 14, color: C.ink),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: state))),
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '· ${asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '')} · ${asInt(partner['deliveryRadiusKm'], 5)} km',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
-                          ),
-                        ),
-                        Text(
-                          ' · ${l.change}',
-                          maxLines: 1,
-                          style: const TextStyle(
-                              fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ToggleSwitch(on: online, onChanged: _toggleOnline),
-                const SizedBox(width: 10),
-              ],
-            ),
-          ),
-
-          // hero card
-          DBox(
-            x: 20,
-            y: 188,
-            w: 372,
-            h: 352,
-            r: 32,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF063A2A), Color(0xFF1F7945)],
-            ),
-            shadow: sh(18, 28, .2),
-          ),
-          if (next != null) ...[
-            Pill(
-              x: 117,
-              y: 210,
-              w: 168,
-              label: next['status'] == 'assigned'
-                  ? l.newOrderPill
-                  : 'Next · ${_status(l, asString(next['status'])).toLowerCase()}',
-              bg: const Color(0xFF356D35),
-              fg: const Color(0xFFDFEE91),
-            ),
-            DTxt(
-              (next['status'] == 'picked_up' || next['status'] == 'arrived')
-                  ? l.orderOnWay(asString(next['orderCode']))
-                  : l.orderAtHub(asString(next['orderCode'])),
-              x: 33,
-              y: 246,
-              w: 346,
-              s: 20,
-              wt: FontWeight.w700,
-              lh: 26,
-              c: Colors.white,
-              align: TextAlign.center,
-              maxLines: 1,
-            ),
-            const DBox(x: 110, y: 292, w: 184, h: 184, r: 92, border: null),
-            Positioned(
-              left: 110,
-              top: 292,
-              width: 184,
-              height: 184,
-              child: Container(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFB9C74A), style: BorderStyle.solid),
-                ),
-              ),
-            ),
-            DBox(x: 119, y: 301, w: 166, h: 166, r: 83, bg: const Color(0xE6286034)),
-            DBox(x: 128, y: 310, w: 148, h: 148, r: 74, bg: const Color(0xFF41652F)),
-            DBox(
-              x: 136,
-              y: 318,
-              w: 132,
-              h: 132,
-              r: 66,
-              gradient: const RadialGradient(
-                center: Alignment(0, -.24),
-                radius: .9,
-                colors: [Color(0xFFFFF27A), Color(0xFFF8DC36), Color(0xFFEFC81F)],
-              ),
-              onTap: () => _openOrder(next),
-              child: Stack(
-                children: [
-                  const Positioned(left: 45, top: 23, child: Icon(LucideIcons.scan, size: 42, color: C.ink)),
-                  Positioned(
-                    left: 0,
-                    top: 66,
-                    width: 132,
-                    child: Text(
-                      next['status'] == 'assigned' ? l.viewOrder : l.continueBtn,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.green),
-                    ),
-                  ),
-                  Positioned(
-                    left: 0,
-                    top: 94,
-                    width: 132,
-                    child: Text(
-                      _status(l, asString(next['status'])),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF49622D)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Pill(x: 44, y: 500.5, w: 175, label: asString(next['hubName']), bg: const Color(0xFF34825A), fg: Colors.white),
-            Pill(
-              x: 235.75,
-              y: 500.5,
-              w: 132,
-              label: l.crates(asInt(next['crateCount'])),
-              bg: const Color(0xFF34825A),
-              fg: Colors.white,
-            ),
-          ] else ...[
-            Pill(
-              x: 131,
-              y: 210,
-              w: 150,
-              label: _loading ? l.checkingOrders : l.allCaughtUp,
-              bg: const Color(0xFF356D35),
-              fg: const Color(0xFFDFEE91),
-            ),
-            DTxt(
-              _loading ? l.loadingOrders : l.noOrders,
-              x: 43,
-              y: 244,
-              w: 326,
-              s: 22,
-              wt: FontWeight.w700,
-              lh: 28.2,
-              c: Colors.white,
-              align: TextAlign.center,
-            ),
-            DTxt(
-              online ? l.stayOnline : l.goOnline,
-              x: 53,
-              y: 280,
-              w: 306,
-              s: 13,
-              wt: FontWeight.w500,
-              lh: 19,
-              c: const Color(0xFFCFE3D0),
-              align: TextAlign.center,
-            ),
-            Positioned(
-              left: 136,
-              top: 340,
-              width: 140,
-              height: 140,
-              child: const Center(child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91))),
-            ),
-          ],
-
-          // secondary card
-          DBox(x: 20, y: 556, w: 372, h: 157, r: 24, bg: Colors.white, shadow: sh(8, 22, .05)),
-          if (next != null) ...[
-            // Stops before the status pill at x 240.
-            Positioned(
-              left: 37,
-              top: 574,
-              width: 196,
-              height: 23,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  l.thenDeliverTo,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
-                ),
-              ),
-            ),
-            Pill(x: 240, y: 572, w: 135, label: _status(l, asString(next['status']))),
-            const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
-            DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
-            DTxt(asString(next['dropAddress']), x: 85, y: 629, w: 215, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
-            DTxt(money(asInt(next['earningPaise'])), x: 300, y: 609, w: 75, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
-            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
-            DTxt(
-              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(asInt(next['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
-              x: 37,
-              y: 668,
-              w: 338,
-              s: 13,
-              wt: FontWeight.w500,
-              lh: 18.2,
-              c: C.muted,
-            ),
-          ] else ...[
-            DTxt(l.yourDaySoFar, x: 37, y: 574, s: 16, wt: FontWeight.w700, lh: 22.4),
-            Pill(
-              x: 265,
-              y: 572,
-              w: 110,
-              label: online ? l.online : l.offline,
-              bg: online ? pillOk.bg : pillWarn.bg,
-              fg: online ? pillOk.fg : pillWarn.fg,
-              dot: online ? pillOk.fg : pillWarn.fg,
-            ),
-            const Tile(x: 37, y: 609, icon: LucideIcons.wallet),
-            DTxt(l.deliveriesToday(deliveries), x: 85, y: 608, s: 15, wt: FontWeight.w700, lh: 21),
-            DTxt(l.earningsCreditNote, x: 85, y: 629, s: 12, lh: 16.8, c: C.muted),
-            DTxt(money(net), x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
-            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
-            DTxt(l.viewEarnings, x: 37, y: 668, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.green, onTap: () => widget.onOpenTab(2)),
-          ],
-
-          // Entire Today Earned / Available to withdraw card opens Bank payout.
-          DBox(
-            x: 20,
-            y: 724,
-            w: 372,
-            h: 70,
-            r: 22,
-            bg: const Color(0xFFEEF5DB),
-            onTap: _openBankPayout,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(17, 12, 48, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    l.todayEarned(money(net)),
-                    style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      height: 22.4 / 14,
-                      color: C.ink,
-                    ),
-                  ),
-                  Text(
-                    l.availableToWithdraw(money(available)),
-                    style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 11,
-                      height: 18.2 / 11,
-                      color: C.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const Positioned(
-            left: 350,
-            top: 749,
-            child: Icon(LucideIcons.chevronRight, size: 20, color: C.green),
-          ),
-        ],
+      onOpenSos: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => SosScreen(state: state)),
       ),
+      onOpenNotifications: () async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => NotificationsScreen(state: state)),
+        );
+        await state.refreshUnread();
+      },
+      onOpenOrder: next == null ? null : () => _openOrder(next),
+      onCreateDemo: _loading || _creating ? null : _createDemo,
+      onOpenTab: widget.onOpenTab,
     );
   }
 }

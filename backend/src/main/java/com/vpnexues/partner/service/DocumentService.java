@@ -54,7 +54,8 @@ public class DocumentService {
                 "documents", docs,
                 "verifiedCount", verified,
                 "requiredCount", REQUIRED_DOCS.size(),
-                "missing", missing);
+                "missing", missing,
+                "requiredDocuments", REQUIRED_DOCS);
     }
 
     public Map<String, Object> uploadUrl(String type, Dtos.UploadUrlBody b) {

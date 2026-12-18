@@ -3,6 +3,7 @@ package com.vpnexues.partner.web;
 import com.vpnexues.partner.security.CurrentUser;
 import com.vpnexues.partner.service.AdminService;
 import com.vpnexues.partner.web.dto.Dtos;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -22,8 +23,8 @@ public class AdminController {
     }
 
     @PostMapping("/auth/login")
-    public Map<String, Object> login(@Valid @RequestBody Dtos.AdminLogin body) {
-        return service.login(body);
+    public Map<String, Object> login(@Valid @RequestBody Dtos.AdminLogin body, HttpServletRequest request) {
+        return service.login(body, request.getRemoteAddr());
     }
 
     @GetMapping("/me")
@@ -43,6 +44,7 @@ public class AdminController {
 
     @GetMapping("/overview")
     public Map<String, Object> overview() {
+        current.requireRole(current.admin(), "ops");
         return service.overview();
     }
 
@@ -52,11 +54,13 @@ public class AdminController {
                                               @RequestParam(required = false) String kycStatus,
                                               @RequestParam(required = false) Integer cityId,
                                               @RequestParam(defaultValue = "50") int limit) {
+        current.requireRole(current.admin(), "ops");
         return service.partners(search, status, kycStatus, cityId, limit);
     }
 
     @GetMapping("/partners/{id}")
     public Map<String, Object> partner(@PathVariable String id) {
+        current.requireRole(current.admin(), "ops");
         return service.partner(id);
     }
 
@@ -68,6 +72,7 @@ public class AdminController {
 
     @GetMapping("/documents")
     public List<Map<String, Object>> documents(@RequestParam(defaultValue = "in_review") String status) {
+        current.requireRole(current.admin(), "ops");
         return service.documentQueue(status);
     }
 
@@ -81,6 +86,7 @@ public class AdminController {
     public List<Map<String, Object>> orders(@RequestParam(required = false) String status,
                                             @RequestParam(required = false) String search,
                                             @RequestParam(defaultValue = "50") int limit) {
+        current.requireRole(current.admin(), "ops");
         return service.orders(status, search, limit);
     }
 
@@ -104,6 +110,7 @@ public class AdminController {
 
     @GetMapping("/payouts")
     public List<Map<String, Object>> payouts(@RequestParam(required = false) String status) {
+        current.requireRole(current.admin(), "ops");
         return service.payouts(status);
     }
 
@@ -115,6 +122,7 @@ public class AdminController {
 
     @GetMapping("/payout-methods")
     public List<Map<String, Object>> payoutMethods(@RequestParam(defaultValue = "pending") String verification) {
+        current.requireRole(current.admin(), "ops");
         return service.payoutMethodQueue(verification);
     }
 
@@ -126,36 +134,43 @@ public class AdminController {
 
     @GetMapping("/tickets")
     public List<Map<String, Object>> tickets(@RequestParam(required = false) String status) {
+        current.requireRole(current.admin(), "ops", "support");
         return service.tickets(status);
     }
 
     @GetMapping("/tickets/{id}")
     public Map<String, Object> ticket(@PathVariable String id) {
+        current.requireRole(current.admin(), "ops", "support");
         return service.ticket(id);
     }
 
     @PostMapping("/tickets/{id}/status")
     public Map<String, Object> ticketStatus(@PathVariable String id, @Valid @RequestBody Dtos.TicketStatusBody body) {
+        current.requireRole(current.admin(), "ops", "support");
         return service.ticketStatus(id, body);
     }
 
     @PostMapping("/tickets/{id}/messages")
     public ResponseEntity<Map<String, Object>> reply(@PathVariable String id, @Valid @RequestBody Dtos.MessageBody body) {
+        current.requireRole(current.admin(), "ops", "support");
         return ResponseEntity.status(201).body(service.replyTicket(id, body));
     }
 
     @GetMapping("/sos")
     public List<Map<String, Object>> sos(@RequestParam(required = false) String status) {
+        current.requireRole(current.admin(), "ops", "support");
         return service.sos(status);
     }
 
     @PostMapping("/sos/{id}/status")
     public Map<String, Object> sosStatus(@PathVariable String id, @Valid @RequestBody Dtos.SosStatusBody body) {
+        current.requireRole(current.admin(), "ops", "support");
         return service.sosStatus(id, body);
     }
 
     @GetMapping("/zone-requests")
     public List<Map<String, Object>> zoneRequests(@RequestParam(defaultValue = "pending") String status) {
+        current.requireRole(current.admin(), "ops");
         return service.zoneRequests(status);
     }
 
@@ -169,6 +184,7 @@ public class AdminController {
     public List<Map<String, Object>> audit(@RequestParam(required = false) String entity,
                                            @RequestParam(required = false) String entityId,
                                            @RequestParam(defaultValue = "100") int limit) {
+        current.requireRole(current.admin(), "ops");
         return service.auditLog(entity, entityId, limit);
     }
 

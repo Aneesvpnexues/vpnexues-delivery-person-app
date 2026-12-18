@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import Phone from '../components/Phone'
-import logo from '../assets/logo.png'
+import logo from '../assets/logo.jpeg'
 import glowTop from '../assets/glow-top.svg'
 import glowSoft from '../assets/glow-soft.svg'
 import leaf from '../assets/leaf-deco.svg'

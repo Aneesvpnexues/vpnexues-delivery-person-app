@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -96,7 +98,12 @@ void main() {
   });
 
   test('offline logout clears locally and queues server revocation', () async {
-    final vault = MemoryVault();
+    final vault = MemoryVault(
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-a',
+        fullName: 'Partner A',
+      ),
+    );
     final state = await buildState(
       vault,
       MockClient((request) async => throw http.ClientException('offline')),
@@ -109,6 +116,96 @@ void main() {
     expect(state.offline, isTrue);
     expect(vault.pair, isNull);
     expect(vault.pendingRevocation, 'refresh-old');
+    expect(vault.cachedProfile, isNull);
+    expect(state.cachedPartner, isNull);
+  });
+
+  test(
+    'concurrent logout immediately clears UI and sends one server request',
+    () async {
+      final logoutStarted = Completer<void>();
+      final logoutResponse = Completer<http.Response>();
+      var logoutCalls = 0;
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          if (request.url.path.endsWith('/v1/auth/logout')) {
+            logoutCalls++;
+            logoutStarted.complete();
+            return logoutResponse.future;
+          }
+          return jsonResponse(200, {});
+        }),
+      );
+      await state.api.setTokens(tokenResponse('access-old', 'refresh-old'));
+      state.partner = {'id': 'partner-a', 'fullName': 'Partner A'};
+
+      final first = state.logout();
+      expect(
+        state.partner,
+        isNull,
+        reason: 'logout invalidates UI before network',
+      );
+      expect(state.api.refreshToken, isNull);
+      final second = state.logout();
+      await logoutStarted.future;
+      logoutResponse.complete(jsonResponse(200, {'ok': true}));
+      await Future.wait([first, second]);
+
+      expect(logoutCalls, 1);
+      expect(vault.pair, isNull);
+      expect(vault.pendingRevocation, isNull);
+    },
+  );
+
+  test('offline startup keeps cached profile display-only', () async {
+    final vault = MemoryVault(
+      pair: TokenPair(
+        accessToken: 'access-old',
+        refreshToken: 'refresh-old',
+        partnerId: 'partner-cached',
+      ),
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-cached',
+        fullName: 'Cached Partner',
+      ),
+    );
+    final state = await buildState(
+      vault,
+      MockClient((request) async => throw http.ClientException('offline')),
+    );
+
+    await state.boot();
+
+    expect(state.offline, isTrue);
+    expect(state.cachedPartner?.fullName, 'Cached Partner');
+    expect(state.partner, isNull, reason: 'cache must never authorize access');
+    expect(state.loggedIn, isFalse);
+  });
+
+  test('account-mismatched cached profile is discarded', () async {
+    final vault = MemoryVault(
+      pair: TokenPair(
+        accessToken: 'access-old',
+        refreshToken: 'refresh-old',
+        partnerId: 'partner-current',
+      ),
+      cachedProfile: const CachedPartnerProfile(
+        partnerId: 'partner-previous',
+        fullName: 'Previous Account',
+      ),
+    );
+    final state = await buildState(
+      vault,
+      MockClient((request) async => throw http.ClientException('offline')),
+    );
+
+    await state.boot();
+
+    expect(state.cachedPartner, isNull);
+    expect(vault.cachedProfile, isNull);
+    expect(state.partner, isNull);
   });
 
   test('boot restores a valid secure session and loads partner data', () async {
@@ -130,7 +227,9 @@ void main() {
         }
         if (path.endsWith('/v1/me')) {
           return jsonResponse(200, {
+            'id': 'partner-restored-uuid',
             'fullName': 'Restored Partner',
+            'status': 'active',
             'isOnline': true,
             'kycStatus': 'verified',
           });
@@ -141,7 +240,9 @@ void main() {
         if (path.endsWith('/v1/notifications')) {
           return jsonResponse(200, {'unreadCount': 2});
         }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(500, {
+          'error': {'code': 'ERROR', 'message': 'Unexpected'},
+        });
       }),
     );
 
@@ -151,64 +252,241 @@ void main() {
     expect(state.offline, isFalse);
     expect(state.partner, isNotNull);
     expect(state.name, 'Restored Partner');
+    expect(state.partnerId, 'partner-restored-uuid');
+    expect(state.accountStatus, 'active');
     expect(state.online, isTrue);
     expect(state.settings['language'], 'en');
     expect(state.unread, 2);
     expect(state.api.accessToken, 'access-old');
     expect(state.api.refreshToken, 'refresh-old');
     expect(vault.pair?.refreshToken, 'refresh-old');
+    expect(vault.pair?.partnerId, 'partner-restored-uuid');
+    expect(vault.cachedProfile?.partnerId, 'partner-restored-uuid');
+    expect(vault.cachedProfile?.fullName, 'Restored Partner');
     expect(paths, contains('/api/v1/me'));
     expect(paths, contains('/api/v1/me/settings'));
     expect(paths, contains('/api/v1/notifications'));
   });
 
-  test('concurrent resumes validate once and share a single proactive refresh', () async {
-    final vault = MemoryVault(
-      pair: TokenPair(
-        accessToken: 'access-old',
-        refreshToken: 'refresh-old',
-        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
-      ),
-    );
-    var meCalls = 0;
-    var refreshCalls = 0;
-    final authHeaders = <String?>[];
+  test(
+    'concurrent resumes validate once and share a single proactive refresh',
+    () async {
+      final vault = MemoryVault(
+        pair: TokenPair(
+          accessToken: 'access-old',
+          refreshToken: 'refresh-old',
+          expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      var meCalls = 0;
+      var refreshCalls = 0;
+      final authHeaders = <String?>[];
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/cities')) return http.Response('[]', 200);
+          if (path.endsWith('/v1/auth/refresh')) {
+            refreshCalls++;
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-resumed', 'refresh-resumed'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            meCalls++;
+            authHeaders.add(request.headers['Authorization']);
+            return jsonResponse(200, {
+              'id': 'validated-partner',
+              'fullName': 'Validated Partner',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 0});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
+
+      await state.boot();
+      final meCallsAfterBoot = meCalls;
+
+      // Simulate an access token that expired while the app was backgrounded.
+      state.api.expiresAt = DateTime.now().toUtc().subtract(
+        const Duration(minutes: 1),
+      );
+      await Future.wait([state.resumeSession(), state.resumeSession()]);
+
+      expect(refreshCalls, 1, reason: 'resume refresh must be single-flight');
+      expect(meCalls, meCallsAfterBoot + 1);
+      expect(state.name, 'Validated Partner');
+      expect(state.offline, isFalse);
+      expect(state.api.accessToken, 'access-resumed');
+      expect(state.api.refreshToken, 'refresh-resumed');
+      expect(vault.pair?.refreshToken, 'refresh-resumed');
+      expect(authHeaders.last, 'Bearer access-resumed');
+    },
+  );
+
+  test(
+    'retryAfterOffline restores data without discarding stored tokens',
+    () async {
+      final vault = MemoryVault(
+        pair: TokenPair(
+          accessToken: 'access-old',
+          refreshToken: 'refresh-old',
+          expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      var online = false;
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          if (!online) throw http.ClientException('offline');
+          final path = request.url.path;
+          if (path.endsWith('/v1/cities')) {
+            return http.Response('[{"id":1,"name":"Test City"}]', 200);
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {
+              'id': 'reconnected-partner',
+              'fullName': 'Reconnected Partner',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 0});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
+
+      await state.boot();
+      expect(state.offline, isTrue);
+      expect(state.api.refreshToken, 'refresh-old');
+
+      online = true;
+      await state.retryAfterOffline();
+
+      expect(state.offline, isFalse);
+      expect(state.name, 'Reconnected Partner');
+      expect(state.api.refreshToken, 'refresh-old');
+      expect(vault.pair?.refreshToken, 'refresh-old');
+    },
+  );
+
+  test(
+    'new login drops previous profile and settings before loading account',
+    () async {
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/auth/login/firebase')) {
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-new', 'refresh-new'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {
+              'id': 'partner-b',
+              'fullName': 'Partner B',
+              'status': 'onboarding',
+              'kycStatus': 'not_started',
+            });
+          }
+          if (path.endsWith('/v1/me/settings')) {
+            return jsonResponse(200, {'language': 'hi'});
+          }
+          if (path.endsWith('/v1/notifications')) {
+            return jsonResponse(200, {'unreadCount': 1});
+          }
+          return jsonResponse(500, {
+            'error': {'code': 'ERROR', 'message': 'Unexpected'},
+          });
+        }),
+      );
+      state.partner = {'id': 'partner-a', 'fullName': 'Partner A'};
+      state.settings = {'language': 'ta'};
+      state.unread = 7;
+
+      await state.loginWithFirebaseIdToken('firebase-id-token');
+
+      expect(state.partnerId, 'partner-b');
+      expect(state.name, 'Partner B');
+      expect(state.accountStatus, 'onboarding');
+      expect(state.settings['language'], 'hi');
+      expect(state.unread, 1);
+    },
+  );
+
+  test(
+    'profile without a server partner ID is rejected and session cleared',
+    () async {
+      final vault = MemoryVault();
+      final state = await buildState(
+        vault,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/v1/auth/login/firebase')) {
+            return jsonResponse(
+              200,
+              backendTokenResponse('access-new', 'refresh-new'),
+            );
+          }
+          if (path.endsWith('/v1/me')) {
+            return jsonResponse(200, {'fullName': 'Missing ID'});
+          }
+          return jsonResponse(200, {});
+        }),
+      );
+
+      await expectLater(
+        state.loginWithFirebaseIdToken('firebase-id-token'),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'INVALID_PROFILE'),
+        ),
+      );
+
+      expect(state.partner, isNull);
+      expect(state.api.hasSession, isFalse);
+      expect(vault.pair, isNull);
+    },
+  );
+
+  test('network loss after login keeps issued tokens for safe retry', () async {
+    final vault = MemoryVault();
     final state = await buildState(
       vault,
       MockClient((request) async {
-        final path = request.url.path;
-        if (path.endsWith('/v1/cities')) return http.Response('[]', 200);
-        if (path.endsWith('/v1/auth/refresh')) {
-          refreshCalls++;
-          return jsonResponse(200, backendTokenResponse('access-resumed', 'refresh-resumed'));
+        if (request.url.path.endsWith('/v1/auth/login/firebase')) {
+          return jsonResponse(
+            200,
+            backendTokenResponse('access-new', 'refresh-new'),
+          );
         }
-        if (path.endsWith('/v1/me')) {
-          meCalls++;
-          authHeaders.add(request.headers['Authorization']);
-          return jsonResponse(200, {'fullName': 'Validated Partner'});
+        if (request.url.path.endsWith('/v1/me')) {
+          throw http.ClientException('offline');
         }
-        if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
-        if (path.endsWith('/v1/notifications')) {
-          return jsonResponse(200, {'unreadCount': 0});
-        }
-        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+        return jsonResponse(200, {});
       }),
     );
 
-    await state.boot();
-    final meCallsAfterBoot = meCalls;
+    await expectLater(
+      state.loginWithFirebaseIdToken('firebase-id-token'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'NETWORK')),
+    );
 
-    // Simulate an access token that expired while the app was backgrounded.
-    state.api.expiresAt = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
-    await Future.wait([state.resumeSession(), state.resumeSession()]);
-
-    expect(refreshCalls, 1, reason: 'resume refresh must be single-flight');
-    expect(meCalls, meCallsAfterBoot + 1);
-    expect(state.name, 'Validated Partner');
-    expect(state.offline, isFalse);
-    expect(state.api.accessToken, 'access-resumed');
-    expect(state.api.refreshToken, 'refresh-resumed');
-    expect(vault.pair?.refreshToken, 'refresh-resumed');
-    expect(authHeaders.last, 'Bearer access-resumed');
+    expect(state.offline, isTrue);
+    expect(state.partner, isNull);
+    expect(state.api.refreshToken, 'refresh-new');
+    expect(vault.pair?.refreshToken, 'refresh-new');
   });
 }

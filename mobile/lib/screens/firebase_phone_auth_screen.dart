@@ -1,19 +1,49 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/api_client.dart';
 import '../core/firebase_phone_auth.dart';
+import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../widgets/international_phone_field.dart';
 
 enum _Step { phone, code, signedIn }
 
-/// Standalone Firebase Phone OTP flow. It does not alter the existing password
-/// login, backend OTP login, JWT tokens or partner session.
-class FirebasePhoneAuthScreen extends StatefulWidget {
-  const FirebasePhoneAuthScreen({super.key, this.service});
+class FirebaseSignupProfile {
+  const FirebaseSignupProfile({
+    required this.fullName,
+    this.cityId,
+    required this.vehicleType,
+    this.referralCode,
+  });
 
+  final String fullName;
+  final int? cityId;
+  final String vehicleType;
+  final String? referralCode;
+}
+
+/// Firebase Phone OTP flow that exchanges the verified Firebase identity for
+/// the existing Spring Boot partner session before navigating onwards.
+class FirebasePhoneAuthScreen extends StatefulWidget {
+  const FirebasePhoneAuthScreen({
+    super.key,
+    required this.state,
+    this.service,
+    this.initialPhoneNumber,
+    this.signupProfile,
+  });
+
+  final AppState state;
   final PhoneOtpService? service;
+  final String? initialPhoneNumber;
+  final FirebaseSignupProfile? signupProfile;
+
+  bool get isSignup => signupProfile != null;
 
   @override
   State<FirebasePhoneAuthScreen> createState() =>
@@ -29,7 +59,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   PhoneOtpService? _defaultService;
   PhoneOtpService get _service =>
-      widget.service ?? (_defaultService ??= PhoneOtpService());
+      widget.service ?? (_defaultService ??= FirebasePhoneOtpService());
 
   _Step _step = _Step.phone;
   bool _busy = false;
@@ -37,15 +67,39 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   String? _status;
   String? _verificationId;
   int? _resendToken;
+  bool _sendLocked = false;
+  bool _verifyLocked = false;
+  bool _exchangeLocked = false;
+  bool _sendingCode = false;
+  bool _backendExchangeInProgress = false;
+  bool _firebaseVerified = false;
+  // Retained only while a transient (5xx/network) exchange failure may be
+  // retried with the same verified token; cleared on success/non-retryable.
+  String? _pendingIdToken;
+  bool _exchangeRetryable = false;
+  int _sendGeneration = 0;
+  String? _phoneE164;
+  bool _phoneValid = false;
   int _wait = 30;
   Timer? _timer;
 
-  String get _digits => _phone.text.replaceAll(RegExp(r'\D'), '');
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialPhoneNumber;
+    if (widget.isSignup && initial != null) {
+      _phoneE164 = initial;
+      _phoneValid = true; // The signup form's country-aware field validated it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sendCode();
+      });
+    }
+  }
 
   String get _maskedPhone {
-    final digits = _digits;
-    if (digits.length < 10) return '+91 $digits';
-    return '+91 ${digits.substring(0, 2)}••• ••${digits.substring(8)}';
+    final phone = _phoneE164 ?? '';
+    if (phone.length < 5) return phone;
+    return '${phone.substring(0, phone.length - 4)}••••';
   }
 
   @override
@@ -80,61 +134,131 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
   }
 
   Future<void> _sendCode({bool resend = false}) async {
-    if (_busy) return;
-    final digits = _digits;
-    if (digits.length != 10) {
-      setState(() => _error = 'Enter your 10-digit mobile number');
+    if (_busy || _sendLocked) return;
+    _sendLocked = true;
+    final requestGeneration = ++_sendGeneration;
+    final callbackCompleted = Completer<void>();
+    void completeCallback() {
+      if (!callbackCompleted.isCompleted) callbackCompleted.complete();
+    }
+
+    final phone = _phoneE164;
+    if (!_phoneValid || phone == null) {
+      _sendLocked = false;
+      setState(
+        () => _error = 'Enter a valid mobile number for the selected country',
+      );
       return;
     }
 
     setState(() {
       _busy = true;
+      _sendingCode = true;
       _error = null;
       if (!resend) _status = null;
     });
 
-    var autoVerified = false;
     try {
-      final result = await _service.sendCode(
-        phoneNumber: '+91$digits',
+      await _service.sendCode(
+        phoneNumber: phone,
         resendToken: resend ? _resendToken : null,
-        onAutoVerified: (verified) {
-          autoVerified = true;
-          _complete(verified);
+        onCodeSent: (verificationId, resendToken) {
+          completeCallback();
+          if (!mounted || requestGeneration != _sendGeneration) return;
+          if (_firebaseVerified) return;
+          if (verificationId.trim().isEmpty) {
+            setState(() {
+              _error = 'Firebase did not return a verification ID. Request a new code.';
+              _status = null;
+              if (_verificationId == null) _step = _Step.phone;
+            });
+            return;
+          }
+          setState(() {
+            _verificationId = verificationId.trim();
+            if (resendToken != null) _resendToken = resendToken;
+            _step = _Step.code;
+            _error = null;
+            _status = resend
+                ? 'A new code was sent by Firebase SMS.'
+                : 'Code sent by Firebase SMS.';
+            _clearCode();
+            _startTimer();
+          });
+        },
+        onError: (message) {
+          completeCallback();
+          if (!mounted || requestGeneration != _sendGeneration) return;
+          setState(() {
+            _error = message;
+            _status = null;
+            if (_verificationId == null) {
+              _step = _Step.phone;
+            } else {
+              _step = _Step.code;
+            }
+          });
+        },
+        onAutoSignedIn: (result) {
+          completeCallback();
+          if (requestGeneration == _sendGeneration) _complete(result);
+        },
+        onTimeout: (verificationId) {
+          completeCallback();
+          if (!mounted || requestGeneration != _sendGeneration) return;
+          setState(() {
+            if (_verificationId == null && verificationId.isNotEmpty) {
+              _verificationId = verificationId;
+              _step = _Step.code;
+            }
+            if (_verificationId != null) {
+              _status = 'Auto-retrieval timed out. Enter the code manually.';
+            } else {
+              _error ??= 'Firebase did not send a code. Please try again.';
+              _step = _Step.phone;
+            }
+          });
         },
       );
-      if (!mounted) return;
-      // Instant verification may have completed and signed the user in while
-      // sendCode() was still on the stack; keep the signed-in step in that case.
-      if (autoVerified || _step == _Step.signedIn) return;
-      setState(() {
-        _verificationId = result.verificationId;
-        _resendToken = result.resendToken;
-        _step = _Step.code;
-        _error = null;
-        _status = resend
-            ? 'A new code was sent by Firebase SMS.'
-            : 'Code sent by Firebase SMS.';
-        _clearCode();
-        _startTimer();
-      });
+      if (!callbackCompleted.isCompleted) {
+        await callbackCompleted.future.timeout(const Duration(seconds: 70));
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = firebasePhoneOtpMessage(e));
+      logFirebasePhoneAuthFailure(e, stage: 'send-code');
+      if (!mounted || requestGeneration != _sendGeneration) return;
+      setState(() {
+        _error = firebasePhoneOtpMessage(e);
+        _status = null;
+        if (_verificationId == null) _step = _Step.phone;
+      });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (requestGeneration == _sendGeneration) {
+        _sendLocked = false;
+        if (mounted) {
+          setState(() {
+            _sendingCode = false;
+            if (_step != _Step.signedIn) _busy = false;
+          });
+        }
+      }
     }
   }
 
   Future<void> _verifyCode() async {
-    if (_busy) return;
+    if (_busy || _verifyLocked) return;
+    _verifyLocked = true;
     final verificationId = _verificationId;
     if (verificationId == null || verificationId.isEmpty) {
-      setState(() => _error = 'Request a Firebase code first');
+      _verifyLocked = false;
+      setState(() {
+        _error = 'No active code. Request a new Firebase code first.';
+        _status = null;
+      });
       return;
     }
     final code = _otp.map((c) => c.text).join();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      _verifyLocked = false;
       setState(() => _error = 'Enter all 6 digits');
       return;
     }
@@ -148,39 +272,206 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _complete(result);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = firebasePhoneOtpMessage(e));
+      setState(() {
+        _error = firebasePhoneOtpMessage(e);
+        _status = null;
+        _clearCode();
+        if (e is FirebaseAuthException &&
+            const {
+              'invalid-verification-id',
+              'missing-verification-id',
+              'code-expired',
+              'session-expired',
+            }.contains(e.code)) {
+          _verificationId = null;
+          _wait = 0;
+          _timer?.cancel();
+        }
+      });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _verifyLocked = false;
+      if (mounted && _step != _Step.signedIn) {
+        setState(() => _busy = false);
+      }
     }
   }
 
   void _complete(FirebasePhoneOtpResult result) {
-    if (!mounted) return;
+    if (!mounted || _firebaseVerified || _exchangeLocked) return;
     _timer?.cancel();
     if (!result.isComplete) {
       setState(() {
-        _error = 'Firebase sign-in did not return a complete result.';
+        _error = !result.currentUserAvailable
+            ? 'Firebase sign-in did not return a current user.'
+            : 'Firebase verification did not return a usable token.';
+        _status = null;
         _busy = false;
+        _step = _verificationId == null ? _Step.phone : _Step.code;
       });
       return;
     }
+    _firebaseVerified = true;
+    _pendingIdToken = result.idToken;
+    _exchangeRetryable = false;
+    unawaited(_exchange(result.idToken));
+  }
+
+  static bool _isRetryableExchangeError(Object e) {
+    if (e is ApiException) {
+      return e.status == 0 ||
+          e.code == 'NETWORK' ||
+          e.status == 502 ||
+          e.status == 504 ||
+          (e.status == 503 && e.code != 'FIREBASE_AUTH_UNAVAILABLE');
+    }
+    return e.toString().toLowerCase().contains('timeout');
+  }
+
+  /// Navigates only after the backend has issued and stored a partner session.
+  Future<void> _exchange(String idToken) async {
+    if (!mounted || _exchangeLocked) return;
+    _exchangeLocked = true;
     setState(() {
       _step = _Step.signedIn;
-      _busy = false;
+      _busy = true;
+      _backendExchangeInProgress = true;
       _error = null;
-      _status = 'Current user is available. ID token obtained without storing or logging it.';
+      _exchangeRetryable = false;
+      _status =
+          'Exchanging verified Firebase identity for your partner session…';
     });
+    try {
+      Object? lastError;
+      var exchanged = false;
+      // The hosted API runs on a free instance that spins down; the first
+      // request after idle can 502/time out while it wakes (~70s boot).
+      // Retry transient failures with the same verified token instead of
+      // forcing a fresh OTP (which also spams SMS/rate limits).
+      for (var attempt = 0; attempt < 5 && !exchanged; attempt++) {
+        try {
+          if (widget.isSignup) {
+            final profile = widget.signupProfile!;
+            await widget.state.signupWithFirebaseIdToken(
+              idToken,
+              fullName: profile.fullName,
+              cityId: profile.cityId,
+              vehicleType: profile.vehicleType,
+              referralCode: profile.referralCode,
+            );
+          } else {
+            await widget.state.loginWithFirebaseIdToken(idToken);
+          }
+          exchanged = true;
+        } catch (e) {
+          // A signup retry can only see PHONE_TAKEN if attempt 0 actually
+          // created the account but its response was lost. The verified
+          // token owns that phone, so complete via login instead.
+          if (widget.isSignup &&
+              attempt > 0 &&
+              e is ApiException &&
+              e.code == 'PHONE_TAKEN') {
+            await widget.state.loginWithFirebaseIdToken(idToken);
+            exchanged = true;
+            break;
+          }
+          lastError = e;
+          // Window must outlast a cold boot (~70s) plus request time.
+          if (!_isRetryableExchangeError(e) || attempt == 4) break;
+          if (!mounted) return;
+          setState(() {
+            _status =
+                'Server is waking up, retrying… (${attempt + 1}/5)';
+          });
+          const delays = [3, 8, 15, 25];
+          await Future<void>.delayed(Duration(seconds: delays[attempt]));
+          if (!mounted) return;
+        }
+      }
+      if (!exchanged) throw lastError ?? 'Exchange failed';
+      // Firebase sign-out is best-effort after backend authorisation; a local
+      // sign-out failure must not strand an already-approved partner.
+      try {
+        await _service.signOut();
+      } catch (_) {}
+      _pendingIdToken = null;
+      _exchangeRetryable = false;
+      _clearExchangeToken();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _backendExchangeInProgress = false;
+        _status = 'Partner session ready.';
+      });
+      if (!mounted) return;
+      // RootGate routes newly registered accounts to their next required
+      // setup stage after the backend session and profile have been loaded.
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } catch (e) {
+      final retryable = _isRetryableExchangeError(e);
+      _exchangeRetryable = retryable && _pendingIdToken != null;
+      if (!retryable) _pendingIdToken = null;
+      _clearExchangeToken();
+      _firebaseVerified = false;
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _backendExchangeInProgress = false;
+        _error = firebaseSignInMessage(e);
+        _status = null;
+        _step = _Step.signedIn;
+      });
+    } finally {
+      _exchangeLocked = false;
+      if (mounted && _step != _Step.signedIn) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  void _clearExchangeToken() {
+    _verificationId = null;
+    _clearCode();
+  }
+
+  Future<void> _retryWithNewCode() async {
+    if (_busy || _exchangeLocked) return;
+    _timer?.cancel();
+    setState(() {
+      _step = _Step.code;
+      _error = null;
+      _status = 'Requesting a fresh code for $_maskedPhone…';
+      _wait = 0;
+      _clearCode();
+    });
+    await _sendCode(resend: true);
   }
 
   void _backToPhone() {
+    _sendGeneration++;
+    _sendLocked = false;
     _timer?.cancel();
     setState(() {
       _step = _Step.phone;
       _error = null;
       _status = null;
       _wait = 30;
+      _verificationId = null;
+      _resendToken = null;
+      _pendingIdToken = null;
+      _exchangeRetryable = false;
+      _firebaseVerified = false;
       _clearCode();
     });
+  }
+
+  void _editPhone() {
+    if (widget.isSignup) {
+      _sendGeneration++;
+      _timer?.cancel();
+      Navigator.of(context).pop();
+      return;
+    }
+    _backToPhone();
   }
 
   Future<void> _signOut() async {
@@ -191,10 +482,17 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!mounted) return;
       setState(() {
         _timer?.cancel();
+        _sendGeneration++;
+        _sendLocked = false;
         _phone.clear();
         _clearCode();
         _verificationId = null;
         _resendToken = null;
+        _pendingIdToken = null;
+        _exchangeRetryable = false;
+        _firebaseVerified = false;
+        _backendExchangeInProgress = false;
+        _sendingCode = false;
         _wait = 30;
         _error = null;
         _status = null;
@@ -235,7 +533,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   List<Widget> _phoneStep() => [
     BackBar(
-      title: 'Firebase OTP',
+      title: widget.isSignup ? 'Verify your number' : 'Firebase OTP',
       onBack: () => Navigator.of(context).maybePop(),
     ),
     const Logo(x: 20, y: 110, s: 56),
@@ -260,8 +558,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 16.8,
       c: C.muted,
     ),
-    const DTxt(
-      'Verify with Firebase',
+    DTxt(
+      widget.isSignup ? 'Verify your number' : 'Verify with Firebase',
       x: 20,
       y: 181,
       w: 372,
@@ -269,8 +567,10 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       wt: FontWeight.w700,
       lh: 40.6,
     ),
-    const DTxt(
-      'Use the number configured in Firebase Console. Existing password and OTP login stay unchanged.',
+    DTxt(
+      widget.isSignup
+          ? 'Confirm your mobile number to create your partner account.'
+          : 'Use your registered mobile number to sign in securely.',
       x: 20,
       y: 224,
       w: 380,
@@ -279,72 +579,39 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 20,
       c: C.muted,
     ),
-    const DTxt(
-      'Mobile number',
+    DTxt(
+      widget.isSignup ? 'Signup mobile number' : 'Mobile number',
       x: 20,
       y: 334,
       w: 372,
       wt: FontWeight.w600,
       lh: 18.2,
     ),
-    DBox(
-      x: 20,
-      y: 360,
-      w: 372,
-      h: 55,
-      r: 16,
-      bg: Colors.white,
-      border: Border.all(color: C.line),
-    ),
-    const DTxt(
-      '+91',
-      x: 37,
-      y: 377,
-      w: 38,
-      s: 16,
-      wt: FontWeight.w600,
-      lh: 22.4,
-    ),
-    const DBox(x: 74.5, y: 377, w: 1, h: 21, bg: C.line),
-    Positioned(
-      left: 87,
-      top: 366,
-      width: 280,
-      height: 44,
-      child: TextField(
-        controller: _phone,
-        keyboardType: TextInputType.phone,
-        maxLength: 10,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        cursorColor: C.green,
-        onSubmitted: (_) => _busy ? null : _sendCode(),
-        style: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: C.ink,
-        ),
-        decoration: const InputDecoration(
-          isDense: true,
-          counterText: '',
-          filled: false,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          disabledBorder: InputBorder.none,
-          errorBorder: InputBorder.none,
-          focusedErrorBorder: InputBorder.none,
-          hintText: '10-digit number',
-          hintStyle: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF9AA69E),
-          ),
-          contentPadding: EdgeInsets.zero,
+    if (widget.isSignup)
+      DTxt(
+        _maskedPhone,
+        x: 20,
+        y: 360,
+        w: 372,
+        s: 18,
+        wt: FontWeight.w700,
+        lh: 25,
+      )
+    else
+      Positioned(
+        left: 20,
+        top: 360,
+        width: 372,
+        height: 55,
+        child: InternationalPhoneField(
+          controller: _phone,
+          borderColor: C.line,
+          onChanged: (value) => setState(() {
+            _phoneE164 = value.e164;
+            _phoneValid = value.isValid;
+          }),
         ),
       ),
-    ),
     DBox(
       x: 20,
       y: 432,
@@ -359,12 +626,14 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       top: 450,
       child: Icon(Icons.verified_user_outlined, size: 20, color: C.green),
     ),
-    const DTxt(
-      'Real Firebase SMS verification. No OTP is compared or stored in the app.',
+    DTxt(
+      kIsWeb
+          ? 'Firebase Web verifies this browser with reCAPTCHA before sending SMS.'
+          : 'Real Firebase SMS verification. No OTP is compared or stored in the app.',
       x: 68,
       y: 445,
       w: 306,
-      s: 13,
+      s: 12.5,
       wt: FontWeight.w500,
       lh: 18.2,
       c: C.green,
@@ -383,16 +652,22 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       ),
     PrimaryButton(
       y: 548,
-      label: _busy ? 'SENDING…' : 'SEND FIREBASE CODE',
+      label: _busy
+          ? 'SENDING…'
+          : kIsWeb
+          ? 'VERIFY BROWSER & SEND CODE'
+          : 'SEND FIREBASE CODE',
       onTap: _busy ? null : () => _sendCode(),
     ),
     OutlineButton(
       y: 620,
-      label: 'BACK TO LOGIN',
+      label: widget.isSignup ? 'BACK TO SIGNUP' : 'BACK TO LOGIN',
       onTap: () => Navigator.of(context).maybePop(),
     ),
-    const DTxt(
-      'Firebase sign-in is verified separately from the Spring Boot partner session.',
+    DTxt(
+      widget.isSignup
+          ? 'Your partner account is created only after Spring Boot verifies Firebase.'
+          : 'Firebase sign-in is verified separately from the Spring Boot partner session.',
       x: 30,
       y: 700,
       w: 352,
@@ -406,7 +681,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   List<Widget> _codeStep() => [
     BackBar(
-      title: 'Verify with Firebase',
+      title: widget.isSignup ? 'Verify signup code' : 'Verify with Firebase',
       onBack: () => Navigator.of(context).maybePop(),
     ),
     const Backdrop(
@@ -462,37 +737,46 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       left: 20,
       top: 334,
       width: 372,
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(text: 'Sent to $_maskedPhone · '),
-            const TextSpan(
-              text: 'Edit',
-              style: TextStyle(color: C.green, fontWeight: FontWeight.w700),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              'Sent to $_maskedPhone ·',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
+                color: C.muted,
+                height: 20.3 / 14.5,
+              ),
             ),
-          ],
-        ),
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 14.5,
-          fontWeight: FontWeight.w500,
-          color: C.muted,
-          height: 20.3 / 14.5,
-        ),
+          ),
+          const SizedBox(width: 5),
+          TextButton(
+            onPressed: _editPhone,
+            style: TextButton.styleFrom(
+              minimumSize: Size.zero,
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: C.green,
+            ),
+            child: const Text(
+              'Edit',
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: C.green,
+                height: 20.3 / 14.5,
+              ),
+            ),
+          ),
+        ],
       ),
-    ),
-    DTxt(
-      'Edit',
-      x: 216,
-      y: 332,
-      w: 50,
-      s: 14.5,
-      wt: FontWeight.w700,
-      lh: 20.3,
-      c: C.green,
-      align: TextAlign.right,
-      onTap: _busy ? null : _backToPhone,
     ),
     for (var i = 0; i < 6; i++)
       Positioned(
@@ -584,8 +868,12 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     ),
     PrimaryButton(
       y: 808,
-      label: _busy ? 'VERIFYING…' : 'VERIFY & SIGN IN',
-      onTap: _busy ? null : _verifyCode,
+      label: _busy
+          ? (_sendingCode ? 'SENDING CODE…' : 'VERIFYING CODE…')
+          : widget.isSignup
+          ? 'VERIFY & CREATE ACCOUNT'
+          : 'VERIFY & SIGN IN',
+      onTap: _busy || _verificationId == null ? null : _verifyCode,
     ),
   ];
 
@@ -639,7 +927,11 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
   List<Widget> _signedInStep() => [
     BackBar(
-      title: 'Firebase verified',
+      title: _backendExchangeInProgress
+          ? 'Connecting partner account'
+          : _error != null
+          ? 'Partner sign-in failed'
+          : 'Firebase verified',
       onBack: () => Navigator.of(context).maybePop(),
     ),
     const Backdrop(outlines: [Rect.fromLTWH(89.6, 80, 261.7, 444.2)]),
@@ -664,8 +956,16 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       top: 192,
       child: Icon(Icons.check_circle_outline, size: 36, color: Colors.white),
     ),
-    const DTxt(
-      'Firebase sign-in complete',
+    DTxt(
+      _error == null
+          ? _backendExchangeInProgress
+                ? 'Firebase verified'
+                : (widget.isSignup
+                      ? 'Partner account created'
+                      : 'Firebase sign-in complete')
+          : (widget.isSignup
+                ? 'Signup could not complete'
+                : 'Partner sign-in failed'),
       x: 20,
       y: 294,
       w: 372,
@@ -674,8 +974,14 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       lh: 35.1,
       align: TextAlign.center,
     ),
-    const DTxt(
-      'Current user is available.',
+    DTxt(
+      _error == null
+          ? _backendExchangeInProgress
+                ? 'Connecting your verified Firebase account to the partner server.'
+                : widget.isSignup
+                ? 'Preparing your secure partner session.'
+                : 'Signing in to your partner account.'
+          : 'Firebase verification succeeded, but the partner server rejected the exchange.',
       x: 20,
       y: 334,
       w: 372,
@@ -691,37 +997,74 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       w: 372,
       h: 70,
       r: 18,
-      bg: const Color(0xFFE5F4E9),
-      border: Border.all(color: const Color(0xFFC4E7CE)),
+      bg: _error == null ? const Color(0xFFE5F4E9) : const Color(0xFFFFECEC),
+      border: Border.all(
+        color: _error == null
+            ? const Color(0xFFC4E7CE)
+            : const Color(0xFFF3C2C2),
+      ),
     ),
-    const Positioned(
+    Positioned(
       left: 38,
       top: 442,
-      child: Icon(Icons.lock_outline, size: 20, color: C.green),
+      child: Icon(
+        _error == null ? Icons.lock_outline : Icons.error_outline,
+        size: 20,
+        color: _error == null ? C.green : C.danger,
+      ),
     ),
     DTxt(
-      _status ?? 'Firebase verification succeeded.',
+      _error ?? _status ?? 'Finishing sign-in…',
       x: 68,
       y: 434,
       w: 306,
       s: 13,
       wt: FontWeight.w500,
       lh: 18.2,
-      c: C.green,
+      c: _error == null ? C.green : C.danger,
       maxLines: 3,
     ),
+    if (_error != null)
+      DTxt(
+        'Phone: $_maskedPhone. Requesting a fresh SMS code will replace the previous code.',
+        x: 28,
+        y: 508,
+        w: 356,
+        s: 12,
+        wt: FontWeight.w500,
+        lh: 17,
+        c: C.muted,
+        align: TextAlign.center,
+        maxLines: 2,
+      ),
     PrimaryButton(
       y: 548,
-      label: _busy ? 'SIGNING OUT…' : 'SIGN OUT OF FIREBASE',
-      onTap: _busy ? null : _signOut,
+      label: _busy
+          ? (widget.isSignup ? 'CREATING ACCOUNT…' : 'SIGNING IN…')
+          : _error == null
+          ? 'SIGN OUT OF FIREBASE'
+          : (_exchangeRetryable && _pendingIdToken != null
+                ? 'TRY AGAIN'
+                : 'REQUEST A NEW CODE'),
+      onTap: _busy
+          ? null
+          : _error == null
+          ? _signOut
+          : (_exchangeRetryable && _pendingIdToken != null
+                ? () => unawaited(_exchange(_pendingIdToken!))
+                : _retryWithNewCode),
     ),
     OutlineButton(
       y: 620,
-      label: 'DONE',
-      onTap: () => Navigator.of(context).maybePop(),
+      label: _error == null ? 'CANCEL' : 'SIGN OUT OF FIREBASE',
+      onTap: _busy
+          ? null
+          : _error == null
+          ? _backToPhone
+          : _signOut,
     ),
     const DTxt(
-      'Spring Boot JWT and partner session are unchanged.',
+      'Partner access opens only after the server verifies your identity.',
       x: 30,
       y: 700,
       w: 352,

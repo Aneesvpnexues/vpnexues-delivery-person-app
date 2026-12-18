@@ -47,13 +47,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/health", "/health/ready").permitAll()
                         .requestMatchers("/v1/auth/signup/**", "/v1/auth/login/**",
-                                "/v1/auth/refresh", "/v1/auth/logout",
+                                "/v1/auth/refresh", "/v1/auth/logout", "/v1/auth/password",
                                 "/v1/auth/password/reset/**").permitAll()
                         .requestMatchers("/v1/cities/**").permitAll()
                         .requestMatchers("/v1/admin/auth/login").permitAll()
+                        .requestMatchers("/error").permitAll()
                         .requestMatchers("/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/v1/**").authenticated()
-                        .anyRequest().permitAll())
+                        .anyRequest().denyAll())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) -> {
                             res.setStatus(401);

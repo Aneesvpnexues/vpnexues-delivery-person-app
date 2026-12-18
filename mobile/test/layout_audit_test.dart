@@ -23,7 +23,6 @@ import 'package:vpnexues_partner/screens/money_tab.dart';
 import 'package:vpnexues_partner/screens/notifications_screen.dart';
 import 'package:vpnexues_partner/screens/order_detail_screen.dart';
 import 'package:vpnexues_partner/screens/orders_tab.dart';
-import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/pickup_qr_screen.dart';
 import 'package:vpnexues_partner/screens/profile_tab.dart';
@@ -93,19 +92,14 @@ void main() {
       'SplashScreen': (s) => SplashScreen(state: s),
       'LoginScreen': (s) => LoginScreen(state: s),
       'SignupScreen': (s) => SignupScreen(state: s),
-      'OtpScreen': (s) => OtpScreen(
-          state: s,
-          phone: '9876543210',
-          purpose: 'login',
-          verificationId: 'layout-test-id',
-        ),
       'UploadDocsScreen': (s) => UploadDocsScreen(state: s),
       'HomeShell': (s) => HomeShell(state: s),
       'HomeTab': (s) => HomeTab(state: s, onOpenTab: onOpenTab),
       'OrdersTab': (s) => OrdersTab(state: s, onOpenTab: onOpenTab),
       'MoneyTab': (s) => MoneyTab(state: s, onOpenTab: onOpenTab),
       'ProfileTab': (s) => ProfileTab(state: s, onOpenTab: onOpenTab),
-      'OrderDetailScreen': (s) => OrderDetailScreen(state: s, orderId: 'ord_demo'),
+      'OrderDetailScreen': (s) =>
+          OrderDetailScreen(state: s, orderId: 'ord_demo'),
       'PickupQrScreen': (s) => PickupQrScreen(state: s, orderId: 'ord_demo'),
       'TripScreen': (s) => TripScreen(state: s, orderId: 'ord_demo'),
       'HandOverScreen': (s) => HandOverScreen(state: s, orderId: 'ord_demo'),
@@ -116,7 +110,8 @@ void main() {
       'AddPayoutScreen.bank': (s) => AddPayoutScreen(state: s, mode: 'bank'),
       'AddPayoutScreen.upi': (s) => AddPayoutScreen(state: s, mode: 'upi'),
       'DocsScreen': (s) => DocsScreen(state: s),
-      'DocumentUploadScreen': (s) => DocumentUploadScreen(state: s, type: 'selfie'),
+      'DocumentUploadScreen': (s) =>
+          DocumentUploadScreen(state: s, type: 'selfie'),
       'NotificationsScreen': (s) => NotificationsScreen(state: s),
       'SettingsScreen': (s) => SettingsScreen(state: s),
       'LanguageScreen': (s) => LanguageScreen(state: s),
@@ -155,9 +150,16 @@ void main() {
             msg.contains('Request failed')) {
           return; // network noise
         } else {
-          final frames = (details.stack ?? StackTrace.empty).toString().split('\n');
+          final frames = (details.stack ?? StackTrace.empty).toString().split(
+            '\n',
+          );
           final src = frames
-              .firstWhere((f) => f.contains('partner/lib/screens') || f.contains('partner/lib/ui'), orElse: () => 'no-screen-frame')
+              .firstWhere(
+                (f) =>
+                    f.contains('partner/lib/screens') ||
+                    f.contains('partner/lib/ui'),
+                orElse: () => 'no-screen-frame',
+              )
               .replaceAll(RegExp(r'^\s*'), '');
           errors.add('$first | $src');
         }
@@ -257,7 +259,9 @@ Rect? inkRect(WidgetTester tester, Text t) {
   // overlaps between stacked lines that are visually clear.
   var top = 0.0;
   var bottom = tp.height;
-  final boxes = tp.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: data.length));
+  final boxes = tp.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: data.length),
+  );
   if (boxes.isNotEmpty) {
     top = boxes.map((b) => b.top).reduce((a, b) => a < b ? a : b);
     bottom = boxes.map((b) => b.bottom).reduce((a, b) => a > b ? a : b);
@@ -266,12 +270,19 @@ Rect? inkRect(WidgetTester tester, Text t) {
 }
 
 void inspect(WidgetTester tester, String screen, List<String> findings) {
-  // Convert to canvas-local coordinates: the design canvas is centred inside
-  // the test window (y offset 15px at 412x915 because of the bottom slack).
+  // Convert to canvas-local coordinates only for legacy DesignCanvas screens.
+  // Responsive screens use real constraints; svg decorations add their own
+  // FittedBox and must not be mistaken for the design-canvas origin.
   Offset origin = Offset.zero;
-  final fitted = find.byType(FittedBox);
-  if (fitted.evaluate().isNotEmpty) {
-    origin = tester.getTopLeft(fitted.first);
+  final canvas = find.byType(DesignCanvas);
+  if (canvas.evaluate().isNotEmpty) {
+    final fitted = find.descendant(
+      of: canvas.first,
+      matching: find.byType(FittedBox),
+    );
+    if (fitted.evaluate().isNotEmpty) {
+      origin = tester.getTopLeft(fitted.first);
+    }
   }
 
   final texts = tester.widgetList<Text>(find.byType(Text)).toList();
@@ -295,7 +306,9 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
       final a = inks[live[i]]!, b = inks[live[j]]!;
       final inter = a.intersect(b);
       if (inter.width > 1.5 && inter.height > 1.5) {
-        findings.add('[TEXT-OVERLAP] $screen: "${_t(live[i])}" ${inks[live[i]]} x "${_t(live[j])}" ${inks[live[j]]} at $inter');
+        findings.add(
+          '[TEXT-OVERLAP] $screen: "${_t(live[i])}" ${inks[live[i]]} x "${_t(live[j])}" ${inks[live[j]]} at $inter',
+        );
       }
     }
   }
@@ -354,7 +367,9 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
       final inter = tr.intersect(br);
       final frac = (inter.width * inter.height) / (tr.width * tr.height);
       if (frac > 0.15 && frac < 0.97) {
-        findings.add('[ESCAPES-CARD] $screen: "${_t(t)}" ink=$tr card=$br covered=${(frac * 100).toStringAsFixed(0)}%');
+        findings.add(
+          '[ESCAPES-CARD] $screen: "${_t(t)}" ink=$tr card=$br covered=${(frac * 100).toStringAsFixed(0)}%',
+        );
       }
     }
   }
