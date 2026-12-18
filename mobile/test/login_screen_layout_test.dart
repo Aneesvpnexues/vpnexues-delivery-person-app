@@ -23,7 +23,7 @@ Future<AppState> buildState() async {
 }
 
 void main() {
-  testWidgets('login mobile prefix and number use matching typography', (
+  testWidgets('login mobile prefix and number use the old design typography', (
     tester,
   ) async {
     final state = await buildState();
@@ -32,9 +32,8 @@ void main() {
     final prefix = tester.widget<Text>(find.text('+91').first);
     final field = tester.widget<TextField>(find.byType(TextField).first);
 
-    expect(prefix.style?.fontSize, 16);
+    expect(prefix.style?.fontSize, 14);
     expect(prefix.style?.fontWeight, FontWeight.w600);
-    expect(prefix.style?.height, 1.2);
     expect(field.style?.fontSize, 16);
     expect(field.style?.fontWeight, FontWeight.w600);
   });

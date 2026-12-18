@@ -47,9 +47,14 @@ void main() {
       home: LoginScreen(state: state),
     ));
 
-    expect(find.text('Welcome back!'), findsOneWidget);
-    expect(find.text('SEND OTP'), findsOneWidget);
-    expect(find.text('Mobile number'), findsOneWidget);
+    expect(find.text('Welcome back.'), findsOneWidget);
+    expect(find.text('LOG IN'), findsOneWidget);
+
+    await tester.tap(find.text('One-time code'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SEND CODE'), findsOneWidget);
+    expect(find.text('Mobile number'), findsWidgets);
   });
 
   testWidgets('personal info falls back to the saved sign-in mobile number', (

@@ -1,19 +1,15 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
-import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
 
 import 'auth/fakes.dart';
 
 void main() {
-  testWidgets('offline banner retries startup data and clears offline state', (
-    tester,
-  ) async {
+  test('retryAfterOffline reloads startup data and clears offline state', () async {
     var cityCalls = 0;
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -39,31 +35,10 @@ void main() {
     state.booting = false;
     state.offline = true;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: RootGate(state: state),
-          ),
-        ),
-      ),
-    );
-
-    expect(
-      find.text('You are offline. Your saved session is safe.'),
-      findsOneWidget,
-    );
-    expect(find.text('RETRY'), findsOneWidget);
-
-    await tester.tap(find.text('RETRY'));
-    await tester.pumpAndSettle();
+    await state.retryAfterOffline();
 
     expect(cityCalls, 1);
     expect(state.offline, isFalse);
-    expect(
-      find.text('You are offline. Your saved session is safe.'),
-      findsNothing,
-    );
+    expect(state.cities.single['name'], 'Test City');
   });
 }

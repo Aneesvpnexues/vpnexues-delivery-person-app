@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
 import 'package:vpnexues_partner/core/token_vault.dart';
-import 'package:vpnexues_partner/screens/docs_screen.dart';
+import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/home_shell.dart';
-import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
 
@@ -20,7 +20,16 @@ Future<AppState> buildState() async {
     ApiClient(
       prefs,
       vault: MemoryVault(),
-      httpClient: MockClient((_) async => jsonResponse(200, {'documents': []})),
+      httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/v1/cities')) {
+          return http.Response(
+            '[]',
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        return jsonResponse(200, {'documents': []});
+      }),
     ),
   );
   state.booting = false;
@@ -30,6 +39,8 @@ Future<AppState> buildState() async {
 Future<void> pumpGate(WidgetTester tester, AppState state) async {
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: MediaQuery(
         data: const MediaQueryData(disableAnimations: true),
         child: RootGate(state: state),
@@ -40,7 +51,7 @@ Future<void> pumpGate(WidgetTester tester, AppState state) async {
 }
 
 void main() {
-  testWidgets('unauthenticated partner sees the redesigned welcome screen', (
+  testWidgets('unauthenticated partner sees the old welcome screen', (
     tester,
   ) async {
     final state = await buildState();
@@ -48,93 +59,60 @@ void main() {
     await pumpGate(tester, state);
 
     expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.text('DELIVERY PARTNER'), findsOneWidget);
-    expect(find.byKey(const Key('welcome-get-started')), findsOneWidget);
-    expect(find.byKey(const Key('welcome-sign-in')), findsOneWidget);
+    expect(find.text('VP NEXUES'), findsOneWidget);
+    expect(find.text('Delivery partner app'), findsOneWidget);
+    expect(find.text('GET STARTED'), findsOneWidget);
+    expect(find.text('I ALREADY HAVE AN ACCOUNT'), findsOneWidget);
     expect(find.byType(HomeShell), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'offline cached identity is informational and cannot open dashboard',
-    (tester) async {
-      final state = await buildState();
-      state.offline = true;
-      state.cachedPartner = const CachedPartnerProfile(
-        partnerId: 'partner-cache',
-        fullName: 'Cached Partner',
-      );
-
-      await pumpGate(tester, state);
-
-      expect(find.byKey(const Key('offline-profile-cache')), findsOneWidget);
-      expect(find.textContaining('Cached Partner'), findsOneWidget);
-      expect(find.byType(HomeShell), findsNothing);
-    },
-  );
-
-  testWidgets('onboarding shows profile and document continuation', (
+  testWidgets('offline cached identity stays on the welcome screen', (
     tester,
   ) async {
     final state = await buildState();
-    state.partner = {
-      'id': 'partner-onboarding',
-      'status': 'onboarding',
-      'kycStatus': 'not_started',
-    };
+    state.offline = true;
+    state.cachedPartner = const CachedPartnerProfile(
+      partnerId: 'partner-cache',
+      fullName: 'Cached Partner',
+    );
 
     await pumpGate(tester, state);
-    expect(find.text('Complete your verification'), findsOneWidget);
-    expect(find.text('Complete personal information'), findsOneWidget);
-    expect(find.text('Continue verification'), findsOneWidget);
-    expect(find.byType(HomeShell), findsNothing);
 
-    await tester.tap(find.text('Complete personal information'));
-    await tester.pumpAndSettle();
-    expect(find.byType(PersonalInfoScreen), findsOneWidget);
-  });
-
-  testWidgets('KYC in review shows pending approval and no dashboard', (
-    tester,
-  ) async {
-    final state = await buildState();
-    state.partner = {
-      'id': 'partner-review',
-      'status': 'onboarding',
-      'kycStatus': 'in_review',
-    };
-
-    await pumpGate(tester, state);
-    expect(find.text('Application under review'), findsOneWidget);
+    expect(find.byType(SplashScreen), findsOneWidget);
+    expect(find.textContaining('Cached Partner'), findsNothing);
     expect(find.byType(HomeShell), findsNothing);
   });
 
-  testWidgets('suspended partner sees restricted status', (tester) async {
-    final state = await buildState();
-    state.partner = {
-      'id': 'partner-suspended',
-      'status': 'suspended',
-      'kycStatus': 'verified',
-    };
-
-    await pumpGate(tester, state);
-    expect(find.text('Account unavailable'), findsOneWidget);
-    expect(find.byType(HomeShell), findsNothing);
-  });
-
-  testWidgets('active and KYC verified partner reaches dashboard', (
-    tester,
-  ) async {
+  testWidgets('logged-in partner reaches the dashboard', (tester) async {
     final state = await buildState();
     state.partner = {
       'id': 'partner-active',
+      'fullName': 'Test Partner',
       'status': 'active',
       'kycStatus': 'verified',
     };
 
     await pumpGate(tester, state);
+
     expect(find.byType(HomeShell), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('old root gate opens the dashboard regardless of KYC status', (
+    tester,
+  ) async {
+    final state = await buildState();
+    state.partner = {
+      'id': 'partner-onboarding',
+      'fullName': 'Test Partner',
+      'status': 'onboarding',
+      'kycStatus': 'not_started',
+    };
+
+    await pumpGate(tester, state);
+
+    expect(find.byType(HomeShell), findsOneWidget);
   });
 
   testWidgets('dashboard navigation fits a compact viewport without overflow', (
@@ -148,6 +126,7 @@ void main() {
     final state = await buildState();
     state.partner = {
       'id': 'partner-small-screen',
+      'fullName': 'Test Partner',
       'status': 'active',
       'kycStatus': 'verified',
     };
@@ -155,21 +134,5 @@ void main() {
     await pumpGate(tester, state);
     expect(find.byType(HomeShell), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('active partner with incomplete KYC stays out of dashboard', (
-    tester,
-  ) async {
-    final state = await buildState();
-    state.partner = {
-      'id': 'partner-active-unverified',
-      'status': 'active',
-      'kycStatus': 'not_started',
-    };
-
-    await pumpGate(tester, state);
-    expect(find.text('Complete your verification'), findsOneWidget);
-    expect(find.byType(DocsScreen), findsNothing);
-    expect(find.byType(HomeShell), findsNothing);
   });
 }

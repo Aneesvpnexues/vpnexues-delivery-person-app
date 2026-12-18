@@ -29,7 +29,8 @@ void main() {
 
   test('payout formatting and account validation', () {
     expect(money(123456), '₹1,234.56');
-    expect(Validators.accountNumber('12345abcde'), isNotNull);
+    expect(Validators.accountNumber('12345'), isNotNull);
+    expect(Validators.accountNumber('111111111'), isNotNull);
     expect(Validators.accountNumber('1234567890'), isNull);
   });
 
