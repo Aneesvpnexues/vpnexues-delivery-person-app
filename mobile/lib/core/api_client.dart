@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -60,7 +60,10 @@ class ApiClient {
   int _generation = 0;
 
   /// Effective base URL, runtime override first, then compile-time/default.
-  String get effectiveBaseUrl => _runtimeBaseUrl ?? baseUrl;
+  String get effectiveBaseUrl {
+    final raw = (_runtimeBaseUrl ?? baseUrl).trim();
+    return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
 
   /// Reads the runtime API base URL override saved by Settings.
   String? getBaseUrlOverride() => _prefs.getString(_kApiBaseUrlOverride);

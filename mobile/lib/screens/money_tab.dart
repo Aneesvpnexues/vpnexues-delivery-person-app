@@ -23,6 +23,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  Timer? _poll;
   late final AnimationController _enterCtrl;
 
   static const _periods = [
@@ -58,6 +59,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    _poll?.cancel();
     _enterCtrl.dispose();
     widget.state.removeListener(_onAppStateChanged);
     super.dispose();
@@ -121,8 +123,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
           }
         }
       }
-      return sum;
-    }).toList();
+    }
     final maxBucket = buckets.fold<int>(0, (a, b) => b > a ? b : a);
     final peak = maxBucket == 0 ? 1 : maxBucket;
     final hot = maxBucket == 0 ? -1 : buckets.indexOf(maxBucket);

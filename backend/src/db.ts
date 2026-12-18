@@ -12,7 +12,7 @@ export const pool = config.DATABASE_URL
       connectionString: config.DATABASE_URL,
       max: config.DB_POOL_MAX,
       // RDS: DB_SSL=true (CA bundle via NODE_EXTRA_CA_CERTS). Supabase: DB_SSL_CA. See lib/dbSsl.ts.
-      ssl: dbSslOptions(),
+      ssl: dbSslOptions({ ...process.env, DB_SSL: config.DB_SSL, DB_SSL_CA: config.DB_SSL_CA }),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
     })

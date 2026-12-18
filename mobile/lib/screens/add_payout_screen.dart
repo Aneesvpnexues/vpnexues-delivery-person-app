@@ -47,19 +47,24 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     super.dispose();
   }
 
-  bool get _accMatch => _acc.text.length >= 9 && _acc.text == _acc2.text;
-  bool get _ifscOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifsc.text);
-  bool get _upiOk => RegExp(r'^[\w.-]{2,}@[a-z]{2,}$', caseSensitive: false).hasMatch(_upi.text.trim());
-  String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
+  String get _accText => _acc.text.trim();
+  String get _acc2Text => _acc2.text.trim();
+  String get _ifscText => _ifsc.text.trim().toUpperCase();
+  String get _upiText => _upi.text.trim().toLowerCase();
+
+  bool get _accMatch => _accText.length >= 9 && _accText == _acc2Text;
+  bool get _ifscOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifscText);
+  bool get _upiOk => RegExp(r'^[\w.-]{2,}@[a-z]{2,}$', caseSensitive: false).hasMatch(_upiText);
+  String get _handle => '@${_upiText.split('@').length > 1 ? _upiText.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
-    final nameErr = Validators.name(_name.text, what: 'the account holderΓÇÖs name');
+    final nameErr = Validators.name(_name.text, what: "the account holder's name");
     if (nameErr != null) return _fail(nameErr);
-    final accErr = Validators.accountNumber(_acc.text);
+    final accErr = Validators.accountNumber(_accText);
     if (accErr != null) return _fail(accErr);
-    if (_acc2.text.isEmpty) return _fail('Re-enter your account number');
-    if (_acc.text != _acc2.text) return _fail('The account numbers donΓÇÖt match');
-    final ifscErr = Validators.ifsc(_ifsc.text);
+    if (_acc2Text.isEmpty) return _fail('Re-enter your account number');
+    if (_accText != _acc2Text) return _fail("The account numbers don't match");
+    final ifscErr = Validators.ifsc(_ifscText);
     if (ifscErr != null) return _fail(ifscErr);
     if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
       return _fail('Enter a valid bank name');
@@ -71,9 +76,9 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       await widget.state.api.post('/v1/payout-methods', body: {
         'type': 'bank_account',
         'accountHolderName': _name.text.trim(),
-        'accountNumber': _acc.text,
-        'confirmAccountNumber': _acc2.text,
-        'ifsc': _ifsc.text,
+        'accountNumber': _accText,
+        'confirmAccountNumber': _acc2Text,
+        'ifsc': _ifscText,
         if (_bank.text.trim().isNotEmpty) 'bankName': _bank.text.trim(),
         'accountType': _type,
         'makePrimary': true,
@@ -89,7 +94,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   Future<void> _saveUpi() async {
-    final upiErr = Validators.upi(_upi.text);
+    final upiErr = Validators.upi(_upiText);
     if (upiErr != null) return _fail(upiErr);
     setState(() {
       _busy = true;
@@ -97,7 +102,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     try {
       await widget.state.api.post('/v1/payout-methods', body: {
         'type': 'upi',
-        'upiVpa': _upi.text.trim(),
+        'upiVpa': _upiText,
         'makePrimary': _primary,
         'keepBankAsBackup': _backup,
       });
@@ -182,7 +187,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         controller: _acc,
         obscure: true,
         keyboard: TextInputType.number,
-        placeholder: '9ΓÇô18 digits',
+        placeholder: '9-18 digits',
         suffix: const Icon(LucideIcons.lock, size: 19, color: C.muted),
       ),
       Field(
@@ -233,7 +238,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         ),
       ),
       DTxt(
-        _ifscOk ? 'Branch code ${_ifsc.text.substring(5)}' : 'Enter the IFSC from your cheque book',
+        _ifscOk ? 'Branch code ${_ifscText.substring(5)}' : 'Enter the IFSC from your cheque book',
         x: 90,
         y: top + 408,
         s: 12,
@@ -271,7 +276,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             ),
           ),
         ),
-      Btn(y: 792, label: _busy ? 'SAVINGΓÇª' : 'SAVE BANK ACCOUNT', onTap: _busy ? null : _saveBank),
+      Btn(y: 792, label: _busy ? 'SAVING...' : 'SAVE BANK ACCOUNT', onTap: _busy ? null : _saveBank),
     ];
   }
 
@@ -372,7 +377,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       DBox(x: 20, y: 692, w: 372, h: 87, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
       const Positioned(left: 36, top: 708, child: Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFF795109))),
       const DTxt(
-        'For your safety, payouts only go to verified accounts. WeΓÇÖll notify you when this UPI ID is verified.',
+        "For your safety, payouts only go to verified accounts. We'll notify you when this UPI ID is verified.",
         x: 64,
         y: 704,
         w: 315,
@@ -380,7 +385,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         lh: 20,
         c: Color(0xFF795109),
       ),
-      Btn(y: 782, label: _busy ? 'SAVINGΓÇª' : 'SAVE UPI ID', onTap: _busy ? null : _saveUpi),
+      Btn(y: 782, label: _busy ? 'SAVING...' : 'SAVE UPI ID', onTap: _busy ? null : _saveUpi),
     ];
   }
 }

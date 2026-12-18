@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,7 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
+  bool _creating = false;
   Timer? _unreadPoll;
 
   late final AnimationController _enterCtrl;
@@ -133,6 +135,48 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _createDemo() async {
+    if (_creating) return;
+    setState(() => _creating = true);
+    final demoOrder = <String, dynamic>{
+      'id': 'DEMO-VPN-2025',
+      'orderCode': 'VPN-2025',
+      'status': 'assigned',
+      'distanceKm': 3.2,
+      'etaMinutes': 18,
+      'payBasePaise': 8500,
+      'payDistancePaise': 0,
+      'tipPaise': 0,
+      'customerName': 'Priya Sharma',
+      'customerPhoneMasked': 'XXXXXX',
+      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
+      'dropInstructions': 'Ring the bell twice. Leave with security if not home.',
+      'dropLat': 0,
+      'dropLng': 0,
+      'pickup': <String, dynamic>{'lat': 0, 'lng': 0},
+      'crates': <Map<String, dynamic>>[],
+      'timeline': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'status': 'assigned',
+          'at': DateTime.now().toIso8601String(),
+        },
+      ],
+    };
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OrderDetailScreen(
+            state: widget.state,
+            orderId: 'DEMO-VPN-2025',
+            demoOrder: demoOrder,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
   String _greeting(AppLocalizations l) {
     final h = DateTime.now().hour;
     if (h < 12) return l.greetingMorning;
@@ -192,9 +236,9 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     final queued = _orders.length - 1;
     // Include locally completed demo deliveries in the Home summary.
     // Real backend earnings can be connected here when API loading is enabled.
-    final net = state.demoEarningsToday;
-    final available = state.demoAvailableEarnings;
-    final deliveries = state.demoDeliveriesToday;
+    final net = state.todayEarningsPaise + state.demoEarningsToday;
+    final available = state.availableBalancePaise + state.demoAvailableEarnings;
+    final deliveries = state.todayDeliveries + state.demoDeliveriesToday;
     final hubName = asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '');
     final radiusKm = asInt(partner['deliveryRadiusKm'], 5);
 

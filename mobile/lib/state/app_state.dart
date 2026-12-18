@@ -78,11 +78,91 @@ class AppState extends ChangeNotifier {
   int unread = 0;
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
+  final List<Map<String, dynamic>> demoOrders = [];
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
     if (!_disposed) notifyListeners();
   }
+
+  void upsertDemoOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    final index = demoOrders.indexWhere((item) => asString(item['id']) == id);
+    final copy = Map<String, dynamic>.from(order);
+    if (index >= 0) {
+      demoOrders[index] = copy;
+    } else {
+      demoOrders.insert(0, copy);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  DateTime? _demoDeliveredAt(Map<String, dynamic> order) {
+    final raw = order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
+    if (raw is DateTime) return raw;
+    final parsed = DateTime.tryParse(asString(raw));
+    if (parsed != null) return parsed;
+    final timeline = mapList(order['timeline']);
+    for (final event in timeline.reversed) {
+      if (asString(event['status']).toLowerCase() == 'delivered') {
+        final at = event['at'];
+        if (at is DateTime) return at;
+        return DateTime.tryParse(asString(at));
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    return demoOrders.where((order) {
+      if (asString(order['status']).toLowerCase() != 'delivered') return false;
+      final deliveredAt = _demoDeliveredAt(order);
+      if (deliveredAt == null) return false;
+      final date = DateTime(deliveredAt.year, deliveredAt.month, deliveredAt.day);
+      switch (range) {
+        case 'today':
+          return date == today;
+        case 'week':
+          return !date.isBefore(weekStart) && !date.isAfter(today);
+        case 'month':
+          return date.year == now.year && date.month == now.month;
+        case 'year':
+          return date.year == now.year;
+        case 'all':
+          return true;
+        default:
+          return false;
+      }
+    }).toList();
+  }
+
+  int demoOrderEarning(Map<String, dynamic> order) {
+    final saved = asInt(order['earningPaise']);
+    return saved > 0
+        ? saved
+        : asInt(order['payBasePaise']) +
+            asInt(order['payDistancePaise']) +
+            asInt(order['tipPaise']);
+  }
+
+  int demoEarningsFor(String range) => demoDeliveredOrdersFor(range)
+      .fold<int>(0, (total, order) => total + demoOrderEarning(order));
+
+  int demoBasePayFor(String range) => demoDeliveredOrdersFor(range)
+      .fold<int>(0, (total, order) => total + asInt(order['payBasePaise']));
+
+  int demoDistancePayFor(String range) => demoDeliveredOrdersFor(range)
+      .fold<int>(0, (total, order) => total + asInt(order['payDistancePaise']));
+
+  int demoExtrasFor(String range) => demoDeliveredOrdersFor(range)
+      .fold<int>(0, (total, order) => total + asInt(order['tipPaise']));
+
+  int get demoDeliveriesToday => demoDeliveredOrdersFor('today').length;
+  int get demoEarningsToday => demoEarningsFor('today');
+  int get demoAvailableEarnings => demoEarningsFor('all');
 
   Map<String, dynamic>? earningsFor(String range) => earningsByRange[range];
   int get todayEarningsPaise => asInt(earningsByRange['today']?['netPaise']);
