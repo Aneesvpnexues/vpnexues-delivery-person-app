@@ -100,6 +100,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
         onAutoVerified: _complete,
       );
       if (!mounted) return;
+      // Auto-verification callback may have already completed sign-in.
+      if (_step == _Step.signedIn) return;
       setState(() {
         _verificationId = result.verificationId;
         _resendToken = result.resendToken;

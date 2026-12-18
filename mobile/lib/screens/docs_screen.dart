@@ -238,19 +238,24 @@ class _DocsScreenState extends State<DocsScreen> {
                   const SizedBox(height: 18),
 
                   // 2-column responsive document grid
-                  GridView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _grid.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: 0.78,
-                    ),
-                    itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final textScale = MediaQuery.textScalerOf(context).scale(14.5) / 14.5;
+                      return GridView.builder(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _grid.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: constraints.maxWidth < 320 || textScale > 1.3 ? 1 : 2,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          mainAxisExtent: (constraints.maxWidth < 360 ? 224 : 200) +
+                              90 * math.max(0.0, textScale - 1),
+                        ),
+                        itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
+                      );
+                    },
                   ),
                   const SizedBox(height: 18),
 
@@ -560,7 +565,7 @@ class _DocsScreenState extends State<DocsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 82,
+                height: 68,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
@@ -612,7 +617,7 @@ class _DocsScreenState extends State<DocsScreen> {
               const SizedBox(height: 9),
               Text(
                 docLabel(type),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontFamily: 'Inter',
@@ -624,7 +629,7 @@ class _DocsScreenState extends State<DocsScreen> {
               const SizedBox(height: 4),
               Text(
                 DocsScreen.subFor(d),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontFamily: 'Inter',
@@ -632,7 +637,7 @@ class _DocsScreenState extends State<DocsScreen> {
                   color: C.muted,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(height: 8),
               Pill(
                 label: p.$1,
                 bg: p.$2,

@@ -9,7 +9,6 @@ import '../i18n/tr_text.dart';
 
 const double kDesignW = 412;
 const double kDesignH = 915;
-const double kBottomSlack = 30;
 
 class C {
   static const bg = Color(0xFFF7F8F1);
@@ -69,26 +68,17 @@ class DesignCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Android is edge-to-edge: the 3-button / gesture bar draws OVER the
-    // app. Reserve that strip so bottom buttons are never hidden under it.
-    final sysBottom = MediaQuery.viewPaddingOf(context).bottom;
     return LayoutBuilder(builder: (context, c) {
+      if (c.maxWidth <= 0 || c.maxHeight <= 0) return const SizedBox.shrink();
       final desk = c.maxWidth > 600;
-      final hasInset = !desk && sysBottom > 0;
-      final availH = math.max(0.0, c.maxHeight - (hasInset ? sysBottom : 0.0));
-      final s = desk
-          ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
-          : hasInset
-              ? math.min(c.maxWidth / kDesignW, availH / kDesignH)
-              : math.min(c.maxWidth / kDesignW, c.maxHeight / (kDesignH - kBottomSlack));
+      final s = math.min(
+        desk ? 1.0 : c.maxWidth / kDesignW,
+        c.maxHeight / kDesignH,
+      );
       final w = kDesignW * s;
-      final h = kDesignH * s;
+      final h = c.maxHeight;
+      final canvasHeight = h / s;
       final left = (c.maxWidth - w) / 2;
-      final top = desk
-          ? math.max(0.0, (c.maxHeight - h) / 2)
-          : hasInset
-              ? math.max(0.0, (availH - h) / 2)
-              : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
       final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
       return ColoredBox(
         color: desk ? Theme.of(context).colorScheme.surfaceContainer : bg,
@@ -96,7 +86,7 @@ class DesignCanvas extends StatelessWidget {
           children: [
             Positioned(
               left: left,
-              top: top,
+              top: 0,
               width: w,
               height: h,
               child: FittedBox(
@@ -104,15 +94,14 @@ class DesignCanvas extends StatelessWidget {
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: kDesignW,
-                  height: kDesignH,
+                  height: canvasHeight,
                   // Every screen sits inside a Scaffold so that toasts
                   // (ScaffoldMessenger), Material-dependent widgets and
-                  // keyboard presentation always have a host, while the
-                  // canvas keeps its fixed 412x915 design geometry.
+                  // keyboard presentation always have a host.
                   child: Scaffold(
                     backgroundColor: bg,
                     resizeToAvoidBottomInset: false,
-                    body: ColoredBox(color: bg, child: child),
+                    body: SizedBox.expand(child: ColoredBox(color: bg, child: child)),
                   ),
                 ),
               ),
@@ -823,9 +812,8 @@ class BottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final bottomInset = MediaQuery.of(context).padding.bottom;
-    // Keep the same visual size/placement as profile: respect safe area on
-    // devices that have it, and use the original canvas bottom offset otherwise.
-    final bottom = bottomInset > 0 ? 16.0 + bottomInset : 31.0;
+    // Keep navigation above the system inset.
+    final bottom = 16.0 + bottomInset;
 
     return Positioned(
       left: 20,
@@ -920,7 +908,8 @@ class Steps extends StatelessWidget {
   }
 }
 
-class Modal extends StatelessWidget {
+/// Displays a centered modal above the root overlay, including navigation.
+class Modal extends StatefulWidget {
   const Modal({super.key, required this.onClose, required this.child, this.w = 372});
 
   final VoidCallback onClose;
@@ -928,26 +917,69 @@ class Modal extends StatelessWidget {
   final double w;
 
   @override
+  State<Modal> createState() => _ModalState();
+}
+
+class _ModalState extends State<Modal> {
+  final _controller = OverlayPortalController();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.show();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Positioned.fill(
-      child: GestureDetector(
-        onTap: onClose,
-        child: Container(
-          color: const Color(0x730A1E16),
-          alignment: Alignment.center,
-          child: GestureDetector(
-            onTap: () {},
-            child: Container(
-              width: w,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 60, offset: const Offset(0, 24))],
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) widget.onClose();
+        },
+        child: OverlayPortal.targetsRootOverlay(
+          controller: _controller,
+          overlayChildBuilder: (context) => Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ModalBarrier(
+                    color: const Color(0x730A1E16),
+                    dismissible: true,
+                    onDismiss: widget.onClose,
+                    semanticsLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+                  ),
+                  SafeArea(
+                    child: AnimatedPadding(
+                      duration: const Duration(milliseconds: 150),
+                      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                      child: Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: GestureDetector(
+                            onTap: () {},
+                            child: Container(
+                              width: widget.w,
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.surface,
+                                borderRadius: BorderRadius.circular(28),
+                                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 60, offset: const Offset(0, 24))],
+                              ),
+                              child: widget.child,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              child: child,
             ),
           ),
+          child: const SizedBox.expand(),
         ),
       ),
     );

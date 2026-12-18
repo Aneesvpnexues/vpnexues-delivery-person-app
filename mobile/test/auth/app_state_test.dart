@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -16,6 +17,30 @@ Future<AppState> buildState(MemoryVault vault, http.Client httpClient) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers.global'),
+      (methodCall) async => null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers'),
+      (methodCall) async => null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers.global/events'),
+      (methodCall) async => null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers/events'),
+      (methodCall) async => null,
+    );
+  });
   test('boot keeps a stored session when the network is unavailable', () async {
     final vault = MemoryVault(
       pair: TokenPair(
@@ -132,9 +157,9 @@ void main() {
     expect(state.api.accessToken, 'access-old');
     expect(state.api.refreshToken, 'refresh-old');
     expect(vault.pair?.refreshToken, 'refresh-old');
-    expect(paths, contains('/v1/me'));
-    expect(paths, contains('/v1/me/settings'));
-    expect(paths, contains('/v1/notifications'));
+    expect(paths.any((p) => p.endsWith('/v1/me')), isTrue);
+    expect(paths.any((p) => p.endsWith('/v1/me/settings')), isTrue);
+    expect(paths.any((p) => p.endsWith('/v1/notifications')), isTrue);
   });
 
   test('concurrent resumes validate once and share a single proactive refresh', () async {

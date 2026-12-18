@@ -81,12 +81,20 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
     }
 
-    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0+'), '');
+    final rawMobile = _mobile.text.trim();
+    final compactMobile = rawMobile.replaceAll(RegExp(r'[\s()\-]'), '');
+    if (compactMobile.isEmpty || !RegExp(r'^\d+$').hasMatch(compactMobile)) {
+      HapticFeedback.lightImpact();
+      showToast(context, 'Enter a valid international mobile number');
+      return;
+    }
+    final nationalNumber = compactMobile.replaceFirst(RegExp(r'^0+'), '');
     final phone = '$_selectedCountryCode$nationalNumber';
     String normalizedPhone;
     try {

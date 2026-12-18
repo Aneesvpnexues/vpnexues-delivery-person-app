@@ -140,10 +140,13 @@ class _MoneyTabState extends State<MoneyTab> {
         active: 'earnings',
         onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
       ),
-      child: SingleChildScrollView(
-        physics: const ClampingScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 170),
-        child: SizedBox(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            padding: EdgeInsets.only(bottom: 84 + MediaQuery.paddingOf(context).bottom),
+            child: SizedBox(
           height: 790,
           child: Stack(
             clipBehavior: Clip.none,
@@ -306,7 +309,10 @@ class _MoneyTabState extends State<MoneyTab> {
               ),
             ),
           ),
-
+            ],
+          ),
+            ),
+          ),
           if (_withdraw)
             Modal(
               onClose: () => setState(() => _withdraw = false),
@@ -322,8 +328,6 @@ class _MoneyTabState extends State<MoneyTab> {
               ),
             ),
         ],
-          ),
-        ),
       ),
     );
   }

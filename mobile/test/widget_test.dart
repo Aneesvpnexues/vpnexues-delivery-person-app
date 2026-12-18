@@ -8,6 +8,7 @@ import 'package:vpnexues_partner/core/api_client.dart';
 import 'package:vpnexues_partner/core/format.dart';
 import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/login_screen.dart';
+import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
 import 'package:vpnexues_partner/ui/theme.dart';
 
@@ -54,5 +55,25 @@ void main() {
 
     expect(find.text('SEND CODE'), findsOneWidget);
     expect(find.text('Mobile number'), findsWidgets);
+  });
+
+  testWidgets('personal info falls back to the saved sign-in mobile number', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final api = ApiClient(
+      prefs,
+      httpClient: MockClient((_) async => http.Response('[]', 200)),
+    );
+    await api.saveLoginPhone('+919876543210');
+    final state = AppState(api)..partner = <String, dynamic>{};
+
+    await tester.pumpWidget(
+      MaterialApp(home: PersonalInfoScreen(state: state)),
+    );
+    await tester.pump();
+
+    expect(find.text('+91 98765 43210'), findsOneWidget);
   });
 }

@@ -10,6 +10,7 @@ class FakePhoneOtpService extends PhoneOtpService {
   bool signedIn = false;
   bool autoSignIn = false;
   String? sendError;
+  Object? verifyError;
   String? lastPhone;
   int sendCount = 0;
 
@@ -45,6 +46,7 @@ class FakePhoneOtpService extends PhoneOtpService {
     String verificationId,
     String smsCode,
   ) async {
+    if (verifyError != null) throw verifyError!;
     signedIn = true;
     return const FirebasePhoneOtpResult(
       idToken: 'test-id-token',
@@ -60,10 +62,17 @@ class FakePhoneOtpService extends PhoneOtpService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('normalizes synthetic phone numbers to E.164', () {
-    expect(normalizeFirebasePhoneNumber('1234567890'), '+911234567890');
+  test('normalizes explicit international numbers and preserves country code', () {
+    expect(normalizeFirebasePhoneNumber('+91 98765 43210'), '+919876543210');
     expect(normalizeFirebasePhoneNumber('+44 7700 900123'), '+447700900123');
-    expect(normalizeFirebasePhoneNumber('0091 12345 67890'), '+911234567890');
+    expect(normalizeFirebasePhoneNumber('0094 77 123 4567'), '+94771234567');
+  });
+
+  test('rejects ambiguous or malformed phone input without guessing country', () {
+    expect(() => normalizeFirebasePhoneNumber('1234567890'), throwsA(isA<FormatException>()));
+    expect(() => normalizeFirebasePhoneNumber('0771234567'), throwsA(isA<FormatException>()));
+    expect(() => normalizeFirebasePhoneNumber('+91 98ab543210'), throwsA(isA<FormatException>()));
+    expect(() => normalizeFirebasePhoneNumber('abc'), throwsA(isA<FormatException>()));
   });
 
   test('maps Firebase errors to safe messages', () {
@@ -72,6 +81,12 @@ void main() {
         FirebaseAuthException(code: 'invalid-verification-code'),
       ),
       contains('invalid or expired'),
+    );
+    expect(
+      firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'session-expired'),
+      ),
+      contains('expired'),
     );
     expect(
       firebasePhoneOtpMessage(
@@ -150,4 +165,67 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('shows safe message for expired/invalid OTP verification', (tester) async {
+    final service = FakePhoneOtpService()
+      ..verifyError = FirebaseAuthException(code: 'session-expired');
+    await tester.pumpWidget(
+      MaterialApp(home: FirebasePhoneAuthScreen(service: service)),
+    );
+
+    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    for (var i = 0; i < 6; i++) {
+      await tester.enterText(find.byType(TextField).at(i), '1');
+    }
+    await tester.tap(find.text('VERIFY & SIGN IN'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.textContaining('expired'), findsOneWidget);
+    expect(find.textContaining('idToken'), findsNothing);
+  });
+
+  testWidgets('auto-verification wins over delayed codeSent race', (tester) async {
+    final service = DelayedCodeSentAutoVerifyService();
+    await tester.pumpWidget(
+      MaterialApp(home: FirebasePhoneAuthScreen(service: service)),
+    );
+
+    await tester.enterText(find.byType(TextField).first, '1234567890');
+    await tester.tap(find.text('SEND FIREBASE CODE'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    // Auto-verification completes first.
+    expect(find.text('Firebase sign-in complete'), findsOneWidget);
+
+    // Delayed codeSent resolves later; it must not regress UI to code-entry step.
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Firebase sign-in complete'), findsOneWidget);
+    expect(find.text('Enter the 6-digit code'), findsNothing);
+  });
+}
+
+class DelayedCodeSentAutoVerifyService extends PhoneOtpService {
+  DelayedCodeSentAutoVerifyService() : super(auth: null);
+
+  @override
+  Future<FirebasePhoneSendResult> sendCode({
+    required String phoneNumber,
+    int? resendToken,
+    void Function(FirebasePhoneOtpResult result)? onAutoVerified,
+  }) async {
+    Future<void>.delayed(const Duration(milliseconds: 10), () {
+      onAutoVerified?.call(const FirebasePhoneOtpResult(
+        idToken: 'test-id-token',
+        phoneNumber: '+911234567890',
+        verificationId: 'auto-verification-id',
+      ));
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    return const FirebasePhoneSendResult(verificationId: 'delayed-code-sent-id', resendToken: 1);
+  }
 }

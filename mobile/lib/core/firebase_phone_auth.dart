@@ -126,11 +126,30 @@ class PhoneOtpService {
 }
 
 String normalizeFirebasePhoneNumber(String input) {
-  final raw = input.trim().replaceAll(RegExp(r'[\s-()]'), '');
-  if (!raw.startsWith('+')) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('Enter a mobile number.');
+  }
+
+  // Reject malformed input instead of silently stripping letters/symbols.
+  final compact = trimmed.replaceAll(RegExp(r'[\s()\-]'), '');
+  final hasPlus = compact.startsWith('+');
+  final hasIntlPrefix = compact.startsWith('00');
+  final body = hasPlus
+      ? compact.substring(1)
+      : hasIntlPrefix
+          ? compact.substring(2)
+          : compact;
+  if (body.isEmpty || !RegExp(r'^\d+$').hasMatch(body)) {
+    throw const FormatException('Enter a valid international mobile number.');
+  }
+
+  // Preserve explicit country code/selection; never guess a country (e.g. +91).
+  if (!hasPlus && !hasIntlPrefix) {
     throw const FormatException('Phone number must include the selected country calling code.');
   }
-  final phone = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
+
+  final phone = '+$body';
   if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
@@ -139,8 +158,25 @@ String normalizeFirebasePhoneNumber(String input) {
 
 String firebasePhoneOtpMessage(Object error, {String? packageName, String? firebaseProjectId}) {
   if (error is FormatException || error is ArgumentError || error is StateError) {
-    final msg = error.toString();
-    return msg.replaceFirst('FormatException: ', '').replaceFirst('Bad state: ', '').replaceFirst('Invalid argument(s): ', '');
+    final msg = error
+        .toString()
+        .replaceFirst('FormatException: ', '')
+        .replaceFirst('Bad state: ', '')
+        .replaceFirst('Invalid argument(s): ', '')
+        .trim();
+    if (msg.isEmpty) return 'Phone verification failed. Please try again.';
+    // Preserve specific actionable messages; otherwise return a safe generic failure.
+    final lower = msg.toLowerCase();
+    if (lower.contains('phone number') ||
+        lower.contains('country calling code') ||
+        lower.contains('verification code') ||
+        lower.contains('expired') ||
+        lower.contains('session') ||
+        lower.contains('not enabled') ||
+        lower.contains('firebase')) {
+      return msg;
+    }
+    return 'Phone verification failed. Please try again.';
   }
   if (error is FirebaseAuthException) {
     switch (error.code) {
@@ -157,7 +193,7 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
       case 'quota-exceeded':
         return 'SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
-        return 'The verification code is incorrect.';
+        return 'The verification code is invalid or expired. Please try again.';
       case 'invalid-verification-id':
       case 'session-expired':
       case 'code-expired':

@@ -224,7 +224,7 @@ class AppState extends ChangeNotifier {
   void _clearSessionState() {
     partner = null;
     final lang = settings['appLanguage'];
-    settings = {if (lang != null) 'appLanguage': lang};
+    settings = {'appLanguage': ?lang};
     api.saveLocalSettings(settings);
     unread = 0;
   }

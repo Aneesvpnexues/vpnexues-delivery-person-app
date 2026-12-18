@@ -1,7 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 
 import '../core/delivery_order_listener.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../ui/design.dart';
 
 class NewOrderAlertScreen extends StatelessWidget {
