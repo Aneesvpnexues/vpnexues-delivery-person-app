@@ -339,7 +339,9 @@ class AppState extends ChangeNotifier {
       e.status == 401 ||
       e.code == 'UNAUTHENTICATED' ||
       e.code == 'INVALID_SESSION' ||
-      e.code == 'REVOKED';
+      e.code == 'REVOKED' ||
+      e.code == 'INVALID_PROFILE' ||
+      e.code == 'SESSION_IDENTITY_MISMATCH';
 
   void _clearSessionState() {
     partner = null;
@@ -425,6 +427,33 @@ class AppState extends ChangeNotifier {
     return _bootFuture ??= _runBoot();
   }
 
+  void _restoreCachedSession() {
+    final local = api.getLocalPartner();
+    final cached = cachedPartner;
+    if (local != null && local['id'] != null) {
+      partner = Map<String, dynamic>.from(local);
+      final id = asString(partner?['id']);
+      if (id.isNotEmpty) {
+        cachedPartner = CachedPartnerProfile(
+          partnerId: id,
+          fullName: displayNameFrom(
+            asString(partner?['fullName']),
+            phone: asString(partner?['phone']),
+          ),
+          partnerCode: partner?['partnerCode']?.toString(),
+        );
+      }
+      return;
+    }
+    if (cached != null && cached.partnerId.isNotEmpty) {
+      partner = <String, dynamic>{
+        'id': cached.partnerId,
+        'fullName': cached.fullName,
+        'partnerCode': cached.partnerCode,
+      };
+    }
+  }
+
   Future<void> _runBoot() async {
     booting = true;
     try {
@@ -432,6 +461,12 @@ class AppState extends ChangeNotifier {
       settings = api.getLocalSettings();
       await api.flushPendingLogout();
       cachedPartner = await api.readCachedPartnerProfile();
+      if (api.hasSession) {
+        // Keep the user logged in across app restarts. We only clear the
+        // session on an explicit logout or a definitively invalid session.
+        _restoreCachedSession();
+        if (partner != null) _notify();
+      }
       await loadCities();
       if (api.hasSession) {
         await api.ensureFreshToken();
@@ -445,7 +480,7 @@ class AppState extends ChangeNotifier {
           debugPrint('Delivery order listener setup failed: $e');
         }
       }
-      offline = false;
+      offline = citiesFailed ? true : false;
     } on ApiException catch (e) {
       if (_invalidSession(e)) {
         await api.expireSession();
@@ -453,10 +488,16 @@ class AppState extends ChangeNotifier {
       } else {
         // Network/server errors must not destroy a valid stored session.
         offline = true;
-        cachedPartner = await api.readCachedPartnerProfile();
+        if (api.hasSession && partner == null) {
+          cachedPartner = await api.readCachedPartnerProfile();
+          _restoreCachedSession();
+        }
       }
     } catch (_) {
       offline = true;
+      if (api.hasSession && partner == null) {
+        _restoreCachedSession();
+      }
     } finally {
       booting = false;
       _notify();

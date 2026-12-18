@@ -41,8 +41,11 @@ class _RootGateState extends State<RootGate> {
       return HomeShell(state: state);
     }
 
-    // Unauthenticated user sees welcome screen immediately, even while the
-    // stored session is being checked in the background.
+    // While restoring a stored session, avoid flashing the login screen.
+    if (state.booting) {
+      return SplashScreen(state: state, restoring: true);
+    }
+
     return SplashScreen(state: state);
   }
 }
@@ -51,9 +54,11 @@ class SplashScreen extends StatelessWidget {
   const SplashScreen({
     super.key,
     this.state,
+    this.restoring = false,
   });
 
   final AppState? state;
+  final bool restoring;
 
   @override
   Widget build(BuildContext context) {
@@ -233,59 +238,77 @@ class SplashScreen extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 36),
-                                  _SplashPrimaryButton(
-                                    label: 'GET STARTED',
-                                    backgroundColor: C.yellow,
-                                    foregroundColor: C.green,
-                                    onTap: state == null
-                                        ? null
-                                        : () {
-                                            HapticFeedback.lightImpact();
-                                            Navigator.of(context).push(
-                                              MaterialPageRoute(
-                                                builder: (_) => SignupScreen(
-                                                  state: state!,
-                                                ),
-                                              ),
-                                            );
-                                          },
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Semantics(
-                                    button: true,
-                                    label: 'I already have an account',
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(14),
+                                  if (restoring) ...[
+                                    const SizedBox(
+                                      height: 56,
+                                      child: Center(
+                                        child: SizedBox(
+                                          width: 28,
+                                          height: 28,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.6,
+                                            color: C.green,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const SizedBox(height: 48),
+                                  ] else ...[
+                                    _SplashPrimaryButton(
+                                      label: 'GET STARTED',
+                                      backgroundColor: C.yellow,
+                                      foregroundColor: C.green,
                                       onTap: state == null
                                           ? null
                                           : () {
-                                              HapticFeedback.selectionClick();
+                                              HapticFeedback.lightImpact();
                                               Navigator.of(context).push(
                                                 MaterialPageRoute(
-                                                  builder: (_) => LoginScreen(
+                                                  builder: (_) => SignupScreen(
                                                     state: state!,
                                                   ),
                                                 ),
                                               );
                                             },
-                                      child: const SizedBox(
-                                        height: 48,
-                                        child: Center(
-                                          child: Text(
-                                            'I ALREADY HAVE AN ACCOUNT',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.4,
-                                              color: C.green,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Semantics(
+                                      button: true,
+                                      label: 'I already have an account',
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(14),
+                                        onTap: state == null
+                                            ? null
+                                            : () {
+                                                HapticFeedback.selectionClick();
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) => LoginScreen(
+                                                      state: state!,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                        child: const SizedBox(
+                                          height: 48,
+                                          child: Center(
+                                            child: Text(
+                                              'I ALREADY HAVE AN ACCOUNT',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.4,
+                                                color: C.green,
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             ],
