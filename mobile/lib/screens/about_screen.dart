@@ -61,6 +61,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
   bool _rate = false;
   int _stars = 5;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -70,7 +71,16 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _loadRating() async {
     try {
-      final res = await widget.state.api.get('/v1/app-rating');
+      dynamic res;
+      try {
+        res = await widget.state.api.get('/v1/app-rating');
+      } on ApiException catch (e) {
+        if (e.status == 403 || e.status == 404) {
+          res = await widget.state.api.get('/v1/app-ratings');
+        } else {
+          rethrow;
+        }
+      }
       if (!mounted) return;
       final rating = res is Map ? res['rating'] : null;
       if (rating is Map) {
@@ -163,25 +173,43 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _submitRating() async {
-    setState(() => _rate = false);
+    if (_submitting) return;
+    setState(() => _submitting = true);
 
     try {
-      await widget.state.api.post(
-        '/v1/app-rating',
-        body: {'stars': _stars, 'appVersion': '0.1.0'},
-      );
+      Future<dynamic> submit(String path) {
+        return widget.state.api.post(
+          path,
+          body: {'stars': _stars, 'appVersion': '0.1.0'},
+        );
+      }
+
+      try {
+        await submit('/v1/app-rating');
+      } on ApiException catch (e) {
+        // Some deployments expose the same resource under the plural path.
+        if (e.status == 403 || e.status == 404) {
+          await submit('/v1/app-ratings');
+        } else {
+          rethrow;
+        }
+      }
 
       if (!mounted) return;
+      setState(() {
+        _rate = false;
+        _submitting = false;
+      });
       showToast(context, 'Thanks for the $_stars-star rating!');
     } catch (e) {
-      if (mounted) {
-        final message = e is ApiException
-            ? (e.status == 403
-                ? 'Unable to submit your rating right now. Please try again later.'
-                : e.message)
-            : 'Could not submit the rating';
-        showToast(context, message);
-      }
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      final message = e is ApiException
+          ? (e.status == 403
+              ? 'Unable to submit your rating right now. Please try again later.'
+              : e.message)
+          : 'Could not submit the rating';
+      showToast(context, message);
     }
   }
 
@@ -439,7 +467,10 @@ class _AboutScreenState extends State<AboutScreen> {
 
           if (_rate)
             Modal(
-              onClose: () => setState(() => _rate = false),
+              onClose: () => setState(() {
+                _rate = false;
+                _submitting = false;
+              }),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -491,7 +522,7 @@ class _AboutScreenState extends State<AboutScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton(
-                      onPressed: _submitRating,
+                      onPressed: _submitting ? null : _submitRating,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: C.green,
                         foregroundColor: Colors.white,
@@ -500,15 +531,25 @@ class _AboutScreenState extends State<AboutScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      child: const Text(
-                        'SUBMIT RATING',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
+                      child: _submitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(Colors.white),
+                              ),
+                            )
+                          : const Text(
+                              'SUBMIT RATING',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
                     ),
                   ),
                 ],
@@ -819,7 +860,10 @@ class _AboutScreenState extends State<AboutScreen> {
 
           if (_rate)
             Modal(
-              onClose: () => setState(() => _rate = false),
+              onClose: () => setState(() {
+                _rate = false;
+                _submitting = false;
+              }),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
