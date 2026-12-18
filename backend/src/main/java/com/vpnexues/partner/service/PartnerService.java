@@ -131,8 +131,10 @@ public class PartnerService {
 
     public Map<String, Object> zone() {
         Map<String, Object> z = db.one(
-                "SELECT p.delivery_radius_km, h.id AS hub_id, h.name AS hub_name, h.lat, h.lng, h.allowed_radii_km, " +
-                        "h.recommended_radius_km, h.areas_by_radius, c.name AS city " +
+                "SELECT p.delivery_radius_km, h.id AS hub_id, h.name AS hub_name, h.lat, h.lng, " +
+                        "COALESCE(h.allowed_radii_km, '{3,5,7}'::smallint[]) AS allowed_radii_km, " +
+                        "COALESCE(h.recommended_radius_km, 5) AS recommended_radius_km, " +
+                        "COALESCE(h.areas_by_radius, '{}'::jsonb) AS areas_by_radius, c.name AS city " +
                         "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
                 current.partnerId());
         if (z == null) throw ApiException.notFound("Partner");
@@ -143,12 +145,31 @@ public class PartnerService {
         if (b.radiusKm() == null || b.radiusKm() <= 0) {
             throw ApiException.badRequest("INVALID_RADIUS", "Choose a valid delivery radius");
         }
-        int n = db.update(
-                "UPDATE partners p SET delivery_radius_km = ? FROM hubs h " +
-                        "WHERE p.id = ? AND h.id = p.hub_id AND ?::int = ANY(h.allowed_radii_km) RETURNING p.delivery_radius_km",
-                b.radiusKm(), current.partnerId(), b.radiusKm());
-        if (n == 0) throw ApiException.badRequest("RADIUS_NOT_ALLOWED", "This radius is not available for your hub");
+        Map<String, Object> p = db.one(
+                "SELECT p.hub_id, h.allowed_radii_km FROM partners p LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
+                current.partnerId());
+        if (p == null) throw ApiException.notFound("Partner");
+
+        List<Integer> allowed = parseAllowedRadii(p.get("allowedRadiiKm"));
+        if (allowed.isEmpty()) allowed = List.of(3, 5, 7);
+        if (!allowed.contains(b.radiusKm())) {
+            String msg = p.get("hubId") != null
+                    ? "This radius is not available for your hub"
+                    : "Choose one of the available delivery radii";
+            throw ApiException.badRequest("RADIUS_NOT_ALLOWED", msg);
+        }
+
+        db.update("UPDATE partners SET delivery_radius_km = ? WHERE id = ?", b.radiusKm(), current.partnerId());
         return Json.map("radiusKm", b.radiusKm());
+    }
+
+    private static List<Integer> parseAllowedRadii(Object value) {
+        if (!(value instanceof List<?> list)) return List.of();
+        List<Integer> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Number n) out.add(n.intValue());
+        }
+        return out;
     }
 
     public Map<String, Object> changeRequest(Dtos.ChangeRequest b) {
