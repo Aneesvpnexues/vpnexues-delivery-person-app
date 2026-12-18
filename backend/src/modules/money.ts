@@ -24,8 +24,9 @@ const bankSchema = z.object({
 const upiSchema = z.object({
   type: z.literal('upi'),
   upiVpa: z.string().trim().toLowerCase().regex(/^[\w.-]{2,256}@[a-z]{2,64}$/, 'Enter a valid UPI ID'),
-  makePrimary: z.boolean().default(false),
-  keepBankAsBackup: z.boolean().default(true),
+  makePrimary: z.boolean().default(true),
+  keepBankAsBackup: z.boolean().default(false),
+  makeBackup: z.boolean().optional(),
 })
 
 /** Payout methods, earnings, transactions and payouts. */
@@ -42,7 +43,8 @@ export default async function moneyRoutes(app: FastifyInstance) {
     const pid = partnerId(req)
     const m = await tx(async (db) => {
       if (b.makePrimary) await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
-      if (b.type === 'upi' && b.makePrimary && b.keepBankAsBackup) {
+      const keepBackup = b.type === 'upi' && (b.keepBankAsBackup || b.makeBackup === true)
+      if (keepBackup && b.makePrimary) {
         await query(`UPDATE payout_methods SET is_backup = true WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`, [pid], db)
       }
       return b.type === 'bank_account'

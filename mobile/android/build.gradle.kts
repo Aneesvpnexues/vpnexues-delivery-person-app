@@ -30,13 +30,15 @@ subprojects {
 subprojects {
     plugins.withId("com.android.library") {
         val androidExt = extensions.findByName("android") ?: return@withId
-        runCatching {
-            androidExt.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType)
-                .invoke(androidExt, 36)
-        }.recoverCatching {
-            androidExt.javaClass.getMethod("setCompileSdk", Int::class.javaPrimitiveType)
-                .invoke(androidExt, 36)
+        fun forceCompileSdk() {
+            val clazz = androidExt.javaClass
+            listOf("compileSdkVersion", "setCompileSdkVersion", "setCompileSdk").forEach { name ->
+                runCatching { clazz.getMethod(name, Int::class.javaPrimitiveType).invoke(androidExt, 36) }
+                runCatching { clazz.getMethod(name, Int::class.java).invoke(androidExt, 36) }
+            }
         }
+        forceCompileSdk()
+        afterEvaluate { forceCompileSdk() }
     }
 }
 

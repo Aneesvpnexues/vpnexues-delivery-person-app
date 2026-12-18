@@ -848,41 +848,46 @@ AnimatedBuilder(
                                 ),
                               )
                             else if (_contacts.isEmpty)
-                              Row(
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'Add someone we should call if you’re in an accident.',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 12.5,
-                                        height: 1.35,
-                                        color: C.muted,
-                                      ),
+                                  const Text(
+                                    'Add someone we should call if you’re in an accident.',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12.5,
+                                      height: 1.35,
+                                      color: C.muted,
                                     ),
                                   ),
-                                  const SizedBox(width: 10),
-                                  OutlinedButton.icon(
-                                    onPressed: () {
-                                      HapticFeedback.selectionClick();
-                                      setState(() => _add = true);
-                                    },
-                                    icon: const Icon(LucideIcons.plus, size: 15),
-                                    label: const Text(
-                                      'ADD',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                  const SizedBox(height: 14),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 48,
+                                    child: OutlinedButton.icon(
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() => _add = true);
+                                      },
+                                      icon: const Icon(LucideIcons.plus, size: 16),
+                                      label: const Text(
+                                        'ADD CONTACT',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.5,
+                                        ),
                                       ),
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: C.green,
-                                      minimumSize: const Size(0, 44),
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      side: const BorderSide(color: C.green),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(14),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: C.green,
+                                        side: const BorderSide(
+                                          color: C.green,
+                                          width: 1.3,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(16),
+                                        ),
                                       ),
                                     ),
                                   ),

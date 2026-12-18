@@ -58,7 +58,8 @@ class DeliveryOrderListener {
   String _partnerId = '';
   final Set<int> _seenIds = <int>{};
 
-  final StreamController<DeliveryOrderRequest> _controller = StreamController<DeliveryOrderRequest>.broadcast();
+  final StreamController<DeliveryOrderRequest> _controller =
+      StreamController<DeliveryOrderRequest>.broadcast();
   Stream<DeliveryOrderRequest> get stream => _controller.stream;
 
   Future<void> init() async {
@@ -83,6 +84,14 @@ class DeliveryOrderListener {
     }
   }
 
+  SupabaseClient? get _supabaseClientOrNull {
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> setOnline(bool online, {required String partnerId}) async {
     _online = online;
     _partnerId = partnerId;
@@ -92,7 +101,12 @@ class DeliveryOrderListener {
     }
     try {
       await init();
-      await _subscribe();
+      final client = _supabaseClientOrNull;
+      if (client == null) {
+        debugPrint('[DeliveryOrderListener] Supabase not initialized yet; will retry after init.');
+        return;
+      }
+      await _subscribe(client);
       _pollTimer?.cancel();
       _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
       await _poll();
@@ -110,9 +124,8 @@ class DeliveryOrderListener {
     _channel = null;
   }
 
-  Future<void> _subscribe() async {
+  Future<void> _subscribe(SupabaseClient client) async {
     try {
-      final client = Supabase.instance.client;
       _channel?.unsubscribe();
       _channel = client.channel('delivery_order_requests_channel');
       _channel!.onPostgresChanges(
@@ -121,7 +134,11 @@ class DeliveryOrderListener {
         table: 'delivery_order_requests',
         callback: (payload) {
           final m = payload.newRecord;
-          if (m.isNotEmpty) _handleCandidate(DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(m)));
+          if (m.isNotEmpty) {
+            _handleCandidate(
+              DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(m)),
+            );
+          }
         },
       );
       _channel!.subscribe();
@@ -132,8 +149,9 @@ class DeliveryOrderListener {
 
   Future<void> _poll() async {
     if (!_online) return;
+    final client = _supabaseClientOrNull;
+    if (client == null) return;
     try {
-      final client = Supabase.instance.client;
       final rows = await client
           .from('delivery_order_requests')
           .select()
@@ -142,7 +160,9 @@ class DeliveryOrderListener {
           .limit(10);
       for (final row in (rows as List)) {
         if (row is Map) {
-          await _handleCandidate(DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(row)));
+          await _handleCandidate(
+            DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(row)),
+          );
         }
       }
     } catch (e) {
@@ -153,19 +173,26 @@ class DeliveryOrderListener {
   Future<void> _handleCandidate(DeliveryOrderRequest req) async {
     if (!_online) return;
     if (req.id == 0 || _seenIds.contains(req.id)) return;
+    final client = _supabaseClientOrNull;
+    if (client == null) return;
     // Claim the order atomically so only one online partner gets it.
     try {
-      final client = Supabase.instance.client;
       final updated = await client
           .from('delivery_order_requests')
-          .update({'status': 'assigned', 'assigned_partner_id': _partnerId, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+          .update({
+            'status': 'assigned',
+            'assigned_partner_id': _partnerId,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
           .eq('id', req.id)
           .eq('status', 'pending')
           .select()
           .maybeSingle();
       if (updated == null) return; // someone else took it / not pending
       _seenIds.add(req.id);
-      final claimed = DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(updated));
+      final claimed = DeliveryOrderRequest.fromMap(
+        Map<String, dynamic>.from(updated),
+      );
       await _alert(claimed);
       _controller.add(claimed);
     } catch (e) {
@@ -177,7 +204,10 @@ class DeliveryOrderListener {
     try {
       final hasVibrator = await Vibration.hasVibrator();
       if (hasVibrator == true) {
-        await Vibration.vibrate(pattern: [0, 800, 400, 800, 400, 1200], intensities: [0, 255, 0, 255, 0, 255]);
+        await Vibration.vibrate(
+          pattern: [0, 800, 400, 800, 400, 1200],
+          intensities: [0, 255, 0, 255, 0, 255],
+        );
       }
     } catch (e) {
       debugPrint('[DeliveryOrderListener] vibrate failed: $e');
@@ -215,8 +245,12 @@ class DeliveryOrderListener {
   }
 
   Future<void> stopAlert() async {
-    try { await _playerInstance?.stop(); } catch (_) {}
-    try { await Vibration.cancel(); } catch (_) {}
+    try {
+      await _playerInstance?.stop();
+    } catch (_) {}
+    try {
+      await Vibration.cancel();
+    } catch (_) {}
   }
 
   void dispose() {

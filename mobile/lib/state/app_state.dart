@@ -193,6 +193,8 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
   Future<void> saveSignupDraft(Map<String, dynamic> draft) =>
       api.saveSignupDraft(draft);
+  bool payoutDraftPrimary = true;
+  bool payoutDraftBackup = true;
   Future<void> saveLoginPhone(String phone) => api.saveLoginPhone(phone);
 
   bool get isDarkMode => asBool(settings['darkModeAtNight']);

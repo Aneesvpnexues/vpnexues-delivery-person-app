@@ -1023,7 +1023,10 @@ class _ModalState extends State<Modal> {
 }
 
 void showToast(BuildContext context, String message) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final messenger = ScaffoldMessenger.maybeOf(context) ??
+      (Navigator.maybeOf(context)?.context != null
+          ? ScaffoldMessenger.maybeOf(Navigator.of(context).context)
+          : null);
   if (messenger == null) return;
   messenger
     ..hideCurrentSnackBar()

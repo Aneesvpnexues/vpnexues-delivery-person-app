@@ -131,10 +131,31 @@ export default async function engagementRoutes(app: FastifyInstance) {
 
   // ---------- About → Rate the partner app ----------
 
-  app.post('/app-rating', async (req, reply) => {
+  app.get('/app-rating', async (req) => {
+    const r = await one(
+      `SELECT id, partner_id, stars, comment, app_version, created_at
+       FROM app_ratings WHERE partner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [partnerId(req)],
+    )
+    return { rating: r ?? null }
+  })
+
+  app.post('/app-rating', async (req) => {
     const b = parse(z.object({ stars: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), appVersion: z.string().max(20).optional() }), req.body)
-    await query(`INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES ($1, $2, $3, $4)`, [partnerId(req), b.stars, b.comment ?? null, b.appVersion ?? null])
-    reply.status(201)
-    return { ok: true }
+    const pid = partnerId(req)
+    const existing = await one(`SELECT id FROM app_ratings WHERE partner_id = $1 ORDER BY created_at DESC LIMIT 1`, [pid])
+    const r = existing
+      ? await one(
+          `UPDATE app_ratings SET stars = $2, comment = $3, app_version = $4, created_at = now()
+           WHERE id = $1 RETURNING id, partner_id, stars, comment, app_version, created_at`,
+          [existing.id, b.stars, b.comment ?? null, b.appVersion ?? null],
+        )
+      : await one(
+          `INSERT INTO app_ratings (partner_id, stars, comment, app_version)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, partner_id, stars, comment, app_version, created_at`,
+          [pid, b.stars, b.comment ?? null, b.appVersion ?? null],
+        )
+    return { ok: true, rating: r }
   })
 }
