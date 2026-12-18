@@ -24,6 +24,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
   @override
   void initState() {
     super.initState();
+    _km = asInt(widget.state.partner?['deliveryRadiusKm'], 5);
     _load();
   }
 
@@ -34,7 +35,10 @@ class _ZoneScreenState extends State<ZoneScreen> {
       final z = res is Map ? Map<String, dynamic>.from(res) : null;
       setState(() {
         _zone = z;
-        _km = asInt(z?['deliveryRadiusKm'], 5);
+        _km = asInt(
+          z?['deliveryRadiusKm'],
+          asInt(widget.state.partner?['deliveryRadiusKm'], 5),
+        );
         _loading = false;
       });
     } catch (e) {
@@ -68,7 +72,13 @@ class _ZoneScreenState extends State<ZoneScreen> {
     setState(() => _busy = true);
     try {
       await widget.state.api.put('/v1/me/zone/radius', body: {'radiusKm': _km});
-      await widget.state.loadMe();
+      final p = widget.state.partner;
+      if (p != null) p['deliveryRadiusKm'] = _km;
+      try {
+        await widget.state.loadMe();
+      } catch (_) {
+        // Radius was saved; keep the local value even if refresh fails.
+      }
       if (!mounted) return;
       showToast(context, 'Delivery radius set to $_km km');
       Navigator.of(context).maybePop();

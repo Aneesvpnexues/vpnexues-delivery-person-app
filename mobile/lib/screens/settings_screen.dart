@@ -122,11 +122,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               size: 16,
               color: Color(0xFF8A988F),
             ),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ZoneScreen(state: widget.state),
-              ),
-            ),
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ZoneScreen(state: widget.state),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
           ),
           _row(
             2,
