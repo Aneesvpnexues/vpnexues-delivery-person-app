@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
@@ -51,6 +52,15 @@ class PhoneOtpService {
     await _ensureFirebaseReady();
     _autoSignInStarted = false;
     final completer = Completer<FirebasePhoneSendResult>();
+    String? sentVerificationId;
+
+    void completeIfPending() {
+      if (completer.isCompleted) return;
+      completer.complete(FirebasePhoneSendResult(
+        verificationId: sentVerificationId ?? '',
+        resendToken: resendToken,
+      ));
+    }
 
     await _auth.verifyPhoneNumber(
       phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
@@ -61,10 +71,15 @@ class PhoneOtpService {
         _autoSignInStarted = true;
         unawaited(() async {
           try {
-            final result = await _completeSignIn(credential);
+            final result = await _completeSignIn(credential, verificationId: sentVerificationId);
             onAutoVerified?.call(result);
           } catch (_) {
             // Manual code entry remains available.
+          } finally {
+            // Automatic verification can arrive before (or instead of)
+            // codeSent. Complete the send future so the caller never waits
+            // for the 60s timeout after the OTP was already verified.
+            completeIfPending();
           }
         }());
       },
@@ -72,14 +87,14 @@ class PhoneOtpService {
         if (!completer.isCompleted) completer.completeError(error);
       },
       codeSent: (verificationId, token) {
+        sentVerificationId = verificationId;
         if (!completer.isCompleted) {
           completer.complete(FirebasePhoneSendResult(verificationId: verificationId, resendToken: token));
         }
       },
       codeAutoRetrievalTimeout: (verificationId) {
-        if (!completer.isCompleted) {
-          completer.complete(FirebasePhoneSendResult(verificationId: verificationId, resendToken: resendToken));
-        }
+        sentVerificationId ??= verificationId;
+        completeIfPending();
       },
     );
 
@@ -156,6 +171,20 @@ String normalizeFirebasePhoneNumber(String input) {
   return phone;
 }
 
+/// Logs a sanitized, development-only diagnostic for Firebase phone auth failures.
+/// Never logs phone numbers, SMS codes, verification IDs, or tokens.
+void debugLogFirebasePhoneAuthError(Object error, {required String stage}) {
+  if (!kDebugMode) return;
+  if (error is FirebaseAuthException) {
+    debugPrint(
+      '[FirebasePhoneAuth] stage=$stage code=${error.code} '
+      'hasMessage=${(error.message ?? '').isNotEmpty}',
+    );
+    return;
+  }
+  debugPrint('[FirebasePhoneAuth] stage=$stage type=${error.runtimeType}');
+}
+
 String firebasePhoneOtpMessage(Object error, {String? packageName, String? firebaseProjectId}) {
   if (error is FormatException || error is ArgumentError || error is StateError) {
     final msg = error
@@ -164,16 +193,10 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
         .replaceFirst('Bad state: ', '')
         .replaceFirst('Invalid argument(s): ', '')
         .trim();
-    if (msg.isEmpty) return 'Phone verification failed. Please try again.';
-    // Preserve specific actionable messages; otherwise return a safe generic failure.
-    final lower = msg.toLowerCase();
-    if (lower.contains('phone number') ||
-        lower.contains('country calling code') ||
-        lower.contains('verification code') ||
-        lower.contains('expired') ||
-        lower.contains('session') ||
-        lower.contains('not enabled') ||
-        lower.contains('firebase')) {
+    // Messages produced by this app's own OTP validation are already
+    // user-facing sentences. Anything else (short internal codes/state
+    // messages) is treated as an unexpected verification failure.
+    if (msg.split(RegExp(r'\s+')).length >= 3 && RegExp(r'[A-Za-z]').hasMatch(msg)) {
       return msg;
     }
     return 'Phone verification failed. Please try again.';
@@ -191,13 +214,12 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
       case 'too-many-requests':
         return 'Too many attempts. Please wait before trying again.';
       case 'quota-exceeded':
-        return 'SMS quota is exhausted. Please try again later.';
+        return 'Firebase SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
-        return 'The verification code is invalid or expired. Please try again.';
       case 'invalid-verification-id':
       case 'session-expired':
       case 'code-expired':
-        return 'This verification code expired. Please request a new one.';
+        return 'That code is invalid or expired. Request a new one.';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'This number is already linked to another sign-in method.';
@@ -214,6 +236,8 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
         return 'App verification failed. Please try again.';
       case 'id-token-unavailable':
         return 'Could not obtain a Firebase verification token. Please try again.';
+      case 'internal-error':
+        return 'Phone verification is temporarily unavailable. Please try again in a moment.';
       default:
         final message = (error.message ?? '').toLowerCase();
         if (message.contains('sha') || message.contains('cert') || message.contains('app verification')) {
@@ -221,9 +245,7 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
           final proj = firebaseProjectId ?? 'vpnexues-otp-and-img-s';
           return 'Firebase app verification failed for this build (SHA/app certificate mismatch). Add the app SHA-1 and SHA-256 for $pkg in Firebase project $proj, then reinstall the app.';
         }
-        return error.message?.isNotEmpty == true
-            ? error.message!
-            : 'Phone verification failed. Please try again.';
+        return 'Phone verification failed. Please try again.';
     }
   }
   return 'Phone verification failed. Please try again.';

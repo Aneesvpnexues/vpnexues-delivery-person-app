@@ -104,11 +104,11 @@ class _ProfileTabState extends State<ProfileTab> {
     final methodText = method == null
         ? l.notAdded
         : asString(method['type']) == 'upi'
-            ? asString(method['upiVpa'])
+            ? scalarText(method['upiVpa'])
             : '${asString(method['bankName'], 'Bank')} •••• ${asString(method['accountLast4'])}';
     final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final since = parseDate(me['partnerSince']);
+    final since = parseDate(me['partnerSince'] ?? me['createdAt']);
 
     final stats = [
       (asDouble(me['rating']).toStringAsFixed(1), l.statRating),
@@ -192,7 +192,7 @@ class _ProfileTabState extends State<ProfileTab> {
                               icon: LucideIcons.globe,
                               title: l.languageTitle,
                               value: () {
-  final lang = asString(me['language'], 'en').trim();
+  final lang = widget.state.locale.languageCode.trim();
   if (lang.isEmpty) return 'Eng';
 
   final short = lang.length > 3 ? lang.substring(0, 3) : lang;

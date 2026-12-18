@@ -84,7 +84,9 @@ class _AboutScreenState extends State<AboutScreen> {
             onTap: () {
               if (_links[i].$1 == 'Privacy policy') {
                 Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const PrivacyPolicyScreen(),
+                  ),
                 );
                 return;
               }
@@ -141,17 +143,23 @@ class _AboutScreenState extends State<AboutScreen> {
     return out;
   }
 
+  bool _ratingBusy = false;
+
   Future<void> _submitRating() async {
-    setState(() => _rate = false);
+    if (_ratingBusy) return;
+    final stars = _stars;
+    setState(() => _ratingBusy = true);
 
     try {
       await widget.state.api.post(
-        '/v1/app-rating',
-        body: {'stars': _stars, 'appVersion': '0.1.0'},
+        '/v1/app-ratings',
+        body: {'stars': stars, 'appVersion': '0.1.0'},
       );
 
       if (!mounted) return;
-      showToast(context, 'Thanks for the $_stars-star rating!');
+      // Confirmation only after the server accepted the submission.
+      showToast(context, 'Thanks for the $stars-star rating!');
+      setState(() => _rate = false);
     } catch (e) {
       if (mounted) {
         showToast(
@@ -159,6 +167,8 @@ class _AboutScreenState extends State<AboutScreen> {
           e is ApiException ? e.message : 'Could not submit the rating',
         );
       }
+    } finally {
+      if (mounted) setState(() => _ratingBusy = false);
     }
   }
 
@@ -450,7 +460,9 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: () => setState(() => _stars = n),
+                          onTap: _ratingBusy
+                              ? null
+                              : () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
@@ -468,7 +480,7 @@ class _AboutScreenState extends State<AboutScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton(
-                      onPressed: _submitRating,
+                      onPressed: _ratingBusy ? null : _submitRating,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: C.green,
                         foregroundColor: Colors.white,
@@ -477,9 +489,9 @@ class _AboutScreenState extends State<AboutScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      child: const Text(
-                        'SUBMIT RATING',
-                        style: TextStyle(
+                      child: Text(
+                        _ratingBusy ? 'SUBMITTING…' : 'SUBMIT RATING',
+                        style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -570,11 +582,7 @@ class _AboutScreenState extends State<AboutScreen> {
                   const SizedBox(
                     width: 76,
                     height: 76,
-                    child: Stack(
-                      children: [
-                        Logo(x: 0, y: 0, s: 76),
-                      ],
-                    ),
+                    child: Stack(children: [Logo(x: 0, y: 0, s: 76)]),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -830,7 +838,9 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: () => setState(() => _stars = n),
+                          onTap: _ratingBusy
+                              ? null
+                              : () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
@@ -848,8 +858,8 @@ class _AboutScreenState extends State<AboutScreen> {
                   Btn(
                     w: 324,
                     h: 46,
-                    label: 'SUBMIT RATING',
-                    onTap: _submitRating,
+                    label: _ratingBusy ? 'SUBMITTING…' : 'SUBMIT RATING',
+                    onTap: _ratingBusy ? null : _submitRating,
                   ),
                 ],
               ),

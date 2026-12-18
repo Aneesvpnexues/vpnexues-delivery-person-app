@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/payout_attempt.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'transactions_screen.dart';
@@ -347,21 +348,44 @@ class _PayoutForm extends StatefulWidget {
 
 class _PayoutFormState extends State<_PayoutForm> {
   late final TextEditingController _amount = TextEditingController(text: rupeesInput(widget.balance));
+  final _attempt = PayoutAttemptTracker();
   bool _busy = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _amount.addListener(_onAmountChanged);
+  }
+
+  void _onAmountChanged() {
+    final rupees = int.tryParse(_amount.text.trim());
+    if (_attempt.hasPending && rupees != null && rupees * 100 != _attempt.pendingAmountPaise) {
+      _attempt.reset();
+      if (mounted) setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    _amount.removeListener(_onAmountChanged);
     _amount.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final rupees = int.tryParse(_amount.text.trim());
     if (rupees == null || rupees < 100) {
       setState(() => _error = 'Minimum withdrawal is ₹100');
       return;
     }
+    if (rupees * 100 > widget.balance) {
+      setState(() => _error = 'Amount cannot be higher than your available balance');
+      return;
+    }
+    final amountPaise = rupees * 100;
+    final idempotencyKey = _attempt.keyFor(amountPaise);
     setState(() {
       _busy = true;
       _error = null;
@@ -369,13 +393,26 @@ class _PayoutFormState extends State<_PayoutForm> {
     try {
       await widget.state.api.post(
         '/v1/payouts/instant',
-        body: {'amountPaise': rupees * 100},
-        headers: {'Idempotency-Key': DateTime.now().microsecondsSinceEpoch.toString()},
+        body: {'amountPaise': amountPaise},
+        headers: {'Idempotency-Key': idempotencyKey},
       );
+      _attempt.reset();
       if (mounted) widget.onDone();
-    } catch (e) {
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.status == 0 || e.status >= 500) {
+        // The request may have succeeded. Keep the key so a retry checks the
+        // same operation instead of creating a second payout.
+        setState(() => _error =
+            'We could not confirm the payout. Tap withdraw again to retry the same request; do not start a new payout.');
+      } else {
+        _attempt.reset();
+        setState(() => _error = e.message);
+      }
+    } catch (_) {
       if (mounted) {
-        setState(() => _error = e is ApiException ? e.message : 'Could not start the payout');
+        setState(() => _error =
+            'We could not confirm the payout. Tap withdraw again to retry the same request.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -408,7 +445,7 @@ class _PayoutFormState extends State<_PayoutForm> {
           Text(_error!, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600, color: C.danger)),
         ],
         const SizedBox(height: 16),
-        Btn(w: 324, label: _busy ? 'WITHDRAWING…' : 'WITHDRAW', onTap: _busy ? null : _submit),
+        Btn(w: 324, label: _busy ? 'WITHDRAWING…' : (_attempt.hasPending ? 'RETRY WITHDRAWAL' : 'WITHDRAW'), onTap: _busy ? null : _submit),
         const SizedBox(height: 8),
         Btn(w: 324, kind: BtnKind.outline, h: 48, label: 'CANCEL', onTap: _busy ? null : widget.onCancel),
       ],

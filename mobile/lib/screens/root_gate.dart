@@ -22,9 +22,12 @@ class RootGate extends StatefulWidget {
 }
 
 class _RootGateState extends State<RootGate> {
+  late bool _wasLoggedIn;
+
   @override
   void initState() {
     super.initState();
+    _wasLoggedIn = widget.state.loggedIn;
     // Save in the background. Never block the UI.
     unawaited(
       widget.state.api.markSplashSeen().catchError((Object error) {
@@ -36,6 +39,17 @@ class _RootGateState extends State<RootGate> {
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
+
+    // If the session ended while a pushed screen was open, that screen would
+    // otherwise stay visible with the previous account's data. Pop back to the
+    // root once the frame is built.
+    if (_wasLoggedIn && !state.loggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      });
+    }
+    _wasLoggedIn = state.loggedIn;
 
     // While restoring a saved session, show a branded loading screen so
     // logged-in users don't see the login screen flash on restart.

@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import 'document_upload_screen.dart';
 import 'home_shell.dart';
 import '../i18n/tr_text.dart';
 
@@ -96,7 +98,17 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     super.dispose();
   }
 
-  void _openUploadSheet(_DocItem doc) {
+  Future<void> _openUploadSheet(_DocItem doc) async {
+    if (doc.id == 'aadhaar' || doc.id == 'pan') {
+      final ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => DocumentUploadScreen(state: widget.state, type: doc.id),
+        ),
+      );
+      if (!mounted) return;
+      if (ok == true) setState(() => _uploaded[doc.id] = true);
+      return;
+    }
     HapticFeedback.selectionClick();
 
     showModalBottomSheet<void>(
@@ -202,11 +214,32 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         return;
       }
 
-      widget.state.saveLocalDocument(
-        type: doc.id,
-        bytes: bytes,
-        fileName: file.name,
-      );
+      if (widget.state.api.isLocalSession) {
+        widget.state.saveLocalDocument(
+          type: doc.id,
+          bytes: bytes,
+          fileName: file.name,
+        );
+      } else {
+        if (mounted) setState(() => _busy = true);
+        try {
+          await widget.state.uploadDocument(
+            type: AppState.documentTypeKey(doc.id),
+            bytes: bytes,
+            fileName: file.name,
+          );
+        } on ApiException catch (e) {
+          if (mounted) showToast(context, e.message);
+          return;
+        } catch (_) {
+          if (mounted) {
+            showToast(context, 'Could not upload the document. Please try again.');
+          }
+          return;
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+      }
 
       HapticFeedback.mediumImpact();
       if (!mounted) return;
@@ -215,7 +248,9 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
       });
       showToast(
         context,
-        doc.isSelfie ? 'Live selfie captured' : '${doc.title} uploaded',
+        widget.state.api.isLocalSession
+            ? (doc.isSelfie ? 'Live selfie captured' : '${doc.title} saved on this device')
+            : (doc.isSelfie ? 'Live selfie submitted for review' : '${doc.title} submitted for review'),
       );
     } catch (_) {
       if (mounted) {

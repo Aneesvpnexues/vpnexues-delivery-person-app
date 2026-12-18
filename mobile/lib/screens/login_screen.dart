@@ -119,11 +119,27 @@ class _LoginScreenState extends State<LoginScreen> {
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
         final otpService = PhoneOtpService();
-        final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
+        FirebasePhoneOtpResult? autoVerified;
+        final sent = await otpService.sendCode(
+          phoneNumber: normalizedPhone,
+          onAutoVerified: (result) => autoVerified = result,
+        );
         // Persist locally without delaying navigation.
         // ignore: discarded_futures
         widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
+        if (autoVerified != null) {
+          // Firebase verified the number instantly, so there is no code to
+          // enter. Complete the backend login instead of opening an OTP screen
+          // with an empty verification id.
+          await widget.state.firebaseLogin(
+            idToken: autoVerified!.idToken,
+            phone: normalizedPhone,
+          );
+          if (!mounted) return;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          return;
+        }
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => OtpScreen(
@@ -137,6 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     } catch (e) {
+      debugLogFirebasePhoneAuthError(e, stage: _tab == 'password' ? 'login.password' : 'login.sendCode');
       if (!mounted) return;
       final msg = e is ApiException
           ? e.message
@@ -293,7 +310,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT�'
+                                  ? 'PLEASE WAIT…'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),
@@ -529,7 +546,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _buildMobileField() {
     final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final hasError = _submittedOnce && digits.length < 10;
+    final fullDigits =
+        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\D'), '');
+    // E.164 allows 8–15 digits including the calling code; do not assume a
+    // 10-digit national number because the country picker allows any country.
+    final hasError = _submittedOnce &&
+        (fullDigits.length < 8 || fullDigits.length > 15);
 
     return Column(
       key: _mobileKey,

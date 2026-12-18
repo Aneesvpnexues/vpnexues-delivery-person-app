@@ -303,26 +303,34 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
   // 2. Ink outside the design canvas (gets clipped).
   for (final t in live) {
     final r = inks[t]!;
-    // Ignore ink outside the design canvas only when its matching scroll axis
-    // has a nonzero extent, so the content is verifiably reachable by scrolling.
+    // Ignore ink outside the design canvas when any ancestor scrollable on
+    // that axis can actually scroll to it. Checking only the nearest Scrollable
+    // misses content inside a non-scrolling GridView/ListView that is wrapped in
+    // a scrolling page (e.g. DocsScreen).
     final scrollables = find
         .ancestor(of: find.byWidget(t), matching: find.byType(Scrollable))
         .evaluate();
-    if (scrollables.isNotEmpty) {
+    var reachableByScroll = false;
+    for (final element in scrollables) {
+      final scrollable = element.widget;
+      if (scrollable is! Scrollable) continue;
       try {
-        final scrollable = tester.state<ScrollableState>(
-          find.byWidget(scrollables.first.widget),
+        final state = tester.state<ScrollableState>(
+          find.byWidget(scrollable),
         );
-        final axis = scrollable.position.axis;
-        final canScroll = scrollable.position.maxScrollExtent > 0;
-        final reachableByScroll = canScroll &&
-            ((axis == Axis.vertical && (r.top < 0 || r.bottom > _h)) ||
-                (axis == Axis.horizontal && (r.left < 0 || r.right > _w)));
-        if (reachableByScroll) continue;
+        final position = state.position;
+        if (position.maxScrollExtent <= 0) continue;
+        final axis = position.axis;
+        if ((axis == Axis.vertical && (r.top < 0 || r.bottom > _h)) ||
+            (axis == Axis.horizontal && (r.left < 0 || r.right > _w))) {
+          reachableByScroll = true;
+          break;
+        }
       } catch (_) {
         // If scroll geometry is unavailable, retain the off-canvas check.
       }
     }
+    if (reachableByScroll) continue;
     if (r.left < -0.5 || r.top < -0.5 || r.right > _w + 0.5 || r.bottom > _h + 0.5) {
       findings.add('[OFF-CANVAS] $screen: "${_t(t)}" ink=$r');
     }

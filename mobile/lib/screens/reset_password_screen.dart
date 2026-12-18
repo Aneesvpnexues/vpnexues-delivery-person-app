@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -21,6 +22,9 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   bool _sent = false;
   bool _loading = false;
   String? _devCode;
+  // The E.164 number that was actually sent to the backend, reused for the
+  // verify step so the two requests can never disagree.
+  String? _normalizedPhone;
 
   @override
   void dispose() {
@@ -30,10 +34,24 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     super.dispose();
   }
 
+  /// Converts the typed number to E.164 without guessing a country. A bare
+  /// local number is rejected because it is ambiguous (it could belong to any
+  /// country), so the user must include the calling code.
+  String? _normalizedInput() {
+    try {
+      return normalizeFirebasePhoneNumber(_phone.text);
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<void> _send() async {
-    final phone = _phone.text.trim();
-    if (phone.replaceAll(RegExp(r'\D'), '').length != 10) {
-      showToast(context, 'Enter your 10-digit mobile number');
+    final phone = _normalizedInput();
+    if (phone == null) {
+      showToast(
+        context,
+        'Enter your mobile number with country code, e.g. +91 98765 43210',
+      );
       return;
     }
     setState(() => _loading = true);
@@ -43,6 +61,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       final dev = res['devCode']?.toString();
       setState(() {
         _sent = true;
+        _normalizedPhone = phone;
         _devCode = dev;
         if (dev != null) _code.text = dev;
       });
@@ -55,7 +74,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   Future<void> _reset() async {
-    final phone = _phone.text.trim();
+    final phone = _normalizedPhone ?? _normalizedInput();
+    if (phone == null) {
+      showToast(context, 'Request a new code for your number');
+      return;
+    }
     final code = _code.text.trim();
     if (code.length != 6) {
       showToast(context, 'Enter the 6-digit code');
@@ -107,10 +130,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
             Field(
               y: 210,
-              label: 'Mobile number',
+              label: 'Mobile number (with country code)',
               controller: _phone,
               icon: LucideIcons.smartphone,
-              placeholder: '10-digit number',
+              placeholder: 'e.g. +91 98765 43210',
               keyboard: TextInputType.phone,
               readOnly: _sent,
             ),
@@ -167,6 +190,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     : () => setState(() {
                           _sent = false;
                           _devCode = null;
+                          _normalizedPhone = null;
                           _code.clear();
                         }),
               ),

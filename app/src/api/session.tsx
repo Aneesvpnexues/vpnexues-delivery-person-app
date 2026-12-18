@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 // app/src/api/session.tsx
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -82,7 +83,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [setMe])
 
-  useEffect(() => { if (getTokens()) void refreshMe() }, [refreshMe])
+  useEffect(() => {
+    if (!getTokens()) return
+    const t = setTimeout(() => { void refreshMe() }, 0)
+    return () => clearTimeout(t)
+  }, [refreshMe])
 
   useEffect(() => {
     return onSessionLost(() => {
@@ -114,7 +119,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const setPending = useCallback((p: PendingOtp | null) => {
     setPendingState(p)
-    try { p ? sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)) : sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
+    try {
+      if (p) sessionStorage.setItem(PENDING_KEY, JSON.stringify(p))
+      else sessionStorage.removeItem(PENDING_KEY)
+    } catch { /* ignore */ }
   }, [])
 
   const setOnline = useCallback(async (v: boolean) => {
@@ -183,7 +191,10 @@ export function useApi<T>(path: string | null) {
       if (n === seq.current) setLoading(false)
     }
   }, [path])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const t = setTimeout(() => { void load() }, 0)
+    return () => clearTimeout(t)
+  }, [load])
   return { data, error, loading, reload: load, setData }
 }
 

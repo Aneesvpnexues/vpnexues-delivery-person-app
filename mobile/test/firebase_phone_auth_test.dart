@@ -97,6 +97,30 @@ void main() {
     expect(firebasePhoneOtpMessage(StateError('nope')), contains('failed'));
   });
 
+  test('maps internal-error to a friendly message without leaking raw details', () {
+    final message = firebasePhoneOtpMessage(
+      FirebaseAuthException(
+        code: 'internal-error',
+        message: 'An internal error has occurred. [ Error code:39 ]',
+      ),
+    );
+    expect(message, 'Phone verification is temporarily unavailable. Please try again in a moment.');
+    expect(message.contains('Error code:39'), isFalse);
+    expect(message.toLowerCase().contains('internal error has occurred'), isFalse);
+  });
+
+  test('does not expose raw Firebase message for unknown auth errors', () {
+    final message = firebasePhoneOtpMessage(
+      FirebaseAuthException(
+        code: 'some-new-error',
+        message: 'Sensitive backend detail [ Error code:39 ]',
+      ),
+    );
+    expect(message, 'Phone verification failed. Please try again.');
+    expect(message.contains('Sensitive backend detail'), isFalse);
+    expect(message.contains('Error code:39'), isFalse);
+  });
+
   testWidgets('sends code, verifies synthetic OTP, then signs out', (
     tester,
   ) async {

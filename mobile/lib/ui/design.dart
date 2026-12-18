@@ -37,21 +37,18 @@ const kGrad = LinearGradient(
 );
 
 const kDarkGreenGrad = LinearGradient(
-  colors: [
-    Color(0xFF064E32),
-    Color(0xFF0B6B43),
-  ],
+  colors: [Color(0xFF064E32), Color(0xFF0B6B43)],
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
 );
 
 List<BoxShadow> sh(double y, double blur, double opacity, [double x = 0]) => [
-      BoxShadow(
-        color: C.green.withValues(alpha: opacity),
-        offset: Offset(x, y),
-        blurRadius: blur,
-      ),
-    ];
+  BoxShadow(
+    color: C.green.withValues(alpha: opacity),
+    offset: Offset(x, y),
+    blurRadius: blur,
+  ),
+];
 
 /// 412x915 design canvas, uniformly scaled and centred like the original Phone.tsx.
 class DesignCanvas extends StatelessWidget {
@@ -68,49 +65,139 @@ class DesignCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth <= 0 || c.maxHeight <= 0) return const SizedBox.shrink();
-      final desk = c.maxWidth > 600;
-      final s = math.min(
-        desk ? 1.0 : c.maxWidth / kDesignW,
-        c.maxHeight / kDesignH,
-      );
-      final w = kDesignW * s;
-      final h = c.maxHeight;
-      final canvasHeight = h / s;
-      final left = (c.maxWidth - w) / 2;
-      final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
-      return ColoredBox(
-        color: desk ? Theme.of(context).colorScheme.surfaceContainer : bg,
-        child: Stack(
-          children: [
-            Positioned(
-              left: left,
-              top: 0,
-              width: w,
-              height: h,
-              child: FittedBox(
-                fit: BoxFit.fill,
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: kDesignW,
-                  height: canvasHeight,
-                  // Every screen sits inside a Scaffold so that toasts
-                  // (ScaffoldMessenger), Material-dependent widgets and
-                  // keyboard presentation always have a host.
-                  child: Scaffold(
-                    backgroundColor: bg,
-                    resizeToAvoidBottomInset: false,
-                    body: SizedBox.expand(child: ColoredBox(color: bg, child: child)),
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth <= 0 || c.maxHeight <= 0) return const SizedBox.shrink();
+        final desk = c.maxWidth > 600;
+        final s = math.min(
+          desk ? 1.0 : c.maxWidth / kDesignW,
+          c.maxHeight / kDesignH,
+        );
+        final w = kDesignW * s;
+        final h = c.maxHeight;
+        final canvasHeight = h / s;
+        final left = (c.maxWidth - w) / 2;
+        final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
+        return ColoredBox(
+          color: desk ? Theme.of(context).colorScheme.surfaceContainer : bg,
+          child: Stack(
+            children: [
+              Positioned(
+                left: left,
+                top: 0,
+                width: w,
+                height: h,
+                child: FittedBox(
+                  fit: BoxFit.fill,
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: kDesignW,
+                    height: canvasHeight,
+                    // Every screen sits inside a Scaffold so that toasts
+                    // (ScaffoldMessenger), Material-dependent widgets and
+                    // keyboard presentation always have a host.
+                    child: Scaffold(
+                      backgroundColor: bg,
+                      resizeToAvoidBottomInset: false,
+                      body: SizedBox.expand(
+                        child: ColoredBox(color: bg, child: child),
+                      ),
+                    ),
                   ),
                 ),
               ),
+              ?bottomNav,
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class KeyboardAwareScrollView extends StatefulWidget {
+  const KeyboardAwareScrollView({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<KeyboardAwareScrollView> createState() =>
+      _KeyboardAwareScrollViewState();
+}
+
+class _KeyboardAwareScrollViewState extends State<KeyboardAwareScrollView> {
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
+  double _lastBottomInset = 0;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    if (bottomInset > _lastBottomInset && bottomInset > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || MediaQuery.viewInsetsOf(context).bottom <= 0) return;
+        final focusedContext = FocusManager.instance.primaryFocus?.context;
+        final focusedRenderBox =
+            focusedContext?.findRenderObject() as RenderBox?;
+        final viewportRenderBox =
+            _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+        final position = _scrollController.hasClients
+            ? _scrollController.position
+            : null;
+        if (focusedRenderBox == null ||
+            viewportRenderBox == null ||
+            position == null) {
+          return;
+        }
+        final focusedRect =
+            focusedRenderBox.localToGlobal(Offset.zero) & focusedRenderBox.size;
+        final viewportBottom =
+            viewportRenderBox.localToGlobal(Offset.zero).dy +
+            position.viewportDimension -
+            MediaQuery.viewInsetsOf(context).bottom;
+        final scrollDelta = focusedRect.bottom - viewportBottom + 16;
+        if (scrollDelta > 0) {
+          _scrollController.animateTo(
+            (_scrollController.offset + scrollDelta).clamp(
+              0.0,
+              position.maxScrollExtent,
             ),
-            ?bottomNav,
-          ],
-        ),
-      );
-    });
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+    _lastBottomInset = bottomInset;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedHeight) return widget.child;
+        final height = constraints.maxHeight;
+        final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+        return SizedBox(
+          height: height,
+          child: SingleChildScrollView(
+            key: _viewportKey,
+            controller: _scrollController,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: SizedBox(height: height, child: widget.child),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -217,7 +304,8 @@ class DTxt extends StatelessWidget {
           text,
           textAlign: align,
           maxLines: maxLines,
-          overflow: overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),
+          overflow:
+              overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: s,
@@ -233,7 +321,16 @@ class DTxt extends StatelessWidget {
 }
 
 class DImg extends StatelessWidget {
-  const DImg(this.asset, {super.key, required this.x, required this.y, required this.w, required this.h, this.fit = BoxFit.fill, this.opacity = 1});
+  const DImg(
+    this.asset, {
+    super.key,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.fit = BoxFit.fill,
+    this.opacity = 1,
+  });
 
   final String asset;
   final double x;
@@ -259,7 +356,16 @@ class DImg extends StatelessWidget {
 }
 
 class DSvg extends StatelessWidget {
-  const DSvg(this.asset, {super.key, required this.x, required this.y, required this.w, required this.h, this.opacity = 1, this.fit = BoxFit.fill});
+  const DSvg(
+    this.asset, {
+    super.key,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.opacity = 1,
+    this.fit = BoxFit.fill,
+  });
 
   final String asset;
   final double x;
@@ -285,7 +391,15 @@ class DSvg extends StatelessWidget {
 }
 
 class DIcon extends StatelessWidget {
-  const DIcon(this.icon, {super.key, this.x, this.y, this.s = 20, this.c = C.green, this.sw = 1.7});
+  const DIcon(
+    this.icon, {
+    super.key,
+    this.x,
+    this.y,
+    this.s = 20,
+    this.c = C.green,
+    this.sw = 1.7,
+  });
 
   final IconData icon;
   final double? x;
@@ -323,7 +437,11 @@ class Logo extends StatelessWidget {
               top: -0.7059 * s,
               width: 3.3113 * s,
               height: 7.3529 * s,
-              child: Image.asset('assets/logo.png', fit: BoxFit.fill, gaplessPlayback: true),
+              child: Image.asset(
+                'assets/logo.png',
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
+              ),
             ),
           ],
         ),
@@ -346,7 +464,8 @@ class Backdrop extends StatelessWidget {
         const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
         const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
         const DImg('assets/art/leaves.png', x: 326, y: 0, w: 86, h: 86),
-        for (final o in outlines) DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
+        for (final o in outlines)
+          DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
       ],
     );
   }
@@ -372,8 +491,10 @@ class BackBar extends StatelessWidget {
   Widget build(BuildContext context) {
     // Tolerate contexts without an AppLocalizations ancestor (e.g. standalone
     // widgets/tests); fall back to a plain "Step X of 5" label.
-    final AppLocalizations? l =
-        Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final AppLocalizations? l = Localizations.of<AppLocalizations>(
+      context,
+      AppLocalizations,
+    );
     return Stack(
       children: [
         Positioned(
@@ -393,9 +514,27 @@ class BackBar extends StatelessWidget {
           ),
         ),
         if (title != null)
-          DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
+          DTxt(
+            title!,
+            x: 80,
+            y: 51,
+            w: 246,
+            s: 20,
+            wt: FontWeight.w700,
+            lh: 28,
+          ),
         if (step != null)
-          DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+          DTxt(
+            l?.stepOf5(step!) ?? 'Step ${step!} of 5',
+            x: 325,
+            y: 57,
+            w: 68,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.muted,
+            align: TextAlign.right,
+          ),
         ?right,
       ],
     );
@@ -403,7 +542,14 @@ class BackBar extends StatelessWidget {
 }
 
 class RoundBtn extends StatelessWidget {
-  const RoundBtn({super.key, required this.icon, this.x = 344, this.y = 40, this.dot = false, this.onTap});
+  const RoundBtn({
+    super.key,
+    required this.icon,
+    this.x = 344,
+    this.y = 40,
+    this.dot = false,
+    this.onTap,
+  });
 
   final IconData icon;
   final double x;
@@ -424,7 +570,15 @@ class RoundBtn extends StatelessWidget {
       onTap: onTap,
       child: Stack(
         children: [
-          Positioned(left: 14, top: 14, child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary)),
+          Positioned(
+            left: 14,
+            top: 14,
+            child: Icon(
+              icon,
+              size: 20,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
           if (dot)
             Positioned(
               left: 29,
@@ -432,7 +586,10 @@ class RoundBtn extends StatelessWidget {
               child: Container(
                 width: 5,
                 height: 5,
-                decoration: const BoxDecoration(color: Color(0xFFE5484D), shape: BoxShape.circle),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE5484D),
+                  shape: BoxShape.circle,
+                ),
               ),
             ),
         ],
@@ -467,19 +624,34 @@ class Pill extends StatelessWidget {
       width: w,
       height: 24,
       padding: const EdgeInsets.symmetric(horizontal: 11),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         mainAxisSize: w == null ? MainAxisSize.min : MainAxisSize.max,
-        mainAxisAlignment: w == null ? MainAxisAlignment.start : MainAxisAlignment.center,
+        mainAxisAlignment: w == null
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.center,
         children: [
-          Container(width: 7, height: 7, decoration: BoxDecoration(color: dot ?? fg, shape: BoxShape.circle)),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dot ?? fg, shape: BoxShape.circle),
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w700, color: fg, height: 15.4 / 11),
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                height: 15.4 / 11,
+              ),
             ),
           ),
         ],
@@ -491,7 +663,17 @@ class Pill extends StatelessWidget {
 }
 
 class Tile extends StatelessWidget {
-  const Tile({super.key, this.x, this.y, this.s = 36, this.bg = const Color(0xFFEEF5DB), required this.icon, this.c, this.r = 14, this.isize = 21});
+  const Tile({
+    super.key,
+    this.x,
+    this.y,
+    this.s = 36,
+    this.bg = const Color(0xFFEEF5DB),
+    required this.icon,
+    this.c,
+    this.r = 14,
+    this.isize = 21,
+  });
 
   final double? x;
   final double? y;
@@ -507,7 +689,9 @@ class Tile extends StatelessWidget {
     final body = SizedBox(
       width: s,
       height: s,
-      child: Center(child: Icon(icon, size: isize, color: c ?? C.green)),
+      child: Center(
+        child: Icon(icon, size: isize, color: c ?? C.green),
+      ),
     );
     if (x == null) return body;
     return Positioned(left: x, top: y ?? 0, child: body);
@@ -515,13 +699,22 @@ class Tile extends StatelessWidget {
 }
 
 class ToggleSwitch extends StatelessWidget {
-  const ToggleSwitch({super.key, this.x, this.y, required this.on, required this.onChanged, this.onColor = C.accent});
+  const ToggleSwitch({
+    super.key,
+    this.x,
+    this.y,
+    required this.on,
+    required this.onChanged,
+    this.onColor = C.accent,
+    this.semanticLabel,
+  });
 
   final double? x;
   final double? y;
   final bool on;
   final ValueChanged<bool> onChanged;
   final Color onColor;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -545,14 +738,29 @@ class ToggleSwitch extends StatelessWidget {
             decoration: BoxDecoration(
               color: Colors.white,
               shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), offset: const Offset(0, 2), blurRadius: 4)],
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .15),
+                  offset: const Offset(0, 2),
+                  blurRadius: 4,
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
-    if (x == null) return body;
-    return Positioned(left: x, top: y ?? 0, child: body);
+    final accessibleBody = semanticLabel == null
+        ? body
+        : Semantics(
+            label: semanticLabel,
+            button: true,
+            toggled: on,
+            onTap: () => onChanged(!on),
+            child: ExcludeSemantics(child: body),
+          );
+    if (x == null) return accessibleBody;
+    return Positioned(left: x, top: y ?? 0, child: accessibleBody);
   }
 }
 
@@ -597,7 +805,13 @@ class PrimaryButton extends StatelessWidget {
           alignment: Alignment.center,
           child: Text(
             label,
-            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: color, letterSpacing: .2),
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: color,
+              letterSpacing: .2,
+            ),
           ),
         ),
       ),
@@ -606,7 +820,12 @@ class PrimaryButton extends StatelessWidget {
 }
 
 class OutlineButton extends StatelessWidget {
-  const OutlineButton({super.key, required this.y, required this.label, this.onTap});
+  const OutlineButton({
+    super.key,
+    required this.y,
+    required this.label,
+    this.onTap,
+  });
 
   final double y;
   final String label;
@@ -626,12 +845,20 @@ class OutlineButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2),
+            border: Border.all(
+              color: Theme.of(context).colorScheme.primary,
+              width: 2,
+            ),
           ),
           alignment: Alignment.center,
           child: Text(
             label,
-            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ),
       ),
@@ -642,7 +869,18 @@ class OutlineButton extends StatelessWidget {
 enum BtnKind { primary, outline, yellow, muted, danger }
 
 class Btn extends StatelessWidget {
-  const Btn({super.key, this.x = 20, this.y, this.w = 372, this.h = 56, required this.label, this.onTap, this.kind = BtnKind.primary, this.fs = 14, this.icon});
+  const Btn({
+    super.key,
+    this.x = 20,
+    this.y,
+    this.w = 372,
+    this.h = 56,
+    required this.label,
+    this.onTap,
+    this.kind = BtnKind.primary,
+    this.fs = 14,
+    this.icon,
+  });
 
   final double x;
   final double? y;
@@ -658,9 +896,19 @@ class Btn extends StatelessWidget {
   Widget build(BuildContext context) {
     final (bg, fg, border, shadow) = switch (kind) {
       BtnKind.primary => (C.green, Colors.white, null, sh(10, 18, .18)),
-      BtnKind.outline => (Colors.white, C.green, Border.all(color: C.green, width: 2), null),
+      BtnKind.outline => (
+        Colors.white,
+        C.green,
+        Border.all(color: C.green, width: 2),
+        null,
+      ),
       BtnKind.yellow => (C.yellow, C.green, null, sh(10, 18, .18)),
-      BtnKind.muted => (const Color(0xFFE3EBDE), const Color(0xFF405947), null, null),
+      BtnKind.muted => (
+        const Color(0xFFE3EBDE),
+        const Color(0xFF405947),
+        null,
+        null,
+      ),
       BtnKind.danger => (C.danger, Colors.white, null, sh(10, 18, .2)),
     };
     final body = GestureDetector(
@@ -669,18 +917,31 @@ class Btn extends StatelessWidget {
       child: Container(
         width: w,
         height: h,
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(h / 2), border: border, boxShadow: shadow),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(h / 2),
+          border: border,
+          boxShadow: shadow,
+        ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 8)],
+            if (icon != null) ...[
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 8),
+            ],
             Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontFamily: 'Inter', fontSize: fs, fontWeight: FontWeight.w700, color: fg),
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: fs,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
               ),
             ),
           ],
@@ -733,7 +994,16 @@ class Field extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (label != null) ...[
-          Text(label!, style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface, height: 18.2 / 13)),
+          Text(
+            label!,
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.onSurface,
+              height: 18.2 / 13,
+            ),
+          ),
           const SizedBox(height: 8),
         ],
         Container(
@@ -742,11 +1012,22 @@ class Field extends StatelessWidget {
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: ok ? const Color(0xFF81C895) : Theme.of(context).dividerColor),
+            border: Border.all(
+              color: ok
+                  ? const Color(0xFF81C895)
+                  : Theme.of(context).dividerColor,
+            ),
           ),
           child: Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant), const SizedBox(width: 11)],
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 11),
+              ],
               Expanded(
                 child: TextField(
                   controller: controller,
@@ -755,7 +1036,12 @@ class Field extends StatelessWidget {
                   obscureText: obscure,
                   keyboardType: keyboard,
                   cursorColor: Theme.of(context).colorScheme.primary,
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                   decoration: InputDecoration(
                     isDense: true,
                     filled: false,
@@ -765,8 +1051,15 @@ class Field extends StatelessWidget {
                     disabledBorder: InputBorder.none,
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
-                    hintText: placeholder == null ? null : tr(context, placeholder!),
-                    hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
+                    hintText: placeholder == null
+                        ? null
+                        : tr(context, placeholder!),
+                    hintStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF9AA69E),
+                    ),
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
@@ -823,10 +1116,7 @@ class BottomNav extends StatelessWidget {
         type: MaterialType.transparency,
         child: Container(
           height: 68,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 7,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: C.green,
             borderRadius: BorderRadius.circular(26),
@@ -893,7 +1183,17 @@ class Steps extends StatelessWidget {
     final l = AppLocalizations.of(context);
     return Stack(
       children: [
-        DTxt(l.stepOf5(step), x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
+        DTxt(
+          l.stepOf5(step),
+          x: 325,
+          y: 57,
+          w: 68,
+          s: 11,
+          wt: FontWeight.w700,
+          lh: 15.4,
+          c: C.muted,
+          align: TextAlign.right,
+        ),
         for (var i = 0; i < 5; i++)
           DBox(
             x: 20 + i * 76.0,
@@ -910,7 +1210,12 @@ class Steps extends StatelessWidget {
 
 /// Displays a centered modal above the root overlay, including navigation.
 class Modal extends StatefulWidget {
-  const Modal({super.key, required this.onClose, required this.child, this.w = 372});
+  const Modal({
+    super.key,
+    required this.onClose,
+    required this.child,
+    this.w = 372,
+  });
 
   final VoidCallback onClose;
   final Widget child;
@@ -949,12 +1254,15 @@ class _ModalState extends State<Modal> {
                     color: const Color(0x730A1E16),
                     dismissible: true,
                     onDismiss: widget.onClose,
-                    semanticsLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+                    semanticsLabel: MaterialLocalizations.of(context)
+                        .modalBarrierDismissLabel,
                   ),
                   SafeArea(
                     child: AnimatedPadding(
                       duration: const Duration(milliseconds: 150),
-                      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                      padding: EdgeInsets.only(
+                        bottom: MediaQuery.viewInsetsOf(context).bottom,
+                      ),
                       child: Center(
                         child: SingleChildScrollView(
                           padding: const EdgeInsets.all(16),
@@ -966,7 +1274,13 @@ class _ModalState extends State<Modal> {
                               decoration: BoxDecoration(
                                 color: Theme.of(context).colorScheme.surface,
                                 borderRadius: BorderRadius.circular(28),
-                                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 60, offset: const Offset(0, 24))],
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: .25),
+                                    blurRadius: 60,
+                                    offset: const Offset(0, 24),
+                                  ),
+                                ],
                               ),
                               child: widget.child,
                             ),
@@ -995,7 +1309,12 @@ void showToast(BuildContext context, String message) {
       SnackBar(
         content: Text(
           message,
-          style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
         ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         behavior: SnackBarBehavior.floating,
@@ -1024,7 +1343,9 @@ class GradientText extends StatelessWidget {
   Widget build(BuildContext context) {
     return ShaderMask(
       blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => gradient.createShader(Rect.fromLTWH(0, 0, bounds.width, bounds.height)),
+      shaderCallback: (bounds) => gradient.createShader(
+        Rect.fromLTWH(0, 0, bounds.width, bounds.height),
+      ),
       child: Text(text, textAlign: align, style: style),
     );
   }

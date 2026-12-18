@@ -23,6 +23,9 @@ class _BankScreenState extends State<BankScreen> {
   List _methods = [];
   Map<String, dynamic>? _pan;
   bool _loading = true;
+  // One payout-method mutation at a time so a double tap cannot fire two
+  // conflicting requests (e.g. make-primary then remove).
+  bool _actionBusy = false;
   Map<String, dynamic>? _pick;
 
   @override
@@ -62,17 +65,21 @@ class _BankScreenState extends State<BankScreen> {
 
   static String methodName(Map<String, dynamic> m) =>
       asString(m['type']) == 'upi'
-          ? asString(m['upiVpa'])
+          ? scalarText(m['upiVpa'])
           : '${asString(m['bankName'], 'Bank')} •• ${asString(m['accountLast4'])}';
 
   Future<void> _makePrimary(Map<String, dynamic> m) async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
     try {
       await widget.state.api
           .put('/v1/payout-methods/${asString(m['id'])}/primary');
       if (!mounted) return;
       setState(() => _pick = null);
-      showToast(context, '${methodName(m)} is now your primary account');
-      _load();
+      showToast(context, asString(m['type']) == 'upi'
+          ? 'Your primary UPI account has been updated successfully.'
+          : 'Your primary bank account has been updated successfully.');
+      await _load();
     } catch (e) {
       if (mounted) {
         showToast(
@@ -80,16 +87,20 @@ class _BankScreenState extends State<BankScreen> {
           e is ApiException ? e.message : 'Could not update the account',
         );
       }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
     }
   }
 
   Future<void> _remove(Map<String, dynamic> m) async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
     try {
       await widget.state.api.delete('/v1/payout-methods/${asString(m['id'])}');
       if (!mounted) return;
       setState(() => _pick = null);
       showToast(context, 'Payout method removed');
-      _load();
+      await _load();
     } catch (e) {
       if (mounted) {
         showToast(
@@ -97,6 +108,8 @@ class _BankScreenState extends State<BankScreen> {
           e is ApiException ? e.message : 'Could not remove the account',
         );
       }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
     }
   }
 
@@ -409,10 +422,11 @@ class _BankScreenState extends State<BankScreen> {
                     SizedBox(
                       height: 48,
                       child: ElevatedButton.icon(
-                        onPressed: () => _makePrimary(_pick!),
+                        onPressed:
+                            _actionBusy ? null : () => _makePrimary(_pick!),
                         icon: const Icon(LucideIcons.star, size: 17),
-                        label: const Text(
-                          'MAKE PRIMARY',
+                        label: Text(
+                          _actionBusy ? 'PLEASE WAIT…' : 'MAKE PRIMARY',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13.5,
@@ -434,17 +448,21 @@ class _BankScreenState extends State<BankScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton.icon(
-                      onPressed: asBool(_pick!['isPrimary'])
-                          ? () => showToast(
-                                context,
-                                'Choose another primary account first',
-                              )
-                          : () => _remove(_pick!),
+                      onPressed: _actionBusy
+                          ? null
+                          : asBool(_pick!['isPrimary'])
+                              ? () => showToast(
+                                    context,
+                                    'Choose another primary account first',
+                                  )
+                              : () => _remove(_pick!),
                       icon: const Icon(LucideIcons.trash2, size: 17),
                       label: Text(
-                        asBool(_pick!['isPrimary'])
-                            ? 'PRIMARY CAN’T BE REMOVED'
-                            : 'REMOVE',
+                        _actionBusy
+                            ? 'PLEASE WAIT…'
+                            : asBool(_pick!['isPrimary'])
+                                ? 'PRIMARY CAN’T BE REMOVED'
+                                : 'REMOVE',
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 13.5,
@@ -608,7 +626,7 @@ class _BankScreenState extends State<BankScreen> {
                 const SizedBox(height: 14),
                 Text(
                   isUpi
-                      ? asString(main['upiVpa'])
+                      ? scalarText(main['upiVpa'])
                       : '••••  ••••  ${asString(main['accountLast4'])}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

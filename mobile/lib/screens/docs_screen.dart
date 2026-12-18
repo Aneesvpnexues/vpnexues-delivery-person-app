@@ -66,10 +66,7 @@ class DocsScreen extends StatefulWidget {
   }
 
   static String _mon(DateTime d) =>
-      '${const [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-      ][d.month - 1]} ${d.year}';
+      '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]} ${d.year}';
 
   @override
   State<DocsScreen> createState() => _DocsScreenState();
@@ -93,6 +90,7 @@ class _DocsScreenState extends State<DocsScreen> {
 
   Map<String, dynamic>? _data;
   bool _loading = true;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -112,6 +110,7 @@ class _DocsScreenState extends State<DocsScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     // Offline dev sessions keep their selections in AppState.localDocuments;
     // there is no backend to fetch documents from.
     if (widget.state.api.isLocalSession) {
@@ -122,14 +121,14 @@ class _DocsScreenState extends State<DocsScreen> {
 
     try {
       final res = await widget.state.api.get('/v1/documents');
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _data = res is Map ? Map<String, dynamic>.from(res) : null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() => _loading = false);
       if (widget.state.localDocuments.isEmpty) {
@@ -141,10 +140,7 @@ class _DocsScreenState extends State<DocsScreen> {
     }
   }
 
-  Future<void> _upload(
-    String type,
-    Map<String, dynamic>? existing,
-  ) async {
+  Future<void> _upload(String type, Map<String, dynamic>? existing) async {
     final saved = widget.state.getLocalDocument(type) ?? existing;
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -159,10 +155,16 @@ class _DocsScreenState extends State<DocsScreen> {
     if (ok == true && mounted) {
       showToast(
         context,
-        '${docLabel(type)} saved on this device session and submitted for review',
+        widget.state.api.isLocalSession
+            ? '${docLabel(type)} saved on this device'
+            : '${docLabel(type)} submitted for review',
       );
       await _load();
-      await widget.state.loadMe();
+      try {
+        await widget.state.loadMe();
+      } catch (_) {
+        // The document list is already refreshed; the profile can retry later.
+      }
     }
   }
 
@@ -240,17 +242,22 @@ class _DocsScreenState extends State<DocsScreen> {
                   // 2-column responsive document grid
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final textScale = MediaQuery.textScalerOf(context).scale(14.5) / 14.5;
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(14.5) / 14.5;
                       return GridView.builder(
                         padding: EdgeInsets.zero,
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: _grid.length,
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: constraints.maxWidth < 320 || textScale > 1.3 ? 1 : 2,
+                          crossAxisCount:
+                              constraints.maxWidth < 320 || textScale > 1.3
+                              ? 1
+                              : 2,
                           crossAxisSpacing: 12,
                           mainAxisSpacing: 12,
-                          mainAxisExtent: (constraints.maxWidth < 360 ? 224 : 200) +
+                          mainAxisExtent:
+                              (constraints.maxWidth < 360 ? 224 : 200) +
                               90 * math.max(0.0, textScale - 1),
                         ),
                         itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
@@ -444,10 +451,15 @@ class _DocsScreenState extends State<DocsScreen> {
   }) {
     if (attention.isNotEmpty || missing.isNotEmpty) {
       final hasAttention = attention.isNotEmpty;
-      final targetType =
-          hasAttention ? asString(attention.first['type']) : missing.first;
+      final targetType = hasAttention
+          ? asString(attention.first['type'])
+          : missing.first;
       final message = hasAttention
-          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected' ? 'was not approved' : asString(attention.first['status']) == 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.'
+          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected'
+                ? 'was not approved'
+                : asString(attention.first['status']) == 'expired'
+                ? 'has expired'
+                : 'expires soon'}. Update it to keep receiving orders.'
           : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.';
 
       return Container(
@@ -517,11 +529,7 @@ class _DocsScreenState extends State<DocsScreen> {
       ),
       child: Row(
         children: [
-          const Icon(
-            LucideIcons.shieldCheck,
-            size: 18,
-            color: C.green,
-          ),
+          const Icon(LucideIcons.shieldCheck, size: 18, color: C.green),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -596,9 +604,7 @@ class _DocsScreenState extends State<DocsScreen> {
                         top: t,
                         height: 3.5,
                         child: const DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0xFFA9C4A2),
-                          ),
+                          decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
                         ),
                       ),
                     if (d == null)
@@ -638,12 +644,7 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Pill(
-                label: p.$1,
-                bg: p.$2,
-                fg: p.$3,
-                dot: p.$3,
-              ),
+              Pill(label: p.$1, bg: p.$2, fg: p.$3, dot: p.$3),
             ],
           ),
         ),

@@ -6,6 +6,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
+import 'notifications_screen.dart';
 import 'zone_screen.dart';
 import '../i18n/tr_text.dart';
 
@@ -212,10 +213,16 @@ class _OrdersTabState extends State<OrdersTab> {
           RoundBtn(
             icon: _tab == 'completed' ? LucideIcons.search : LucideIcons.bell,
             dot: false,
-            onTap: () => setState(() {
-              _searchOpen = !_searchOpen;
-              if (!_searchOpen) _search.clear();
-            }),
+            onTap: _tab == 'completed'
+                ? () => setState(() {
+                      _searchOpen = !_searchOpen;
+                      if (!_searchOpen) _search.clear();
+                    })
+                : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => NotificationsScreen(state: widget.state),
+                      ),
+                    ),
           ),
           _segmented(y: _tab == 'completed' ? 102 : 104),
 

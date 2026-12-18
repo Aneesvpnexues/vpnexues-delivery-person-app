@@ -43,40 +43,59 @@ class DeliveryOrderListener {
   DeliveryOrderListener._();
   static final DeliveryOrderListener instance = DeliveryOrderListener._();
 
-  final FlutterLocalNotificationsPlugin _notifications = FlutterLocalNotificationsPlugin();
-  final AudioPlayer _player = AudioPlayer();
+  // Plugin instances are created lazily so constructing the singleton (and
+  // clearing a session in tests or headless code) does not require a Flutter
+  // binding or platform channels.
+  FlutterLocalNotificationsPlugin? _notificationsInstance;
+  FlutterLocalNotificationsPlugin get _notifications =>
+      _notificationsInstance ??= FlutterLocalNotificationsPlugin();
+  AudioPlayer? _playerInstance;
+  AudioPlayer get _player => _playerInstance ??= AudioPlayer();
   RealtimeChannel? _channel;
   Timer? _pollTimer;
   bool _started = false;
   bool _online = false;
   String _partnerId = '';
   final Set<int> _seenIds = <int>{};
+  // Bumped whenever the listener is stopped. Work that was already in flight
+  // checks it after every await so a logged-out account can never deliver an
+  // order (or repopulate state) afterwards.
+  int _generation = 0;
+  bool _disposed = false;
 
   final StreamController<DeliveryOrderRequest> _controller = StreamController<DeliveryOrderRequest>.broadcast();
   Stream<DeliveryOrderRequest> get stream => _controller.stream;
 
   Future<void> init() async {
     if (_started) return;
-    _started = true;
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(android: androidInit);
-    await _notifications.initialize(initSettings);
-    const AndroidNotificationChannel channel = AndroidNotificationChannel(
-      'delivery_new_orders',
-      'New delivery orders',
-      description: 'Alerts when a new delivery order is available',
-      importance: Importance.max,
-      playSound: true,
-    );
-    await _notifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(channel);
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidInit);
+      await _notifications.initialize(initSettings);
+      const AndroidNotificationChannel channel = AndroidNotificationChannel(
+        'delivery_new_orders',
+        'New delivery orders',
+        description: 'Alerts when a new delivery order is available',
+        importance: Importance.max,
+        playSound: true,
+      );
+      await _notifications
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(channel);
+      _started = true;
+    } catch (e) {
+      debugPrint('[DeliveryOrderListener] init failed: $e');
+    }
   }
 
   Future<void> setOnline(bool online, {required String partnerId}) async {
+    // A different account must not inherit the previous account's seen-order
+    // set, otherwise it would silently ignore orders it has never seen.
+    if (partnerId != _partnerId) _seenIds.clear();
     _online = online;
     _partnerId = partnerId;
     if (!online) {
+      _partnerId = '';
       await stop();
       return;
     }
@@ -92,12 +111,14 @@ class DeliveryOrderListener {
   }
 
   Future<void> stop() async {
+    _generation++;
     _pollTimer?.cancel();
     _pollTimer = null;
     try {
       await _channel?.unsubscribe();
     } catch (_) {}
     _channel = null;
+    _seenIds.clear();
   }
 
   Future<void> _subscribe() async {
@@ -122,6 +143,7 @@ class DeliveryOrderListener {
 
   Future<void> _poll() async {
     if (!_online) return;
+    final generation = _generation;
     try {
       final client = Supabase.instance.client;
       final rows = await client
@@ -130,7 +152,9 @@ class DeliveryOrderListener {
           .eq('status', 'pending')
           .order('created_at', ascending: true)
           .limit(10);
+      if (generation != _generation || !_online) return;
       for (final row in (rows as List)) {
+        if (generation != _generation || !_online) return;
         if (row is Map) {
           await _handleCandidate(DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(row)));
         }
@@ -141,8 +165,9 @@ class DeliveryOrderListener {
   }
 
   Future<void> _handleCandidate(DeliveryOrderRequest req) async {
-    if (!_online) return;
+    if (!_online || _disposed) return;
     if (req.id == 0 || _seenIds.contains(req.id)) return;
+    final generation = _generation;
     // Claim the order atomically so only one online partner gets it.
     try {
       final client = Supabase.instance.client;
@@ -153,10 +178,13 @@ class DeliveryOrderListener {
           .eq('status', 'pending')
           .select()
           .maybeSingle();
+      // The account logged out (or the listener restarted) while claiming.
+      if (generation != _generation || !_online || _disposed) return;
       if (updated == null) return; // someone else took it / not pending
       _seenIds.add(req.id);
       final claimed = DeliveryOrderRequest.fromMap(Map<String, dynamic>.from(updated));
       await _alert(claimed);
+      if (generation != _generation || !_online || _disposed) return;
       _controller.add(claimed);
     } catch (e) {
       debugPrint('[DeliveryOrderListener] claim failed: $e');
@@ -175,8 +203,12 @@ class DeliveryOrderListener {
     try {
       await _player.setReleaseMode(ReleaseMode.loop);
       await _player.play(AssetSource('audio/neworder.mp3'), volume: 1.0);
-      // Stop after ~20 seconds if not stopped manually.
-      Future.delayed(const Duration(seconds: 20), () => _player.stop());
+      // Stop after ~20 seconds if not stopped manually. Ignore the timer if a
+      // newer alert (or a logout) happened in the meantime.
+      final generation = _generation;
+      Future.delayed(const Duration(seconds: 20), () {
+        if (generation == _generation) _player.stop();
+      });
     } catch (e) {
       debugPrint('[DeliveryOrderListener] audio failed: $e');
     }
@@ -205,13 +237,14 @@ class DeliveryOrderListener {
   }
 
   Future<void> stopAlert() async {
-    try { await _player.stop(); } catch (_) {}
+    try { await _playerInstance?.stop(); } catch (_) {}
     try { await Vibration.cancel(); } catch (_) {}
   }
 
   void dispose() {
+    _disposed = true;
     stop();
     _controller.close();
-    _player.dispose();
+    _playerInstance?.dispose();
   }
 }

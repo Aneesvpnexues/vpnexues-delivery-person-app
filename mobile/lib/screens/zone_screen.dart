@@ -18,9 +18,11 @@ class ZoneScreen extends StatefulWidget {
 
 class _ZoneScreenState extends State<ZoneScreen> {
   Map<String, dynamic>? _zone;
-  int _km = 5;
+  int? _km;
   bool _loading = true;
   bool _busy = false;
+  String? _loadError;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -28,79 +30,231 @@ class _ZoneScreenState extends State<ZoneScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    try {
-      final res = await widget.state.api.get('/v1/me/zone');
-      if (!mounted) return;
-      final z = res is Map ? Map<String, dynamic>.from(res) : null;
-      setState(() {
-        _zone = z;
-        _km = asInt(z?['deliveryRadiusKm'], 5);
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load your zone');
+  List<int> get _allowedRadii {
+    final raw = _zone?['allowedRadiiKm'];
+    if (raw is! List) return const [];
+    final out = <int>[];
+    for (final v in raw) {
+      final n = asInt(v);
+      if (n > 0 && !out.contains(n)) out.add(n);
     }
+    out.sort();
+    return out;
   }
 
-  List<int> get _opts {
-    final allowed = stringList(_zone?['allowedRadiiKm']).map(asInt).where((e) => e > 0).toList();
-    return (allowed.isEmpty ? [3, 5, 7] : allowed).take(3).toList();
+  bool get _hasHub {
+    final z = _zone;
+    if (z == null) return false;
+    if (z['hubId'] != null) return true;
+    return asString(z['hubName']).trim().isNotEmpty;
+  }
+
+  bool get _canSave =>
+      !_loading &&
+      !_busy &&
+      _loadError == null &&
+      _hasHub &&
+      _km != null &&
+      _allowedRadii.contains(_km);
+
+  Future<bool> _load() async {
+    final generation = ++_loadGeneration;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final res = await widget.state.api.get('/v1/me/zone');
+      if (!mounted || generation != _loadGeneration) return false;
+      if (res is! Map) {
+        throw const FormatException('Unexpected zone response');
+      }
+      final z = Map<String, dynamic>.from(res);
+      final allowed = <int>[];
+      final rawAllowed = z['allowedRadiiKm'];
+      if (rawAllowed is List) {
+        for (final v in rawAllowed) {
+          final n = asInt(v);
+          if (n > 0 && !allowed.contains(n)) allowed.add(n);
+        }
+      }
+      allowed.sort();
+      final saved = asInt(z['deliveryRadiusKm']);
+      final confirmed = widget.state.confirmedDeliveryRadiusKm;
+      final selected = confirmed != null && allowed.contains(confirmed)
+          ? confirmed
+          : saved > 0
+          ? saved
+          : null;
+      setState(() {
+        _zone = {...z, 'deliveryRadiusKm': selected};
+        _km = selected;
+        _loading = false;
+      });
+      return true;
+    } on ApiException catch (e) {
+      if (!mounted || generation != _loadGeneration) return false;
+      setState(() {
+        _loading = false;
+        _loadError = e.status == 401
+            ? 'Sign in again to view your delivery zone.'
+            : e.status == 403
+            ? 'Your account is not authorized to view My Zone. Contact support.'
+            : 'Could not load My Zone. Check your connection and retry.';
+        _zone = null;
+        _km = null;
+      });
+      return false;
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return false;
+      setState(() {
+        _loading = false;
+        _loadError =
+            'Could not load your zone. Check your connection and try again.';
+        _zone = null;
+        _km = null;
+      });
+      return false;
+    }
   }
 
   List<String> get _areas {
     final raw = _zone?['areasByRadius'];
-    if (raw is Map) {
-      final list = raw['$_km'];
-      return stringList(list);
+    if (raw is Map && _km != null) {
+      return stringList(raw['$_km']);
     }
     return const [];
   }
 
+  String _saveErrorMessage(ApiException e) {
+    if (e.status == 403) {
+      return 'You are not allowed to change the radius. Check your hub assignment or contact support.';
+    }
+    return e.message;
+  }
+
   Future<void> _save() async {
+    if (_busy) return;
+    final km = _km;
+    if (km == null || !_canSave || _zone == null) return;
+
     setState(() => _busy = true);
     try {
-      await widget.state.api.put('/v1/me/zone/radius', body: {'radiusKm': _km});
-      await widget.state.loadMe();
+      final result = await widget.state.api.put(
+        '/v1/me/zone/radius',
+        body: {'radiusKm': km},
+      );
+      if (result is! Map || asInt(result['radiusKm']) != km) {
+        throw ApiException(
+          502,
+          'UNCONFIRMED_RADIUS',
+          'The server did not confirm the radius. Refresh before retrying.',
+        );
+      }
+      widget.state.updateConfirmedRadius(km);
+    } on ApiException catch (e) {
       if (!mounted) return;
-      showToast(context, 'Delivery radius set to $_km km');
-      Navigator.of(context).maybePop();
-    } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save the radius');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      setState(() => _busy = false);
+      showToast(context, _saveErrorMessage(e));
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showToast(context, 'Could not save the radius');
+      return;
     }
+
+    if (!mounted) return;
+    setState(() {
+      _zone = {...?_zone, 'deliveryRadiusKm': km};
+      _busy = false;
+    });
+    showToast(context, 'Delivery radius set to $km km');
+
+    // The profile refresh is a separate operation: a failure here must not be
+    // reported as a failed radius update.
+    try {
+      await widget.state.loadMe();
+    } catch (_) {
+      if (!mounted) return;
+      showToast(
+        context,
+        'Radius saved, but the profile could not be refreshed. Reopen My Zone to sync.',
+      );
+      return;
+    }
+    if (mounted) Navigator.of(context).maybePop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final opts = _opts;
-    final w = 331 / opts.length;
+    final opts = _allowedRadii;
+    final w = opts.isEmpty ? 0.0 : 331 / opts.length;
     final areas = _areas;
     final recommended = asInt(_zone?['recommendedRadiusKm']);
-    final hubName = asString(_zone?['hubName']);
+    final hubName = asString(_zone?['hubName']).trim();
+    final hubTitle = _loading
+        ? 'Loading…'
+        : _loadError != null
+        ? 'Zone unavailable'
+        : hubName.isNotEmpty
+        ? hubName
+        : 'No hub assigned';
+    final zoneHint = _loadError != null
+        ? _loadError!
+        : _loading
+        ? 'Checking your hub and delivery radius…'
+        : !_hasHub
+        ? 'Assign a hub before setting a radius. Request a hub change below.'
+        : opts.isEmpty
+        ? 'No delivery radius options are configured for your hub.'
+        : 'Orders are offered only inside your radius. A bigger radius means more orders but longer trips.';
 
     return DesignCanvas(
       child: Stack(
         children: [
           DImg('assets/art/map-zone.png', x: 0, y: 0, w: 412, h: 322),
-          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 48, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(
+            icon: LucideIcons.arrowLeft,
+            x: 20,
+            y: 48,
+            onTap: () => Navigator.of(context).maybePop(),
+          ),
           RoundBtn(
             icon: LucideIcons.locateFixed,
             x: 344,
             y: 48,
             onTap: () async {
-              await _load();
-              if (context.mounted) showToast(context, 'Zone refreshed');
+              final loaded = await _load();
+              if (context.mounted && loaded) {
+                showToast(context, 'Zone refreshed');
+              }
             },
           ),
-          Pill(x: 20, y: 279, w: 155, label: '$_km km service radius', bg: Colors.white, fg: C.ink, dot: const Color(0xFFB6DC45)),
+          Pill(
+            x: 20,
+            y: 279,
+            w: 155,
+            label: _km == null ? 'Radius not set' : '$_km km service radius',
+            bg: Colors.white,
+            fg: C.ink,
+            dot: const Color(0xFFB6DC45),
+          ),
 
-          const DTxt('MY ZONE', x: 20, y: 334, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          const DTxt(
+            'MY ZONE',
+            x: 20,
+            y: 334,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
+          ),
           DTxt(
-            hubName.isNotEmpty ? hubName : (_loading ? 'Loading…' : 'No hub assigned'),
+            hubTitle,
             x: 20,
             y: 349,
             w: 260,
@@ -110,16 +264,16 @@ class _ZoneScreenState extends State<ZoneScreen> {
             maxLines: 1,
           ),
           if (hubName.isNotEmpty)
-            Pill(x: 289, y: 344, w: 103, label: 'Your hub', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
-          const DTxt(
-            'Orders are offered only inside your radius. A bigger radius means more orders but longer trips.',
-            x: 20,
-            y: 385,
-            w: 360,
-            s: 13.5,
-            lh: 21,
-            c: C.muted,
-          ),
+            Pill(
+              x: 289,
+              y: 344,
+              w: 103,
+              label: 'Your hub',
+              bg: pillOk.bg,
+              fg: pillOk.fg,
+              dot: pillOk.fg,
+            ),
+          DTxt(zoneHint, x: 20, y: 385, w: 360, s: 13.5, lh: 21, c: C.muted),
 
           DBox(
             x: 20,
@@ -131,9 +285,11 @@ class _ZoneScreenState extends State<ZoneScreen> {
             border: Border.all(color: C.line),
             shadow: sh(8, 20, .04),
             onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => ChangeCityScreen(state: widget.state),
-              ));
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ChangeCityScreen(state: widget.state),
+                ),
+              );
               _load();
             },
             child: Padding(
@@ -142,25 +298,79 @@ class _ZoneScreenState extends State<ZoneScreen> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   '${asString(_zone?['city'], '…')} · Change city / hub',
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
                 ),
               ),
             ),
           ),
 
-          DBox(x: 20, y: 519, w: 372, h: 177, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Delivery radius', x: 36, y: 538, s: 15, wt: FontWeight.w700, lh: 21),
-          DTxt('$_km km', x: 275, y: 534, w: 100, s: 20, wt: FontWeight.w700, lh: 28, c: C.accent, align: TextAlign.right),
-          DBox(x: 36, y: 577, w: 339, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
-          if (opts.contains(_km))
+          DBox(
+            x: 20,
+            y: 519,
+            w: 372,
+            h: 177,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          const DTxt(
+            'Delivery radius',
+            x: 36,
+            y: 538,
+            s: 15,
+            wt: FontWeight.w700,
+            lh: 21,
+          ),
+          DTxt(
+            _km == null ? '—' : '$_km km',
+            x: 275,
+            y: 534,
+            w: 100,
+            s: 20,
+            wt: FontWeight.w700,
+            lh: 28,
+            c: C.accent,
+            align: TextAlign.right,
+          ),
+          DBox(
+            x: 36,
+            y: 577,
+            w: 339,
+            h: 56,
+            r: 28,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+          ),
+          if (opts.isEmpty)
+            DTxt(
+              _loading
+                  ? 'Loading radius options…'
+                  : 'No radius options available',
+              x: 36,
+              y: 595,
+              w: 339,
+              s: 12,
+              c: C.muted,
+              align: TextAlign.center,
+            ),
+          if (_km != null && opts.contains(_km))
             AnimatedPositioned(
               duration: const Duration(milliseconds: 200),
-              left: 40 + opts.indexOf(_km) * w,
+              left: 40 + opts.indexOf(_km!) * w,
               top: 581,
               width: w,
               height: 48,
               child: Container(
-                decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(24)),
+                decoration: BoxDecoration(
+                  color: C.green,
+                  borderRadius: BorderRadius.circular(24),
+                ),
               ),
             ),
           for (var i = 0; i < opts.length; i++)
@@ -171,7 +381,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
               height: 48,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _km = opts[i]),
+                onTap: _busy ? null : () => setState(() => _km = opts[i]),
                 child: Center(
                   child: Text(
                     '${opts[i]} km',
@@ -186,7 +396,13 @@ class _ZoneScreenState extends State<ZoneScreen> {
               ),
             ),
           DTxt(
-            recommended > 0 ? 'Recommended for this hub: $recommended km.' : 'Pick the distance you’re comfortable riding.',
+            _loadError != null
+                ? 'Tap refresh to try again.'
+                : !_hasHub
+                ? 'Radius can be set once a hub is assigned.'
+                : recommended > 0
+                ? 'Recommended for this hub: $recommended km.'
+                : 'Pick the distance you’re comfortable riding.',
             x: 36,
             y: 645,
             w: 335,
@@ -195,8 +411,24 @@ class _ZoneScreenState extends State<ZoneScreen> {
             c: C.muted,
           ),
 
-          DBox(x: 20, y: 710, w: 372, h: 80, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Areas covered', x: 36, y: 721, s: 15, wt: FontWeight.w700, lh: 21),
+          DBox(
+            x: 20,
+            y: 710,
+            w: 372,
+            h: 80,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          const DTxt(
+            'Areas covered',
+            x: 36,
+            y: 721,
+            s: 15,
+            wt: FontWeight.w700,
+            lh: 21,
+          ),
           Positioned(
             left: 36,
             top: 747,
@@ -205,9 +437,20 @@ class _ZoneScreenState extends State<ZoneScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: areas.isEmpty
-                    ? const [
-                        Text('Area list not available for this hub yet',
-                            style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, color: C.muted)),
+                    ? [
+                        Text(
+                          _loading
+                              ? 'Loading areas…'
+                              : _loadError != null
+                              ? 'Area list unavailable'
+                              : 'Area list not available for this hub yet',
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: C.muted,
+                          ),
+                        ),
                       ]
                     : [
                         for (final a in areas)
@@ -215,21 +458,35 @@ class _ZoneScreenState extends State<ZoneScreen> {
                             padding: const EdgeInsets.only(right: 8),
                             child: Container(
                               height: 32,
-                              padding: const EdgeInsets.symmetric(horizontal: 13),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                              ),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 border: Border.all(color: C.line),
                                 borderRadius: BorderRadius.circular(16),
                               ),
-                              child: Text(a,
-                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF405947))),
+                              child: Text(
+                                a,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF405947),
+                                ),
+                              ),
                             ),
                           ),
                       ],
               ),
             ),
           ),
-          Btn(y: 806, label: _busy ? 'SAVING…' : 'SAVE RADIUS', onTap: _busy ? null : _save),
+          Btn(
+            y: 806,
+            label: _busy ? 'SAVING…' : 'SAVE RADIUS',
+            kind: _canSave ? BtnKind.primary : BtnKind.muted,
+            onTap: _canSave ? _save : null,
+          ),
           DTxt(
             'Change city or request a different hub',
             x: 20,
@@ -240,9 +497,11 @@ class _ZoneScreenState extends State<ZoneScreen> {
             c: C.green,
             align: TextAlign.center,
             onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => ChangeCityScreen(state: widget.state),
-              ));
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ChangeCityScreen(state: widget.state),
+                ),
+              );
               _load();
             },
           ),
@@ -265,7 +524,10 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
   List<Map<String, dynamic>> _cities = [];
   List<Map<String, dynamic>> _hubs = [];
   int? _cityId;
+  String? _hubId;
   bool _loading = true;
+  bool _hubsLoading = false;
+  bool _hubsFailed = false;
   bool _sending = false;
 
   @override
@@ -288,34 +550,62 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load cities');
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not load cities',
+      );
     }
   }
 
   Future<void> _loadHubs(int cityId) async {
+    setState(() {
+      _hubsLoading = true;
+      _hubsFailed = false;
+      _hubs = [];
+      _hubId = null;
+    });
     try {
       final res = await widget.state.api.get('/v1/cities/$cityId/hubs');
-      if (!mounted) return;
-      setState(() => _hubs = mapList(res));
-    } catch (_) {}
+      if (!mounted || _cityId != cityId) return;
+      setState(() {
+        _hubs = mapList(res);
+        _hubsLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || _cityId != cityId) return;
+      setState(() {
+        _hubsLoading = false;
+        _hubsFailed = true;
+      });
+    }
   }
 
   Future<void> _request() async {
+    if (_sending) return;
     if (_cityId == null) {
       showToast(context, 'Choose a city');
       return;
     }
+    if (_hubs.isNotEmpty && _hubId == null) {
+      showToast(context, 'Choose a delivery hub');
+      return;
+    }
     setState(() => _sending = true);
     try {
-      await widget.state.api.post('/v1/me/zone/change-request', body: {
-        'cityId': _cityId,
-        if (_hubs.isNotEmpty) 'hubId': asString(_hubs.first['id']),
-      });
+      await widget.state.api.post(
+        '/v1/me/zone/change-request',
+        body: {'cityId': _cityId, if (_hubId != null) 'hubId': _hubId},
+      );
       if (!mounted) return;
       showToast(context, 'Request sent. Support will confirm the change.');
       Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not send the request');
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not send the request',
+        );
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -325,16 +615,40 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final selected = _cities.where((c) => asInt(c['id']) == _cityId).toList();
-    final hub = _hubs.isNotEmpty ? asString(_hubs.first['name']) : '';
+    final selectedHub = _hubs
+        .where((h) => asString(h['id']) == _hubId)
+        .toList();
+    final hubTitle = _hubsLoading
+        ? 'Loading hubs…'
+        : _hubsFailed
+        ? 'Could not load hubs'
+        : selectedHub.isNotEmpty
+        ? asString(selectedHub.first['name'])
+        : _hubs.isNotEmpty
+        ? 'Choose a hub'
+        : 'Hub to be confirmed';
 
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
           const BackBar(title: 'Change city or hub'),
-          const DTxt('Choose your delivery city', x: 20, y: 122, s: 22, wt: FontWeight.w700, lh: 30),
-          DTxt('Current city: $city', x: 20, y: 164, s: 13, lh: 18.2, c: C.muted),
+          const DTxt(
+            'Choose your delivery city',
+            x: 20,
+            y: 122,
+            s: 22,
+            wt: FontWeight.w700,
+            lh: 30,
+          ),
+          DTxt(
+            'Current city: $city',
+            x: 20,
+            y: 164,
+            s: 13,
+            lh: 18.2,
+            c: C.muted,
+          ),
           if (_loading)
             const DTxt('Loading cities…', x: 20, y: 201, s: 13, c: C.muted)
           else
@@ -346,7 +660,9 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
                 h: 48,
                 r: 16,
                 bg: asInt(_cities[i]['id']) == _cityId ? C.green : Colors.white,
-                border: asInt(_cities[i]['id']) == _cityId ? null : Border.all(color: C.line),
+                border: asInt(_cities[i]['id']) == _cityId
+                    ? null
+                    : Border.all(color: C.line),
                 onTap: () {
                   setState(() => _cityId = asInt(_cities[i]['id']));
                   _loadHubs(asInt(_cities[i]['id']));
@@ -361,37 +677,117 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
                         fontFamily: 'Inter',
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: asInt(_cities[i]['id']) == _cityId ? Colors.white : C.ink,
+                        color: asInt(_cities[i]['id']) == _cityId
+                            ? Colors.white
+                            : C.ink,
                       ),
                     ),
                   ),
                 ),
               ),
 
-          DBox(x: 20, y: 400, w: 372, h: 172, r: 22, bg: Colors.white, border: Border.all(color: C.line)),
-          const DTxt('Delivery hub', x: 38, y: 421, s: 15, wt: FontWeight.w700, lh: 21),
-          DTxt(
-            hub.isNotEmpty ? hub : '${selected.isNotEmpty ? asString(selected.first['name']) : 'This city'} · hub to be confirmed',
-            x: 38,
-            y: 456,
-            w: 340,
-            s: 20,
-            wt: FontWeight.w700,
-            lh: 28,
-            maxLines: 1,
+          DBox(
+            x: 20,
+            y: 400,
+            w: 372,
+            h: 172,
+            r: 22,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
           ),
           const DTxt(
-            'Changing your hub or city? Support will confirm coverage before the change takes effect.',
+            'Delivery hub',
             x: 38,
-            y: 495,
-            w: 300,
-            s: 13.5,
-            lh: 19,
+            y: 421,
+            s: 15,
+            wt: FontWeight.w700,
+            lh: 21,
+          ),
+          DTxt(
+            hubTitle,
+            x: 38,
+            y: 452,
+            w: 340,
+            s: 18,
+            wt: FontWeight.w700,
+            lh: 24,
+            maxLines: 1,
+          ),
+          if (_hubs.isNotEmpty)
+            Positioned(
+              left: 38,
+              top: 482,
+              width: 336,
+              height: 34,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final h in _hubs)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GestureDetector(
+                          onTap: () =>
+                              setState(() => _hubId = asString(h['id'])),
+                          child: Container(
+                            height: 32,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: asString(h['id']) == _hubId
+                                  ? C.green
+                                  : Colors.white,
+                              border: asString(h['id']) == _hubId
+                                  ? null
+                                  : Border.all(color: C.line),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              asString(h['name'], 'Hub'),
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: asString(h['id']) == _hubId
+                                    ? Colors.white
+                                    : C.ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          DTxt(
+            _hubsFailed
+                ? 'Hub list could not be loaded. You can still request a city change.'
+                : 'Changing your hub or city? Support will confirm coverage before the change takes effect.',
+            x: 38,
+            y: 524,
+            w: 330,
+            s: 13,
+            lh: 18,
             c: C.muted,
           ),
 
-          DBox(x: 20, y: 596, w: 372, h: 148, r: 22, bg: const Color(0xFFEAF2D9)),
-          const DTxt('Keep your current zone active', x: 38, y: 617, s: 15, wt: FontWeight.w700, lh: 21),
+          DBox(
+            x: 20,
+            y: 596,
+            w: 372,
+            h: 148,
+            r: 22,
+            bg: const Color(0xFFEAF2D9),
+          ),
+          const DTxt(
+            'Keep your current zone active',
+            x: 38,
+            y: 617,
+            s: 15,
+            wt: FontWeight.w700,
+            lh: 21,
+          ),
           DTxt(
             'Your current $city zone stays unchanged until support confirms the move.',
             x: 38,
@@ -402,7 +798,11 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
             c: const Color(0xFF333333),
           ),
 
-          Btn(y: 784, label: _sending ? 'SENDING…' : 'SEND REQUEST TO SUPPORT', onTap: _sending ? null : _request),
+          Btn(
+            y: 784,
+            label: _sending ? 'SENDING…' : 'SEND REQUEST TO SUPPORT',
+            onTap: _sending ? null : _request,
+          ),
           DTxt(
             'Keep my current location',
             x: 20,

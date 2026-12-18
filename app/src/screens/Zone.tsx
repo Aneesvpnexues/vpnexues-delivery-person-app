@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ChevronLeft, LocateFixed } from 'lucide-react'
 import Phone from '../components/Phone'
@@ -15,9 +15,9 @@ export function Zone() {
   const goBack = useGoBack(P('1:814'))
   const { refreshMe } = useSession()
   const z = useApi<ZoneData>('/v1/me/zone')
-  const [km, setKm] = useState(5)
+  const [kmOverride, setKmOverride] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { if (z.data) setKm(z.data.delivery_radius_km) }, [z.data])
+  const km = kmOverride ?? z.data?.delivery_radius_km ?? 5
   const opts = (z.data?.allowed_radii_km?.length ? z.data.allowed_radii_km : [3, 5, 7]).slice(0, 3)
   const areas = z.data?.areas_by_radius?.[String(km)] ?? []
   const w = 331 / opts.length
@@ -51,7 +51,7 @@ export function Zone() {
       <Box x={36} y={577} w={339} h={56} r={28} bg="#fff" border={`1px solid ${C.line}`} />
       {opts.includes(km) && <Box x={40 + opts.indexOf(km) * w} y={581} w={w} h={48} r={24} bg={C.green} style={{ transition: 'left .2s' }} />}
       {opts.map((o, i) => (
-        <Box key={o} onClick={() => setKm(o)} x={40 + i * w} y={581} w={w} h={48} style={{ font: '700 13px/18.2px Inter', color: o === km ? '#fff' : C.muted }}>{o} km</Box>
+        <Box key={o} onClick={() => setKmOverride(o)} x={40 + i * w} y={581} w={w} h={48} style={{ font: '700 13px/18.2px Inter', color: o === km ? '#fff' : C.muted }}>{o} km</Box>
       ))}
       <T x={36} y={645} w={335} s={12} lh={18} c={C.muted}>{z.data?.recommended_radius_km ? `Recommended for this hub: ${z.data.recommended_radius_km} km.` : 'Pick the distance you’re comfortable riding.'}</T>
 

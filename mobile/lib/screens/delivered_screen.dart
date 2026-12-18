@@ -30,6 +30,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   Map<String, dynamic>? _today;
   bool _loading = true;
   String? _fb;
+  bool _fbBusy = false;
 
   @override
   void initState() {
@@ -82,16 +83,22 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   }
 
   Future<void> _feedback(String key) async {
-    setState(() => _fb = key);
-    if (widget.isDemo) {
-      showToast(context, 'Thanks for the demo feedback');
-      return;
-    }
+    if (_fbBusy) return;
+    setState(() {
+      _fb = key;
+      _fbBusy = true;
+    });
     try {
+      if (widget.isDemo) {
+        showToast(context, 'Thanks for the demo feedback');
+        return;
+      }
       await widget.state.api.post('/v1/orders/${widget.orderId}/feedback', body: {'dropOffEase': key});
       if (mounted) showToast(context, 'Thanks for the feedback');
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save feedback');
+    } finally {
+      if (mounted) setState(() => _fbBusy = false);
     }
   }
 

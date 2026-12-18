@@ -50,8 +50,7 @@ void main() {
 
     await state.login('9000000000', 'Passw0rd!');
 
-    // ApiClient uses the configured base URL (default includes /api).
-    expect(seen['path'], endsWith('/v1/auth/login'));
+    expect(seen['path'], '/api/v1/auth/login');
     expect(seen['method'], 'POST');
     expect(seen['body'], {'phone': '9000000000', 'password': 'Passw0rd!'});
     expect(seen['authHeader'], isNull);
@@ -118,7 +117,7 @@ void main() {
       vault: MemoryVault(),
       httpClient: MockClient((request) async {
         expect(request.method, 'POST');
-        expect(request.url.path, endsWith('/v1/auth/logout'));
+        expect(request.url.path, '/api/v1/auth/logout');
         expect(jsonDecode(request.body), {'refreshToken': 'refresh-login'});
         expect(request.headers['Authorization'], isNull);
         return jsonResponse(200, {'ok': true});
@@ -140,10 +139,7 @@ void main() {
     final state = await buildState(
       MockClient((request) async {
         final path = request.url.path;
-        if (path.endsWith('/v1/auth/firebase/login') ||
-            path.endsWith('/v1/auth/login/firebase') ||
-            path.endsWith('/v1/auth/firebase/signup') ||
-            path.endsWith('/v1/auth/signup/firebase')) {
+        if (path.endsWith('/v1/auth/login/firebase')) {
           calls[path] = jsonDecode(request.body);
           return jsonResponse(200, backendTokenResponse('access-fb', 'refresh-fb'));
         }
@@ -157,10 +153,7 @@ void main() {
     );
 
     await state.firebaseLogin(idToken: 'id-token', phone: '+919000000000');
-    final loginCall = calls.entries.firstWhere(
-      (e) => e.key.endsWith('/v1/auth/firebase/login') || e.key.endsWith('/v1/auth/login/firebase'),
-    );
-    expect(loginCall.value, {
+    expect(calls['/api/v1/auth/login/firebase'], {
       'idToken': 'id-token',
       'phone': '+919000000000',
     });

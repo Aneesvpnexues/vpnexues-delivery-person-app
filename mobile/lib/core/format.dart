@@ -14,6 +14,15 @@ double asDouble(dynamic v, [double fallback = 0]) {
 String asString(dynamic v, [String fallback = '']) =>
     v == null ? fallback : '$v';
 
+/// PostgreSQL citext may arrive as a string or a serialized driver value.
+String scalarText(dynamic value) {
+  if (value is String) return value;
+  if (value is Map && value.containsKey('value')) {
+    return scalarText(value['value']);
+  }
+  return '';
+}
+
 bool asBool(dynamic v) => v == true;
 
 List<Map<String, dynamic>> mapList(dynamic v) {

@@ -10,11 +10,8 @@ import '../core/format.dart';
 class AppState extends ChangeNotifier {
   AppState(this.api) {
     api.onSessionExpired = () {
-      unawaited(DeliveryOrderListener.instance.setOnline(false, partnerId: ''));
-      partner = null;
-      settings = {};
-      unread = 0;
-      earningsByRange.clear();
+      unawaited(_stopOrderListener());
+      _clearSessionState();
       if (!_disposed) notifyListeners();
     };
   }
@@ -26,9 +23,23 @@ class AppState extends ChangeNotifier {
   Future<void>? _resuming;
   Map<String, dynamic>? partner;
   Map<String, dynamic> settings = {};
+  int _profileGeneration = 0;
+  int? _confirmedDeliveryRadiusKm;
+
+  void updateConfirmedRadius(int km) {
+    _profileGeneration++;
+    _confirmedDeliveryRadiusKm = km;
+    if (partner != null) partner = {...partner!, 'deliveryRadiusKm': km};
+    if (!_disposed) notifyListeners();
+  }
+
+  int? get confirmedDeliveryRadiusKm => _confirmedDeliveryRadiusKm;
 
   // Frontend-only document selections shared by signup and My Documents.
   final Map<String, Map<String, dynamic>> localDocuments = {};
+  final Map<String, Uint8List> documentPreviews = {};
+  bool payoutDraftPrimary = true;
+  bool payoutDraftBackup = true;
 
   static String documentTypeKey(String type) {
     switch (type) {
@@ -43,7 +54,8 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Map<String, dynamic>? getLocalDocument(String type) => localDocuments[documentTypeKey(type)];
+  Map<String, dynamic>? getLocalDocument(String type) =>
+      localDocuments[documentTypeKey(type)];
 
   void saveLocalDocument({
     required String type,
@@ -74,6 +86,79 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const int maxDocumentBytes = 10 * 1024 * 1024;
+
+  static String documentContentType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    return 'image/jpeg';
+  }
+
+  /// Uploads one document through the backend contract and submits it for
+  /// review: POST upload-url → PUT the bytes → POST submit.
+  Future<Map<String, dynamic>> uploadDocument({
+    required String type,
+    required Uint8List bytes,
+    required String fileName,
+    String? number,
+    DateTime? validUntil,
+    bool consent = true,
+    String side = 'single',
+  }) async {
+    if (bytes.isEmpty) {
+      throw ApiException(400, 'EMPTY_FILE', 'The selected file is empty.');
+    }
+    if (bytes.length > maxDocumentBytes) {
+      throw ApiException(
+        400,
+        'FILE_TOO_LARGE',
+        'Choose a file smaller than 10 MB.',
+      );
+    }
+    final typeKey = documentTypeKey(type);
+    final contentType = documentContentType(fileName);
+    final upload = await api.post(
+      '/v1/documents/$typeKey/upload-url',
+      body: {'contentType': contentType, 'side': side},
+    );
+    final uploadMap = upload is Map
+        ? Map<String, dynamic>.from(upload)
+        : <String, dynamic>{};
+    final url = asString(uploadMap['url']).trim();
+    final key = asString(uploadMap['key']).trim();
+    if (url.isEmpty || key.isEmpty) {
+      throw ApiException(
+        502,
+        'INVALID_UPLOAD_URL',
+        'The server did not return an upload URL.',
+      );
+    }
+    await api.upload(url, bytes, contentType);
+    final submitted = await api.post(
+      '/v1/documents/$typeKey/submit',
+      body: {
+        's3Keys': [key],
+        if (number != null && number.trim().isNotEmpty) 'number': number.trim(),
+        if (validUntil != null)
+          'validUntil': validUntil.toIso8601String().split('T').first,
+        'consent': consent,
+      },
+    );
+    if (submitted is! Map ||
+        !['in_review', 'uploaded', 'verified'].contains(submitted['status'])) {
+      throw ApiException(
+        502,
+        'UNCONFIRMED_DOCUMENT',
+        'The server did not confirm the document submission. Refresh documents before retrying.',
+      );
+    }
+    localDocuments.remove(typeKey);
+    documentPreviews[typeKey] = Uint8List.fromList(bytes);
+    if (!_disposed) notifyListeners();
+    return Map<String, dynamic>.from(submitted);
+  }
+
   List<Map<String, dynamic>> cities = [];
   bool citiesLoading = false;
   bool citiesFailed = false;
@@ -88,8 +173,9 @@ class AppState extends ChangeNotifier {
   void upsertDemoOrder(Map<String, dynamic> order) {
     final id = asString(order['id']);
     final copy = Map<String, dynamic>.from(order);
-    final index =
-        id.isEmpty ? -1 : demoOrders.indexWhere((o) => asString(o['id']) == id);
+    final index = id.isEmpty
+        ? -1
+        : demoOrders.indexWhere((o) => asString(o['id']) == id);
     if (index >= 0) {
       demoOrders[index] = copy;
     } else {
@@ -125,10 +211,17 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) async {
+  Future<Map<String, dynamic>?> refreshEarnings({
+    String range = 'today',
+  }) async {
     if (!loggedIn) return earningsByRange[range];
+    final epoch = _sessionEpoch;
     try {
-      final res = await api.get('/v1/earnings/summary', query: {'range': range});
+      final res = await api.get(
+        '/v1/earnings/summary',
+        query: {'range': range},
+      );
+      if (epoch != _sessionEpoch) return null;
       if (res is Map) {
         final map = Map<String, dynamic>.from(res);
         earningsByRange[range] = map;
@@ -147,14 +240,24 @@ class AppState extends ChangeNotifier {
 
   bool _disposed = false;
   Future<void>? _bootFuture;
+  // Incremented whenever the signed-in account is cleared, so in-flight
+  // requests cannot repopulate state after logout or session expiry.
+  int _sessionEpoch = 0;
 
-  static String displayNameFrom(String? raw, {String? phone, String fallback = 'Partner'}) {
+  static String displayNameFrom(
+    String? raw, {
+    String? phone,
+    String fallback = 'Partner',
+  }) {
     final name = (raw ?? '').trim();
     if (name.isEmpty) return fallback;
     final nameDigits = name.replaceAll(RegExp(r'\D'), '');
     final phoneDigits = (phone ?? '').replaceAll(RegExp(r'\D'), '');
     if (nameDigits.length >= 10 &&
-        (phoneDigits.isNotEmpty && (nameDigits == phoneDigits || phoneDigits.endsWith(nameDigits) || nameDigits.endsWith(phoneDigits)))) {
+        (phoneDigits.isNotEmpty &&
+            (nameDigits == phoneDigits ||
+                phoneDigits.endsWith(nameDigits) ||
+                nameDigits.endsWith(phoneDigits)))) {
       return fallback;
     }
     // If name is just digits and looks like a phone number, don't show it as a name.
@@ -164,11 +267,15 @@ class AppState extends ChangeNotifier {
 
   bool get loggedIn => partner != null;
   bool get online => asBool(partner?['isOnline']);
-  String get name => displayNameFrom(asString(partner?['fullName']), phone: asString(partner?['phone']));
+  String get name => displayNameFrom(
+    asString(partner?['fullName']),
+    phone: asString(partner?['phone']),
+  );
   String get kycStatus => asString(partner?['kycStatus'], 'not_started');
 
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
-  Future<void> saveSignupDraft(Map<String, dynamic> draft) => api.saveSignupDraft(draft);
+  Future<void> saveSignupDraft(Map<String, dynamic> draft) =>
+      api.saveSignupDraft(draft);
   Future<void> saveLoginPhone(String phone) => api.saveLoginPhone(phone);
 
   bool get isDarkMode => asBool(settings['darkModeAtNight']);
@@ -177,18 +284,29 @@ class AppState extends ChangeNotifier {
   Locale get locale {
     // The language picked on this phone wins over the server value.
     final String lang = asString(
-        settings['appLanguage'],
-        isLocalizationTestMode
-            ? asString(settings['language'], 'en')
-            : asString(partner?['language'], asString(settings['language'], 'en')));
+      settings['appLanguage'],
+      isLocalizationTestMode
+          ? asString(settings['language'], 'en')
+          : asString(
+              partner?['language'],
+              asString(settings['language'], 'en'),
+            ),
+    );
     switch (lang) {
-      case 'en': return const Locale('en');
-      case 'ta': return const Locale('ta');
-      case 'hi': return const Locale('hi');
-      case 'ml': return const Locale('ml');
-      case 'te': return const Locale('te');
-      case 'kn': return const Locale('kn');
-      default: return const Locale('en');
+      case 'en':
+        return const Locale('en');
+      case 'ta':
+        return const Locale('ta');
+      case 'hi':
+        return const Locale('hi');
+      case 'ml':
+        return const Locale('ml');
+      case 'te':
+        return const Locale('te');
+      case 'kn':
+        return const Locale('kn');
+      default:
+        return const Locale('en');
     }
   }
 
@@ -222,11 +340,28 @@ class AppState extends ChangeNotifier {
       e.code == 'REVOKED';
 
   void _clearSessionState() {
+    _sessionEpoch++;
     partner = null;
+    _confirmedDeliveryRadiusKm = null;
     final lang = settings['appLanguage'];
     settings = {'appLanguage': ?lang};
     api.saveLocalSettings(settings);
     unread = 0;
+    homeTabIndex = 0;
+    localDocuments.clear();
+    documentPreviews.clear();
+    payoutDraftPrimary = true;
+    payoutDraftBackup = true;
+    demoOrders.clear();
+    earningsByRange.clear();
+  }
+
+  Future<void> _stopOrderListener() async {
+    try {
+      await DeliveryOrderListener.instance.setOnline(false, partnerId: '');
+    } catch (e) {
+      debugPrint('Delivery order listener stop failed: $e');
+    }
   }
 
   Future<void> boot() {
@@ -235,15 +370,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> _runBoot() async {
     booting = true;
+    final epoch = _sessionEpoch;
     var openedFromCache = false;
     try {
       await api.restore();
       settings = api.getLocalSettings();
 
       // Non-blocking: these are not required to decide the initial route.
-      unawaited(api.flushPendingLogout().catchError((Object e) {
-        debugPrint('Pending logout flush failed: $e');
-      }));
+      unawaited(
+        api.flushPendingLogout().catchError((Object e) {
+          debugPrint('Pending logout flush failed: $e');
+        }),
+      );
       unawaited(loadCities());
 
       if (api.hasSession) {
@@ -262,6 +400,7 @@ class AppState extends ChangeNotifier {
 
         await api.ensureFreshToken();
         await loadMe();
+        if (epoch != _sessionEpoch) return;
         try {
           await DeliveryOrderListener.instance.setOnline(
             online,
@@ -294,9 +433,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _refreshSessionInBackground() async {
+    final epoch = _sessionEpoch;
     try {
       await api.ensureFreshToken();
       await loadMe();
+      if (epoch != _sessionEpoch) return;
       try {
         await DeliveryOrderListener.instance.setOnline(
           online,
@@ -326,13 +467,17 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _doResume() async {
+    final epoch = _sessionEpoch;
     try {
       // Non-blocking: don't delay session refresh/user load on logout cleanup.
-      unawaited(api.flushPendingLogout().catchError((Object e) {
-        debugPrint('Pending logout flush failed: $e');
-      }));
+      unawaited(
+        api.flushPendingLogout().catchError((Object e) {
+          debugPrint('Pending logout flush failed: $e');
+        }),
+      );
       await api.ensureFreshToken();
       await loadMe();
+      if (epoch != _sessionEpoch) return;
       offline = false;
     } on ApiException catch (e) {
       if (_invalidSession(e)) {
@@ -366,22 +511,40 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadMe() async {
+    final epoch = _sessionEpoch;
+    final generation = ++_profileGeneration;
     final res = await api.get('/v1/me');
-    partner = Map<String, dynamic>.from(res as Map);
+    if (epoch != _sessionEpoch || generation != _profileGeneration) return;
+    final loaded = Map<String, dynamic>.from(res as Map);
+    final confirmedRadius = _confirmedDeliveryRadiusKm;
+    if (confirmedRadius != null) {
+      final serverRadius =
+          loaded['deliveryRadiusKm'] ?? loaded['delivery_radius_km'];
+      if (serverRadius != null && asInt(serverRadius) == confirmedRadius) {
+        _confirmedDeliveryRadiusKm = null;
+      } else {
+        loaded['deliveryRadiusKm'] = confirmedRadius;
+      }
+    }
+    partner = loaded;
     if (!_disposed) notifyListeners();
     // Persist profile and load secondary data in parallel to reduce latency.
     await Future.wait([
-      api.saveLocalPartner(partner!),
+      api.saveLocalPartner(loaded),
       _loadSettings(),
       refreshUnread(),
     ]);
   }
 
   Future<void> _loadSettings() async {
+    final epoch = _sessionEpoch;
     try {
       final result = await api.get('/v1/me/settings');
+      if (epoch != _sessionEpoch) return;
       final local = api.getLocalSettings();
-      final remote = result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
+      final remote = result is Map
+          ? Map<String, dynamic>.from(result)
+          : <String, dynamic>{};
       settings = {...local, ...remote};
       await api.saveLocalSettings(settings);
       if (!_disposed) notifyListeners();
@@ -391,8 +554,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshUnread() async {
+    final epoch = _sessionEpoch;
     try {
       final result = await api.get('/v1/notifications', query: {'limit': '1'});
+      if (epoch != _sessionEpoch) return;
       unread = result is Map ? asInt(result['unreadCount']) : 0;
       if (!_disposed) notifyListeners();
     } catch (e) {
@@ -401,21 +566,24 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> login(String phone, String password) async {
-    final res = await api.post('/v1/auth/login', body: {'phone': phone, 'password': password});
+    final res = await api.post(
+      '/v1/auth/login',
+      body: {'phone': phone, 'password': password},
+    );
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await Future.wait([
-      api.saveLoginPhone(phone),
-      loadMe(),
-    ]);
+    await Future.wait([api.saveLoginPhone(phone), loadMe()]);
   }
 
-  Future<void> firebaseLogin({required String idToken, required String phone}) async {
-    final res = await api.post('/v1/auth/login/firebase', body: {'idToken': idToken, 'phone': phone});
+  Future<void> firebaseLogin({
+    required String idToken,
+    required String phone,
+  }) async {
+    final res = await api.post(
+      '/v1/auth/login/firebase',
+      body: {'idToken': idToken, 'phone': phone},
+    );
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await Future.wait([
-      api.saveLoginPhone(phone),
-      loadMe(),
-    ]);
+    await Future.wait([api.saveLoginPhone(phone), loadMe()]);
   }
 
   Future<void> firebaseSignup({required String idToken}) async {
@@ -425,9 +593,13 @@ class AppState extends ChangeNotifier {
     if (cityId == null && cityName.isEmpty) {
       throw Exception('Please select a city.');
     }
-    final phone = draft['phoneE164']?.toString() ?? '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
+    final phone =
+        draft['phoneE164']?.toString() ??
+        '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
     if (!phone.startsWith('+')) {
-      throw Exception('The signup phone number is not in international format.');
+      throw Exception(
+        'The signup phone number is not in international format.',
+      );
     }
     final fullName = asString(draft['fullName']).trim();
     final vehicleType = asString(draft['vehicleType']).trim();
@@ -447,7 +619,9 @@ class AppState extends ChangeNotifier {
       body['cityName'] = cityName;
     }
     final referral = draft['referralCode']?.toString().trim();
-    if (referral != null && referral.isNotEmpty) body['referralCode'] = referral;
+    if (referral != null && referral.isNotEmpty) {
+      body['referralCode'] = referral;
+    }
 
     final response = await api.post('/v1/auth/signup/firebase', body: body);
     await api.setTokens(Map<String, dynamic>.from(response as Map));
@@ -471,16 +645,19 @@ class AppState extends ChangeNotifier {
   Future<void> resetVerify(String phone, String code, String password) async {
     await api.post(
       '/v1/auth/password/reset/verify',
-      body: {
-        'phone': phone,
-        'code': code,
-        'password': password,
-      },
+      body: {'phone': phone, 'code': code, 'password': password},
     );
   }
 
-  Future<void> firebasePasswordReset({required String idToken, required String phone, required String password}) async {
-    await api.post('/v1/auth/password/reset/firebase', body: {'idToken': idToken, 'phone': phone, 'password': password});
+  Future<void> firebasePasswordReset({
+    required String idToken,
+    required String phone,
+    required String password,
+  }) async {
+    await api.post(
+      '/v1/auth/password/reset/firebase',
+      body: {'idToken': idToken, 'phone': phone, 'password': password},
+    );
   }
 
   Future<void> toggleOnline(bool value) async {
@@ -513,12 +690,18 @@ class AppState extends ChangeNotifier {
     final token = api.refreshToken;
     if (token != null) {
       try {
-        await api.post('/v1/auth/logout', body: {'refreshToken': token}, auth: false, timeout: const Duration(seconds: 15));
+        await api.post(
+          '/v1/auth/logout',
+          body: {'refreshToken': token},
+          auth: false,
+          timeout: const Duration(seconds: 15),
+        );
       } on ApiException catch (e) {
         if (e.status == 0 || e.status >= 500) {
           await api.clear(retainForRevocation: true);
           await api.clearLocalPartner();
           _clearSessionState();
+          await _stopOrderListener();
           offline = true;
           _notify();
           return;
@@ -528,6 +711,7 @@ class AppState extends ChangeNotifier {
         await api.clear(retainForRevocation: true);
         await api.clearLocalPartner();
         _clearSessionState();
+        await _stopOrderListener();
         offline = true;
         _notify();
         return;
@@ -536,6 +720,7 @@ class AppState extends ChangeNotifier {
     await api.clear();
     await api.clearLocalPartner();
     _clearSessionState();
+    await _stopOrderListener();
     _notify();
   }
 

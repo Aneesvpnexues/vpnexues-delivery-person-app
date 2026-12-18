@@ -229,6 +229,9 @@ class ApiClient {
   /// Clear active credentials. Offline logout keeps only a one-shot revocation
   /// token in secure storage so the server session can be revoked on reconnect.
   Future<void> clear({bool retainForRevocation = false}) async {
+    // Invalidate any in-flight refresh: it must not write the old account's
+    // tokens back into the vault after logout or session expiry.
+    _generation++;
     if (retainForRevocation &&
         refreshToken != null &&
         refreshToken!.isNotEmpty) {
@@ -390,6 +393,7 @@ class ApiClient {
   }
 
   Future<bool> _performRefresh(String usedToken) async {
+    final generation = _generation;
     try {
       final res = await _http
           .post(
@@ -400,6 +404,9 @@ class ApiClient {
           .timeout(_authTimeout);
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
+        // The session was cleared (logout/expiry) while this refresh was in
+        // flight. Discard the response instead of restoring the old account.
+        if (generation != _generation) return false;
         final applied = await _applyTokenResponse(
           _decode(res),
           requireRefreshToken: true,

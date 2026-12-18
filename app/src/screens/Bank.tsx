@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AtSign, Check, ChevronRight, Landmark, Lock, Plus, Star, Trash2, TriangleAlert, Zap } from 'lucide-react'
 import { Box, Btn, C, Field, Header, Ic, LinkText, Modal, P, Pill, Screen, Steps, T, Tile, Toggle, card, pill, toast } from '../components/kit'
@@ -259,7 +259,7 @@ export function BankDetails() {
   const [pick, setPick] = useState<PayoutMethod | null>(null)
   const list = methods.data ?? []
   const primary = list.find((m) => m.is_primary) ?? list[0]
-  const others = useMemo(() => list.filter((m) => m !== primary), [list, primary])
+  const others = list.filter((m) => m !== primary)
   const pan = docs.data?.documents.find((d) => d.type === 'pan')
 
   const makePrimary = async (m: PayoutMethod) => {

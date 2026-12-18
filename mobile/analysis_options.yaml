@@ -15,6 +15,13 @@ analyzer:
     - android/**
     - ios/**
     - web/**
+  errors:
+    # Flutter 3.47 deprecated package:flutter/material.dart in favor of
+    # package:material_ui/material_ui.dart. Migrating is blocked by
+    # country_code_picker (latest 3.4.1) still using the legacy Material
+    # classes, which are not type-compatible with material_ui. Ignore the
+    # deprecation notices until that dependency migrates.
+    deprecated_member_use: ignore
 
 linter:
   # The lint rules applied to this project can be customized in the

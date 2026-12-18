@@ -93,15 +93,20 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!resend) _status = null;
     });
 
+    var autoVerified = false;
     try {
       final result = await _service.sendCode(
         phoneNumber: '+91$digits',
         resendToken: resend ? _resendToken : null,
-        onAutoVerified: _complete,
+        onAutoVerified: (verified) {
+          autoVerified = true;
+          _complete(verified);
+        },
       );
       if (!mounted) return;
-      // Auto-verification callback may have already completed sign-in.
-      if (_step == _Step.signedIn) return;
+      // Instant verification may have completed and signed the user in while
+      // sendCode() was still on the stack; keep the signed-in step in that case.
+      if (autoVerified || _step == _Step.signedIn) return;
       setState(() {
         _verificationId = result.verificationId;
         _resendToken = result.resendToken;
@@ -142,6 +147,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       final result = await _service.verifyCode(verificationId, code);
       _complete(result);
     } catch (e) {
+      debugLogFirebasePhoneAuthError(e, stage: 'firebase_phone_auth_screen.verifyCode');
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {
@@ -197,6 +203,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       });
       showToast(context, 'Signed out of Firebase');
     } catch (e) {
+      debugLogFirebasePhoneAuthError(e, stage: 'firebase_phone_auth_screen.signOut');
       if (!mounted) return;
       setState(() => _error = firebasePhoneOtpMessage(e));
     } finally {

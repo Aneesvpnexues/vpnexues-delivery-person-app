@@ -23,6 +23,7 @@ class OtpScreen extends StatefulWidget {
     required this.purpose,
     required this.verificationId,
     this.resendToken,
+    this.otpService,
   });
 
   final AppState state;
@@ -30,6 +31,9 @@ class OtpScreen extends StatefulWidget {
   final String purpose; // signup | login
   final String verificationId;
   final int? resendToken;
+
+  /// Overridable for tests; production always uses the Firebase-backed service.
+  final PhoneOtpService? otpService;
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -40,11 +44,16 @@ class _OtpScreenState extends State<OtpScreen> {
   final _focus = List.generate(6, (_) => FocusNode());
   final _otpRowKey = GlobalKey();
   final _scrollController = ScrollController();
-  final PhoneOtpService _otpService = PhoneOtpService();
+  PhoneOtpService? _defaultOtpService;
+  PhoneOtpService get _otpService =>
+      widget.otpService ?? (_defaultOtpService ??= PhoneOtpService());
 
   late final TapGestureRecognizer _editTapRecognizer;
 
   bool _busy = false;
+  // Separate from _busy so automatic verification (which uses _busy) is not
+  // dropped while a resend request is still in flight.
+  bool _resending = false;
   late String _verificationId;
   int? _resendToken;
   int _wait = 30;
@@ -129,7 +138,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _verify() async {
-    if (_busy) return;
+    if (_busy || _resending) return;
     FocusScope.of(context).unfocus();
     if (!RegExp(r'^\d{6}$').hasMatch(_code)) {
       HapticFeedback.lightImpact();
@@ -167,7 +176,7 @@ class _OtpScreenState extends State<OtpScreen> {
         );
         return;
       }
-      final msg = _friendlyError(e);
+      final msg = _friendlyError(e, stage: 'otp.verifyCode');
       setState(() => _errorText = msg);
       showToast(context, msg);
     } finally {
@@ -176,35 +185,22 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _resend() async {
-    if (_wait > 0 || _busy) return;
+    if (_wait > 0 || _busy || _resending) return;
     HapticFeedback.selectionClick();
-    setState(() { _busy = true; _errorText = null; });
+    setState(() { _resending = true; _errorText = null; });
+    var autoVerified = false;
     try {
       final sent = await _otpService.sendCode(
         phoneNumber: widget.phone,
         resendToken: _resendToken,
-        onAutoVerified: (result) async {
-          if (!mounted || _busy) return;
-          setState(() => _busy = true);
-          try {
-            if (_isSignup) {
-              await widget.state.firebaseSignup(idToken: result.idToken);
-              if (!mounted) return;
-              Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => SetPasswordScreen(state: widget.state)));
-            } else {
-              await widget.state.firebaseLogin(idToken: result.idToken, phone: widget.phone);
-              if (!mounted) return;
-              Navigator.of(context).popUntil((route) => route.isFirst);
-            }
-          } catch (e) {
-            if (!mounted) return;
-            showToast(context, _friendlyError(e));
-          } finally {
-            if (mounted) setState(() => _busy = false);
-          }
+        onAutoVerified: (result) {
+          // Do not gate on _busy here: the resend no longer holds _busy, so
+          // this callback can complete the sign-in instead of being dropped.
+          autoVerified = true;
+          unawaited(_handleAutoVerified(result));
         },
       );
-      if (!mounted) return;
+      if (!mounted || autoVerified) return;
       _verificationId = sent.verificationId;
       _resendToken = sent.resendToken;
       for (final c in _controllers) { c.clear(); }
@@ -230,27 +226,54 @@ class _OtpScreenState extends State<OtpScreen> {
         );
         return;
       }
-      final msg = _friendlyError(e);
+      final msg = _friendlyError(e, stage: 'otp.resend');
       setState(() => _errorText = msg);
       showToast(context, msg);
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
+  }
+
+  /// Completes the sign-in when Firebase verified the number automatically
+  /// (no code entry). Uses the same _busy guard as manual verification so the
+  /// two paths can never sign in twice.
+  Future<void> _handleAutoVerified(FirebasePhoneOtpResult result) async {
+    if (!mounted || _busy) return;
+    setState(() => _busy = true);
+    try {
+      if (_isSignup) {
+        await widget.state.firebaseSignup(idToken: result.idToken);
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => SetPasswordScreen(state: widget.state)));
+      } else {
+        await widget.state.firebaseLogin(idToken: result.idToken, phone: widget.phone);
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      showToast(context, _friendlyError(e, stage: 'otp.autoVerify'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  String _friendlyError(Object e) {
+  String _friendlyError(Object e, {required String stage}) {
     if (e is ApiException) return e.message;
     if (e is FirebaseAuthException) {
-      return firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s');
+      debugLogFirebasePhoneAuthError(e, stage: stage);
+      return firebasePhoneOtpMessage(
+        e,
+        packageName: 'com.vpnexues.vpnexues_partner',
+        firebaseProjectId: 'vpnexues-otp-and-img-s',
+      );
     }
     if (e is FormatException || e is ArgumentError || e is StateError) {
+      debugLogFirebasePhoneAuthError(e, stage: stage);
       return firebasePhoneOtpMessage(e);
     }
-    final msg = e.toString().replaceFirst('Exception: ', '');
-    if (msg.contains('SHA') || msg.contains('app certificate') || msg.contains('app-not-authorized')) {
-      return firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s');
-    }
-    return msg.isEmpty ? 'Verification failed. Please try again.' : msg;
+    debugLogFirebasePhoneAuthError(e, stage: stage);
+    return 'Verification failed. Please try again.';
   }
 
   String get _masked {
@@ -480,7 +503,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Widget _buildResendCard() {
-    final canResend = _wait <= 0 && !_busy;
+    final canResend = _wait <= 0 && !_busy && !_resending;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(23), border: Border.all(color: const Color(0xFFE9ECE5)), boxShadow: sh(8, 15, .04)),

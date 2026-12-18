@@ -29,7 +29,10 @@ let tokens: Tokens | null = (() => {
 export const getTokens = () => tokens
 export function setTokens(t: Tokens | null) {
   tokens = t
-  try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY) } catch { /* storage unavailable */ }
+  try {
+    if (t) localStorage.setItem(KEY, JSON.stringify(t))
+    else localStorage.removeItem(KEY)
+  } catch { /* storage unavailable */ }
 }
 
 // ---------------- user profile storage ----------------
@@ -37,8 +40,11 @@ const ME_KEY = 'vpn.me'
 export const getStoredMe = () => {
   try { return JSON.parse(localStorage.getItem(ME_KEY) ?? 'null') } catch { return null }
 }
-export const setStoredMe = (me: any) => {
-  try { me ? localStorage.setItem(ME_KEY, JSON.stringify(me)) : localStorage.removeItem(ME_KEY) } catch { /* storage unavailable */ }
+export const setStoredMe = (me: unknown) => {
+  try {
+    if (me) localStorage.setItem(ME_KEY, JSON.stringify(me))
+    else localStorage.removeItem(ME_KEY)
+  } catch { /* storage unavailable */ }
 }
 
 const lostListeners = new Set<() => void>()
