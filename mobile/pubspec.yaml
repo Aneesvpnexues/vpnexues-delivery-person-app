@@ -54,6 +54,7 @@ dependencies:
   flutter_local_notifications: ^17.2.3
   country_picker: ^2.0.28
   phone_numbers_parser: ^9.2.4
+  country_code_picker: ^3.4.1
 
 dev_dependencies:
   flutter_test:
