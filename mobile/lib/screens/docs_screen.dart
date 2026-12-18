@@ -284,6 +284,7 @@ class _DocsScreenState extends State<DocsScreen> {
   Map<String, dynamic>? _map(VerificationDocument? d) => d == null ? null : {
     'id': d.id, 'type': d.type, 'status': d.status,
     'numberMasked': d.numberMasked,
+    'fileUrl': d.fileUrl,
     'submittedAt': d.submittedAt?.toIso8601String(),
     'reviewedAt': d.reviewedAt?.toIso8601String(),
     'validUntil': d.validUntil?.toIso8601String(),

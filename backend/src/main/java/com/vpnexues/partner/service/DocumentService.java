@@ -44,9 +44,20 @@ public class DocumentService {
     public Map<String, Object> list() {
         String pid = current.partnerId();
         List<Map<String, Object>> docs = db.query(
-                "SELECT id, type, status, number_masked, source, valid_until, rejection_reason, submitted_at, reviewed_at, " +
+                "SELECT id, type, status, number_masked, source, file_url, s3_keys, valid_until, rejection_reason, submitted_at, reviewed_at, " +
                         "(valid_until IS NOT NULL AND valid_until < current_date + 30) AS expiring_soon " +
                         "FROM partner_documents WHERE partner_id = ? ORDER BY type", pid);
+        for (Map<String, Object> d : docs) {
+            Object fileUrl = d.get("fileUrl");
+            if ((fileUrl == null || String.valueOf(fileUrl).isBlank())) {
+                String key = firstKey(d.get("s3Keys"));
+                if (key != null) {
+                    d.put("fileUrl", storage.fileUrl(key));
+                }
+            }
+            // Do not expose internal storage keys to the client.
+            d.remove("s3Keys");
+        }
         long verified = docs.stream().filter(d -> "verified".equals(String.valueOf(d.get("status")))).count();
         Set<String> present = docs.stream().map(d -> String.valueOf(d.get("type"))).collect(Collectors.toSet());
         List<String> missing = REQUIRED_DOCS.stream().filter(t -> !present.contains(t)).toList();
@@ -80,6 +91,17 @@ public class DocumentService {
         return Json.map("ok", true);
     }
 
+    public record FileResource(byte[] bytes, String contentType) {}
+
+    public FileResource readFile(String key) {
+        String pid = current.partnerId();
+        String prefix = "partners/" + pid + "/documents/";
+        if (key == null || !key.startsWith(prefix)) {
+            throw ApiException.notFound("File");
+        }
+        return new FileResource(storage.read(key), storage.contentTypeForKey(key));
+    }
+
     public Map<String, Object> submit(String type, Dtos.SubmitDoc b) {
         validateType(type);
         if (b.s3Keys() == null || b.s3Keys().isEmpty() || b.s3Keys().size() > 2) {
@@ -87,7 +109,8 @@ public class DocumentService {
         }
         String pid = current.partnerId();
         String prefix = "partners/" + pid + "/documents/" + type + "/";
-        if (b.s3Keys().stream().anyMatch(k -> k == null || !k.startsWith(prefix))) {
+        if (b.s3Keys().stream().anyMatch(k -> k == null
+                || !(k.startsWith(prefix) || k.startsWith("https://res.cloudinary.com/") || k.startsWith("http://res.cloudinary.com/")))) {
             throw ApiException.badRequest("BAD_S3_KEY", "Upload the file with an upload URL first");
         }
         if (("aadhaar".equals(type) || "pan".equals(type)) && !Boolean.TRUE.equals(b.consent())) {
@@ -103,15 +126,16 @@ public class DocumentService {
         }
         String masked = b.number() == null || b.number().isBlank() ? null : mask(b.number());
         String keysLiteral = pgTextArray(b.s3Keys());
+        String fileUrl = resolveSubmittedFileUrl(b.fileUrl(), b.s3Keys());
         LocalDate valid = validUntil;
         return db.inTx(() -> {
             Map<String, Object> d = db.one(
-                    "INSERT INTO partner_documents (partner_id, type, status, number_masked, s3_keys, valid_until, submitted_at, rejection_reason) " +
-                            "VALUES (?, ?::document_type, 'in_review', ?, ?::text[], ?, now(), NULL) " +
+                    "INSERT INTO partner_documents (partner_id, type, status, number_masked, s3_keys, file_url, valid_until, submitted_at, rejection_reason) " +
+                            "VALUES (?, ?::document_type, 'in_review', ?, ?::text[], ?, ?, now(), NULL) " +
                             "ON CONFLICT (partner_id, type) DO UPDATE SET status = 'in_review', number_masked = EXCLUDED.number_masked, " +
-                            "s3_keys = EXCLUDED.s3_keys, valid_until = EXCLUDED.valid_until, submitted_at = now(), rejection_reason = NULL, reviewed_at = NULL " +
-                            "RETURNING id, type, status, number_masked, valid_until, submitted_at",
-                    pid, type, masked, keysLiteral, valid);
+                            "s3_keys = EXCLUDED.s3_keys, file_url = EXCLUDED.file_url, valid_until = EXCLUDED.valid_until, submitted_at = now(), rejection_reason = NULL, reviewed_at = NULL " +
+                            "RETURNING id, type, status, number_masked, file_url, valid_until, submitted_at",
+                    pid, type, masked, keysLiteral, fileUrl, valid);
             db.update("INSERT INTO document_events (document_id, status) VALUES (?, 'in_review')", d.get("id"));
             db.update("UPDATE partners SET kyc_status = 'in_review' WHERE id = ? AND kyc_status = 'not_started'", pid);
             return d;
@@ -150,5 +174,42 @@ public class DocumentService {
         return "{" + values.stream()
                 .map(v -> "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
                 .collect(Collectors.joining(",")) + "}";
+    }
+
+    private String resolveSubmittedFileUrl(String explicitFileUrl, List<String> keys) {
+        if (explicitFileUrl != null && !explicitFileUrl.isBlank()) {
+            String url = explicitFileUrl.trim();
+            if (url.startsWith("https://res.cloudinary.com/") || url.startsWith("http://res.cloudinary.com/")) {
+                return url;
+            }
+        }
+        String first = keys == null || keys.isEmpty() ? null : keys.get(0);
+        if (first == null) return null;
+        if (first.startsWith("https://res.cloudinary.com/") || first.startsWith("http://res.cloudinary.com/")) {
+            return first;
+        }
+        if (first.startsWith("partners/")) {
+            return storage.fileUrl(first);
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String firstKey(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) return String.valueOf(item);
+            }
+            return null;
+        }
+        if (raw instanceof Object[] arr) {
+            for (Object item : arr) {
+                if (item != null && !String.valueOf(item).isBlank()) return String.valueOf(item);
+            }
+            return null;
+        }
+        String s = String.valueOf(raw).trim();
+        return s.isEmpty() ? null : s;
     }
 }

@@ -49,7 +49,7 @@ public final class Dtos {
     // ---- Documents ----
     public record UploadUrlBody(@NotBlank String contentType, String side) {}
 
-    public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent) {}
+    public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent, String fileUrl) {}
 
     public record VehicleBody(@NotBlank String type, @NotBlank String registrationNumber,
                               String makeModel, Integer year, String colour, String fuel) {}

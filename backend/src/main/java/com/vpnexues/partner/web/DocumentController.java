@@ -32,6 +32,14 @@ public class DocumentController {
         return service.storeUpload(key, body);
     }
 
+    @GetMapping("/documents/file")
+    public ResponseEntity<byte[]> file(@RequestParam String key) {
+        DocumentService.FileResource file = service.readFile(key);
+        return ResponseEntity.ok()
+                .header("Content-Type", file.contentType())
+                .body(file.bytes());
+    }
+
     @PostMapping("/documents/{type}/submit")
     public ResponseEntity<Map<String, Object>> submit(@PathVariable String type, @Valid @RequestBody Dtos.SubmitDoc body) {
         return ResponseEntity.status(201).body(service.submit(type, body));

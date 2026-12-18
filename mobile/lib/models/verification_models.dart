@@ -7,6 +7,7 @@ class VerificationDocument {
     required this.status,
     this.id,
     this.numberMasked,
+    this.fileUrl,
     this.submittedAt,
     this.reviewedAt,
     this.validUntil,
@@ -19,6 +20,7 @@ class VerificationDocument {
   final String status;
   final String? id;
   final String? numberMasked;
+  final String? fileUrl;
   final DateTime? submittedAt;
   final DateTime? reviewedAt;
   final DateTime? validUntil;
@@ -77,6 +79,9 @@ class VerificationDocument {
       status: asString(json['status'], 'unknown').trim().toLowerCase(),
       id: _optionalString(json['id']),
       numberMasked: _optionalString(json['numberMasked']),
+      fileUrl: _optionalString(
+        json['fileUrl'] ?? json['file_url'] ?? json['url'],
+      ),
       submittedAt: _parseDate(json['submittedAt']),
       reviewedAt: _parseDate(json['reviewedAt']),
       validUntil: _parseDate(json['validUntil']),

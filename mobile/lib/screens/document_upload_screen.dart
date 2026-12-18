@@ -62,6 +62,33 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   bool get _needsConsent => widget.type == 'aadhaar' || widget.type == 'pan';
   bool get _canUseCamera => !kIsWeb;
 
+  String? get _existingFileUrl {
+    final raw = asString(widget.existing?['fileUrl']);
+    if (raw.isNotEmpty) return raw;
+    final alt = asString(widget.existing?['file_url']);
+    if (alt.isNotEmpty) return alt;
+    final url = asString(widget.existing?['url']);
+    return url.isEmpty ? null : url;
+  }
+
+  bool get _hasExistingUpload {
+    final status = asString(widget.existing?['status']);
+    return _existingFileUrl != null ||
+        (widget.existing != null && status.isNotEmpty && status != 'missing' && status != 'pending_upload');
+  }
+
+  String? get _resolvedExistingUrl {
+    final raw = _existingFileUrl;
+    if (raw == null) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return null;
+    if (uri.hasScheme) return uri.toString();
+    final base = widget.state.api.effectiveBaseUrl;
+    // raw may be like "/v1/documents/file?key=..." or "v1/..."
+    final normalized = raw.startsWith('/') ? raw : '/$raw';
+    return '$base$normalized';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -227,6 +254,86 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     if (picked != null && mounted) setState(() => _validUntil = picked);
   }
 
+  Future<void> _openPreview() async {
+    final bytes = _bytes;
+    final url = _resolvedExistingUrl;
+    if (bytes == null && url == null) return;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        backgroundColor: Colors.black,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: InteractiveViewer(
+                  minScale: 0.8,
+                  maxScale: 4,
+                  child: Center(
+                    child: bytes != null
+                        ? Image.memory(bytes, fit: BoxFit.contain)
+                        : Image.network(
+                            url!,
+                            fit: BoxFit.contain,
+                            headers: {
+                              if (widget.state.api.accessToken != null)
+                                'Authorization':
+                                    'Bearer ${widget.state.api.accessToken}',
+                            },
+                            errorBuilder: (_, __, ___) => const Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'Could not load the uploaded document.',
+                                style: TextStyle(color: Colors.white),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            loadingBuilder: (context, child, progress) {
+                              if (progress == null) return child;
+                              return const Center(
+                                child: CircularProgressIndicator(color: Colors.white),
+                              );
+                            },
+                          ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black54,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 16,
+                child: Text(
+                  docLabel(widget.type),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _submit() async {
     if (_busy) return;
     final bytes = _bytes;
@@ -290,7 +397,8 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   }
 
   String get _statusLabel => switch (_stage) {
-    DocumentUploadStage.notSelected => 'Not selected',
+    DocumentUploadStage.notSelected =>
+      _hasExistingUpload ? 'Uploaded' : 'Not selected',
     DocumentUploadStage.selected => 'Selected',
     DocumentUploadStage.uploading => 'Uploading',
     DocumentUploadStage.uploaded => 'Uploaded',
@@ -298,7 +406,8 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   };
 
   Color get _statusColor => switch (_stage) {
-    DocumentUploadStage.notSelected => C.muted,
+    DocumentUploadStage.notSelected =>
+      _hasExistingUpload ? C.green : C.muted,
     DocumentUploadStage.selected => const Color(0xFF2450A8),
     DocumentUploadStage.uploading => C.green,
     DocumentUploadStage.uploaded => C.green,
@@ -308,7 +417,10 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   @override
   Widget build(BuildContext context) {
     final existing = widget.existing;
-    final hasFile = _bytes != null;
+    final hasLocalFile = _bytes != null;
+    final existingUrl = _resolvedExistingUrl;
+    final hasUploadedImage = !hasLocalFile && existingUrl != null;
+    final hasAnyImage = hasLocalFile || hasUploadedImage;
     return DesignCanvas(
       child: Stack(
         children: [
@@ -317,7 +429,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
           DTxt(
             existing == null
                 ? 'Upload a clear photo of the original.'
-                : 'Status: ${statusLabel(asString(existing['status']))}. Upload again to replace it.',
+                : 'Status: ${statusLabel(asString(existing['status']))}.',
             x: 20,
             y: 104,
             w: 372,
@@ -332,67 +444,207 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             w: 372,
             h: 172,
             r: 22,
-            bg: hasFile ? const Color(0xFFEEF5DB) : const Color(0xFFF4F6EE),
+            bg: hasAnyImage ? const Color(0xFFF7FAF2) : const Color(0xFFF4F6EE),
             border: Border.all(
-              color: hasFile
+              color: hasAnyImage
                   ? const Color(0xFFDDEBC3)
                   : const Color(0xFFCFD8CB),
               width: 1.5,
             ),
-            onTap: _busy ? null : _chooseSource,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  hasFile ? LucideIcons.fileCheck2 : LucideIcons.upload,
-                  size: 30,
-                  color: hasFile ? C.green : C.muted,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _fileName ?? 'Choose photo',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: C.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hasFile
-                      ? 'Tap to change the photo'
-                      : 'JPG or PNG ? up to 10 MB',
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    color: C.muted,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _statusColor.withValues(alpha: .12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    _statusLabel,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: _statusColor,
+            onTap: _busy
+                ? null
+                : hasAnyImage
+                    ? _openPreview
+                    : _chooseSource,
+            child: hasAnyImage
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (hasLocalFile)
+                          Image.memory(_bytes!, fit: BoxFit.cover)
+                        else
+                          Image.network(
+                            existingUrl!,
+                            fit: BoxFit.cover,
+                            headers: {
+                              if (widget.state.api.accessToken != null)
+                                'Authorization':
+                                    'Bearer ${widget.state.api.accessToken}',
+                            },
+                            errorBuilder: (_, __, ___) => Container(
+                              color: const Color(0xFFF4F6EE),
+                              alignment: Alignment.center,
+                              child: const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(LucideIcons.fileImage, size: 30, color: C.muted),
+                                  SizedBox(height: 8),
+                                  Text(
+                                    'Document uploaded',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.ink,
+                                    ),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Tap to preview',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12,
+                                      color: C.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            loadingBuilder: (context, child, progress) {
+                              if (progress == null) return child;
+                              return const Center(
+                                child: CircularProgressIndicator(color: C.green),
+                              );
+                            },
+                          ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(12, 28, 12, 10),
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Color(0xAA000000)],
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.eye, size: 14, color: Colors.white),
+                                const SizedBox(width: 6),
+                                const Expanded(
+                                  child: Text(
+                                    'Tap to preview',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: .2),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _statusLabel,
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 10,
+                          right: 10,
+                          child: GestureDetector(
+                            onTap: _busy ? null : _chooseSource,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: C.line),
+                                boxShadow: sh(0, 4, .08),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(LucideIcons.refreshCw, size: 13, color: C.green),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Replace Photo',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.green,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(LucideIcons.upload, size: 30, color: C.muted),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Choose photo',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: C.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'JPG or PNG • up to 10 MB',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12,
+                          color: C.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _statusColor.withValues(alpha: .12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          _statusLabel,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _statusColor,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
           ),
           Field(
             y: 348,
