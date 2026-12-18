@@ -279,7 +279,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
-                  value: _blood.isEmpty ? '' : _blood,
+                  value: const ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].contains(_blood) ? _blood : '',
                   isExpanded: true,
                   icon: const Icon(LucideIcons.chevronDown, size: 15, color: C.muted),
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),

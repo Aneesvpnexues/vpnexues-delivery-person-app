@@ -12,8 +12,8 @@ const METHOD_COLS = `id, type, account_holder_name, account_last4, ifsc, bank_na
 const bankSchema = z.object({
   type: z.literal('bank_account'),
   accountHolderName: z.string().trim().min(2).max(80),
-  accountNumber: z.string().regex(/^\d{9,18}$/, 'Account number must be 9–18 digits'),
-  confirmAccountNumber: z.string(),
+  accountNumber: z.string().trim().regex(/^\d{9,18}$/, 'Account number must be 9–18 digits'),
+  confirmAccountNumber: z.string().trim(),
   ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid IFSC'),
   bankName: z.string().trim().max(80).optional(),
   branch: z.string().trim().max(120).optional(),
@@ -51,7 +51,7 @@ export default async function moneyRoutes(app: FastifyInstance) {
         ? one(
             `INSERT INTO payout_methods (partner_id, type, account_holder_name, account_number_enc, account_last4, ifsc, bank_name, branch, account_type, is_primary)
              VALUES ($1, 'bank_account', $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${METHOD_COLS}`,
-            [pid, b.accountHolderName, encrypt(b.accountNumber), b.accountNumber.slice(-4), b.ifsc, b.bankName ?? null, b.branch ?? null, b.accountType, b.makePrimary], db)
+            [pid, b.accountHolderName, encrypt(b.accountNumber), b.accountNumber.slice(-4), b.ifsc, b.bankName || null, b.branch || null, b.accountType, b.makePrimary], db)
         : one(
             `INSERT INTO payout_methods (partner_id, type, upi_vpa, is_primary) VALUES ($1, 'upi', $2, $3) RETURNING ${METHOD_COLS}`,
             [pid, b.upiVpa, b.makePrimary], db)

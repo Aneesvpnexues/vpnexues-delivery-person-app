@@ -57,7 +57,45 @@ const schema = z.object({
   INSTANT_PAYOUT_MIN_PAISE: z.coerce.number().int().default(10000),
 })
 
-const parsed = schema.safeParse(process.env)
+function resolveEnv(rawEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...rawEnv }
+
+  if (!env.DATABASE_URL && env.SUPABASE_DB_URL) {
+    try {
+      const normalized = env.SUPABASE_DB_URL.replace(/^jdbc:/i, '')
+      const url = new URL(normalized)
+      if (env.SUPABASE_DB_USER && !url.username) url.username = env.SUPABASE_DB_USER
+      if (env.SUPABASE_DB_PASSWORD && !url.password) url.password = env.SUPABASE_DB_PASSWORD
+      const sslMode = url.searchParams.get('sslmode')
+      if (
+        !env.DB_SSL &&
+        !env.DB_SSL_CA &&
+        (url.hostname.endsWith('.supabase.co') ||
+          url.hostname.endsWith('.supabase.com') ||
+          sslMode === 'require')
+      ) {
+        env.DB_SSL = 'no-verify'
+      }
+      if (env.DB_SSL === 'no-verify' && sslMode) {
+        url.searchParams.delete('sslmode')
+      }
+      env.DATABASE_URL = url.toString()
+    } catch {
+      // Let zod schema report any invalid URL if DATABASE_URL was needed.
+    }
+  }
+
+  if (!env.JWT_SECRET && env.APP_JWT_SECRET && env.APP_JWT_SECRET.length >= 32) {
+    env.JWT_SECRET = env.APP_JWT_SECRET
+  }
+  if (!env.CORS_ORIGINS && env.APP_CORS_ORIGINS) {
+    env.CORS_ORIGINS = env.APP_CORS_ORIGINS
+  }
+
+  return env
+}
+
+const parsed = schema.safeParse(resolveEnv(process.env))
 if (!parsed.success) {
   console.error('Invalid environment configuration:\n' + parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n'))
   process.exit(1)
