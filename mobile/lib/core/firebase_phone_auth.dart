@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
@@ -21,6 +22,202 @@ class FirebasePhoneOtpResult {
 
   bool get idTokenAvailable => idToken.isNotEmpty;
   bool get isComplete => currentUserAvailable && idTokenAvailable;
+}
+
+/// Legacy OTP send result and service retained for the original onboarding
+/// screens (signup/login -> OTP -> password -> document upload).
+class FirebasePhoneSendResult {
+  const FirebasePhoneSendResult({
+    required this.verificationId,
+    this.resendToken,
+  });
+
+  final String verificationId;
+  final int? resendToken;
+}
+
+class FirebasePhoneOtpSendException implements Exception {
+  const FirebasePhoneOtpSendException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class LegacyPhoneOtpService {
+  LegacyPhoneOtpService({FirebaseAuth? auth}) : _authOverride = auth;
+
+  final FirebaseAuth? _authOverride;
+  bool _autoSignInStarted = false;
+  int _requestGeneration = 0;
+  ConfirmationResult? _webConfirmation;
+
+  FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
+
+  bool get isSignedIn =>
+      _authOverride?.currentUser != null ||
+      (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
+
+  Future<void> _ensureFirebaseReady() async {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  }
+
+  Future<FirebasePhoneSendResult> sendCode({
+    required String phoneNumber,
+    int? resendToken,
+    void Function(FirebasePhoneOtpResult result)? onAutoVerified,
+  }) async {
+    await _ensureFirebaseReady();
+    final requestGeneration = ++_requestGeneration;
+    _autoSignInStarted = false;
+    final completer = Completer<FirebasePhoneSendResult>();
+
+    if (kIsWeb) {
+      try {
+        final confirmation = await _auth.signInWithPhoneNumber(
+          normalizeFirebasePhoneNumber(phoneNumber),
+        );
+        if (requestGeneration == _requestGeneration) {
+          _webConfirmation = confirmation;
+          completer.complete(
+            FirebasePhoneSendResult(
+              verificationId: confirmation.verificationId,
+              resendToken: resendToken,
+            ),
+          );
+        }
+      } catch (error) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            FirebasePhoneOtpSendException(firebasePhoneOtpMessage(error)),
+          );
+        }
+      }
+      return completer.future;
+    }
+
+    await _auth.verifyPhoneNumber(
+      phoneNumber: normalizeFirebasePhoneNumber(phoneNumber),
+      timeout: const Duration(seconds: 60),
+      forceResendingToken: resendToken,
+      verificationCompleted: (credential) {
+        if (_autoSignInStarted) return;
+        _autoSignInStarted = true;
+        unawaited(() async {
+          try {
+            final result = await _completeSignIn(credential);
+            if (requestGeneration != _requestGeneration) return;
+            onAutoVerified?.call(result);
+          } catch (_) {
+            // Manual code entry remains available.
+          }
+        }());
+      },
+      verificationFailed: (error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      },
+      codeSent: (verificationId, token) {
+        if (!completer.isCompleted) {
+          completer.complete(
+            FirebasePhoneSendResult(
+              verificationId: verificationId,
+              resendToken: token,
+            ),
+          );
+        }
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        if (!completer.isCompleted) {
+          completer.complete(
+            FirebasePhoneSendResult(
+              verificationId: verificationId,
+              resendToken: resendToken,
+            ),
+          );
+        }
+      },
+    );
+
+    return completer.future;
+  }
+
+  Future<FirebasePhoneOtpResult> verifyCode(
+    String verificationId,
+    String smsCode,
+  ) async {
+    await _ensureFirebaseReady();
+    final vid = verificationId.trim();
+    final code = smsCode.trim();
+    if (vid.isEmpty) {
+      throw StateError(
+        'Verification session expired. Please request a new code.',
+      );
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      throw ArgumentError('Enter the 6-digit verification code.');
+    }
+    if (kIsWeb) {
+      final confirmation = _webConfirmation;
+      if (confirmation == null || confirmation.verificationId != vid) {
+        throw FirebaseAuthException(
+          code: 'missing-verification-id',
+          message: 'Request a new verification code.',
+        );
+      }
+      final userCredential = await confirmation.confirm(code);
+      final user = _auth.currentUser ?? userCredential.user;
+      final idToken = await user?.getIdToken(false);
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'id-token-unavailable',
+          message: 'Firebase did not return a usable ID token.',
+        );
+      }
+      _webConfirmation = null;
+      return FirebasePhoneOtpResult(
+        currentUserAvailable: true,
+        idToken: idToken,
+      );
+    }
+    final credential = PhoneAuthProvider.credential(
+      verificationId: vid,
+      smsCode: code,
+    );
+    return _completeSignIn(credential);
+  }
+
+  Future<FirebasePhoneOtpResult> _completeSignIn(
+    PhoneAuthCredential credential,
+  ) async {
+    final userCredential = await _auth.signInWithCredential(credential);
+    final user = _auth.currentUser ?? userCredential.user;
+    if (user == null) {
+      throw FirebaseAuthException(
+        code: 'user-not-found',
+        message: 'Firebase sign-in did not return a user.',
+      );
+    }
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'id-token-unavailable',
+        message: 'Firebase did not return an ID token.',
+      );
+    }
+    return FirebasePhoneOtpResult(
+      currentUserAvailable: true,
+      idToken: idToken,
+    );
+  }
+
+  Future<void> signOut() async {
+    _requestGeneration++;
+    _webConfirmation = null;
+    await _auth.signOut();
+  }
 }
 
 /// Testable boundary around Firebase Phone Authentication.
@@ -207,21 +404,54 @@ class FirebasePhoneOtpService implements PhoneOtpService {
 /// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
 /// leaving already-prefixed numbers unchanged.
 String normalizeFirebasePhoneNumber(String input) {
-  final raw = input.trim();
-  final digits = raw.replaceAll(RegExp(r'\D'), '');
-  if (raw.startsWith('+')) return '+$digits';
-  if (digits.startsWith('00')) return '+${digits.substring(2)}';
-  if (digits.length == 10) return '+91$digits';
-  if (digits.length == 12 && digits.startsWith('91')) return '+$digits';
-  return '+$digits';
+  var raw = input.trim().replaceAll(RegExp(r'[\s\-().]'), '');
+  if (raw.isEmpty) {
+    throw const FormatException('Enter a valid international mobile number.');
+  }
+  if (raw.startsWith('00')) raw = '+${raw.substring(2)}';
+  if (raw.startsWith('+')) {
+    raw = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
+  } else {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    raw = digits.length == 10 ? '+91$digits' : '+$digits';
+  }
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(raw)) {
+    throw const FormatException('Enter a valid international mobile number.');
+  }
+  return raw;
 }
 
 /// Maps Firebase Auth error codes to safe, user-facing messages.
 /// Raw Firebase messages and credentials are never logged or displayed.
-String firebasePhoneOtpMessage(Object error, {bool? isWeb}) {
+String firebasePhoneOtpMessage(
+  Object error, {
+  bool? isWeb,
+  String? packageName,
+  String? firebaseProjectId,
+}) {
   final web = isWeb ?? kIsWeb;
-  if (error is FirebaseAuthException) {
-    final diagnostic = (error.message ?? '').toLowerCase();
+  if (error is FirebasePhoneOtpSendException) return error.message;
+  if (error is FormatException ||
+      error is ArgumentError ||
+      error is StateError) {
+    final msg = error
+        .toString()
+        .replaceFirst('FormatException: ', '')
+        .replaceFirst('Bad state: ', '')
+        .replaceFirst('Invalid argument(s): ', '')
+        .trim();
+    if (msg.split(RegExp(r'\s+')).length >= 3 &&
+        RegExp(r'[A-Za-z]').hasMatch(msg)) {
+      return msg;
+    }
+    return 'Phone verification failed. Please try again.';
+  }
+  if (error is! FirebaseAuthException) {
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    if (raw.split(RegExp(r'\s+')).length >= 3) return raw;
+    return 'Phone verification failed. Please try again.';
+  }
+  final diagnostic = (error.message ?? '').toLowerCase();
     if (!web &&
         (diagnostic.contains('18002') ||
             diagnostic.contains('playintegrity') ||
@@ -294,7 +524,6 @@ String firebasePhoneOtpMessage(Object error, {bool? isWeb}) {
       case 'id-token-unavailable':
         return 'Firebase verification did not return a usable token. Try again.';
     }
-  }
   return 'Firebase phone verification failed. Please try again.';
 }
 

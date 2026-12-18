@@ -665,6 +665,92 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Legacy onboarding compatibility (origin/anjith auth screens).
+  // The current backend is Firebase-OTP only, so Firebase login/signup route
+  // through the hardened token-exchange methods above while legacy password
+  // endpoints remain available for older deployments.
+  // ---------------------------------------------------------------------------
+  Future<void> login(String phone, String password) async {
+    final res = await api.post(
+      '/v1/auth/login',
+      body: {'phone': phone, 'password': password},
+    );
+    await api.setTokens(Map<String, dynamic>.from(res as Map));
+    await Future.wait([api.saveLoginPhone(phone), loadMe()]);
+    offline = false;
+    _notify();
+  }
+
+  Future<void> firebaseLogin({
+    required String idToken,
+    required String phone,
+  }) async {
+    await loginWithFirebaseIdToken(idToken);
+    await api.saveLoginPhone(phone);
+  }
+
+  Future<void> firebaseSignup({required String idToken}) async {
+    final draft = signupDraft;
+    final cityId = int.tryParse(draft['cityId']?.toString() ?? '');
+    final cityName = asString(draft['cityName']).trim();
+    if (cityId == null && cityName.isEmpty) {
+      throw Exception('Please select a city.');
+    }
+    final phone =
+        draft['phoneE164']?.toString() ??
+        '${draft['countryCode'] ?? ''}${draft['phone'] ?? ''}';
+    if (!phone.startsWith('+')) {
+      throw Exception(
+        'The signup phone number is not in international format.',
+      );
+    }
+    final fullName = asString(draft['fullName']).trim();
+    final vehicleType = asString(draft['vehicleType']).trim();
+    if (fullName.length < 2) throw Exception('Enter your full name.');
+    if (vehicleType.isEmpty) throw Exception('Select a vehicle type.');
+    if (draft['acceptedTerms'] != true) {
+      throw Exception('Please accept the partner terms to continue.');
+    }
+    await signupWithFirebaseIdToken(
+      idToken,
+      fullName: fullName,
+      cityId: cityId,
+      vehicleType: vehicleType,
+      referralCode: draft['referralCode']?.toString().trim(),
+    );
+  }
+
+  Future<void> setPassword(String password) async {
+    await api.post('/v1/auth/password', body: {'password': password});
+  }
+
+  Future<Map<String, dynamic>> resetStart(String phone) async {
+    final res = await api.post(
+      '/v1/auth/password/reset/start',
+      body: {'phone': phone},
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  Future<void> resetVerify(String phone, String code, String password) async {
+    await api.post(
+      '/v1/auth/password/reset/verify',
+      body: {'phone': phone, 'code': code, 'password': password},
+    );
+  }
+
+  Future<void> firebasePasswordReset({
+    required String idToken,
+    required String phone,
+    required String password,
+  }) async {
+    await api.post(
+      '/v1/auth/password/reset/firebase',
+      body: {'idToken': idToken, 'phone': phone, 'password': password},
+    );
+  }
+
   Future<void> toggleOnline(bool value) async {
     final res = await api.put('/v1/me/online', body: {'online': value});
     partner?['isOnline'] = res is Map ? res['online'] : value;

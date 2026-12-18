@@ -56,7 +56,7 @@ class Validators {
   }
 
   static String? accountNumber(String v) {
-    if (!RegExp(r'^\d{9,18}$').hasMatch(v)) return 'Account number must be 9–18 digits';
+    if (v.length < 9 || v.length > 18) return 'Account number must be 9–18 digits';
     if (RegExp(r'^(\d)\1+$').hasMatch(v)) return 'Enter a real account number';
     return null;
   }
