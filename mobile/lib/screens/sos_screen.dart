@@ -274,7 +274,12 @@ Future<void> _sendHapticPattern() async {
       '/v1/sos',
       body: {
         'kind': kind,
-        ...?(details == null ? null : {'details': details}),
+        // Central backend reads `type`/`note`; partner backend reads
+        // `kind`/`details`. Send both for cross-backend compatibility.
+        'type': kind,
+        ...?(details == null
+            ? null
+            : {'details': details, 'note': details}),
       },
     );
 
@@ -392,6 +397,7 @@ Future<void> _sendHapticPattern() async {
     return Scaffold(
       backgroundColor: C.bg,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           SingleChildScrollView(
             physics: const ClampingScrollPhysics(),
@@ -927,8 +933,6 @@ AnimatedBuilder(
                                             children: [
                                               Text(
                                                 '${asString(_contacts[i]['name'])} · ${asString(_contacts[i]['relationship'])}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                   fontFamily: 'Inter',
                                                   fontSize: 13.5,

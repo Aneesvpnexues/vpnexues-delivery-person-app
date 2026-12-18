@@ -34,7 +34,8 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   @override
   void initState() {
     super.initState();
-    _name.text = widget.state.name;
+    final name = widget.state.name.trim();
+    _name.text = name.toLowerCase() == 'partner' ? '' : name;
     for (final c in [_acc, _acc2, _ifsc, _upi]) {
       c.addListener(() => setState(() {}));
     }
@@ -54,6 +55,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
+    if (_busy) return;
+    if (_name.text.trim().toLowerCase() == 'partner') {
+      return _fail('Enter the account holder name as shown on your bank account');
+    }
     final nameErr = Validators.name(_name.text, what: 'the account holder’s name');
     if (nameErr != null) return _fail(nameErr);
     final accErr = Validators.accountNumber(_acc.text);

@@ -294,7 +294,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '₹${_balanceRupees.toStringAsFixed(2)}',
+            '₹${(widget.availableBalancePaise / 100).toStringAsFixed(2)}',
             textAlign: TextAlign.left,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

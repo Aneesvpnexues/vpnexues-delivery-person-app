@@ -339,7 +339,13 @@ class ApiClient {
       );
     }
 
-    if (res.statusCode == 401 &&
+    // 401 is the standard auth challenge. Some deployments (including the
+    // central backend behind /api) return 403 for unauthenticated requests,
+    // which would otherwise strand the app on an expired/foreign token.
+    // Refresh once; a real 403 (e.g. role/permission) will still be returned
+    // after the retried request.
+    final isAuthChallenge = res.statusCode == 401 || res.statusCode == 403;
+    if (isAuthChallenge &&
         retry &&
         auth &&
         refreshToken != null &&

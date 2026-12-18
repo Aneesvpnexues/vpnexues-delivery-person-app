@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,11 +22,13 @@ void main() {
 
   late List<String> haptics;
   var sosRequests = 0;
+  final incidentRequests = <http.Request>[];
 
   Future<void> pumpScreen(WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     sosRequests = 0;
+    incidentRequests.clear();
     final state = AppState(
       ApiClient(
         prefs,
@@ -34,6 +38,7 @@ void main() {
           }
           if (request.url.path.endsWith('/v1/sos')) {
             sosRequests++;
+            incidentRequests.add(request);
             return http.Response(
               '{"error":{"code":"TEST_FAILURE","message":"offline"}}',
               500,
@@ -193,5 +198,27 @@ void main() {
     await second.up();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Hold 3 seconds'), findsOneWidget);
+  });
+
+  testWidgets('incident report uses the backend SOS request contract', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+
+    final report = find.text('SEND REPORT');
+    await tester.ensureVisible(report);
+    await tester.tap(report);
+    await tester.pump();
+
+    expect(sosRequests, 1);
+    expect(incidentRequests.single.method, 'POST');
+    expect(incidentRequests.single.url.path, '/api/v1/sos');
+    expect(incidentRequests.single.headers['content-type'], 'application/json');
+    expect(jsonDecode(incidentRequests.single.body), {
+      'kind': 'road_accident',
+      'type': 'road_accident',
+      'details': 'Road accident',
+      'note': 'Road accident',
+    });
   });
 }

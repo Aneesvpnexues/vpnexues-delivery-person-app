@@ -126,23 +126,34 @@ class PhoneOtpService {
 }
 
 String normalizeFirebasePhoneNumber(String input) {
-  var raw = input.trim().replaceAll(RegExp(r'[\s\-().]'), '');
-  if (raw.isEmpty) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('Enter a mobile number.');
+  }
+
+  // Reject malformed input instead of silently stripping letters/symbols.
+  final compact = trimmed.replaceAll(RegExp(r'[\s()\-]'), '');
+  final hasPlus = compact.startsWith('+');
+  final hasIntlPrefix = compact.startsWith('00');
+  final body = hasPlus
+      ? compact.substring(1)
+      : hasIntlPrefix
+          ? compact.substring(2)
+          : compact;
+  if (body.isEmpty || !RegExp(r'^\d+$').hasMatch(body)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  if (raw.startsWith('00')) raw = '+${raw.substring(2)}';
-  if (raw.startsWith('+')) {
-    raw = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
-  } else {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    // Bare 10-digit numbers are Indian national numbers. Other bare numbers
-    // are assumed to already include a country calling code.
-    raw = digits.length == 10 ? '+91$digits' : '+$digits';
+
+  // Preserve explicit country code/selection; never guess a country (e.g. +91).
+  if (!hasPlus && !hasIntlPrefix) {
+    throw const FormatException('Phone number must include the selected country calling code.');
   }
-  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(raw)) {
+
+  final phone = '+$body';
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  return raw;
+  return phone;
 }
 
 String firebasePhoneOtpMessage(Object error, {String? packageName, String? firebaseProjectId}) {
@@ -153,10 +164,16 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
         .replaceFirst('Bad state: ', '')
         .replaceFirst('Invalid argument(s): ', '')
         .trim();
-    // Messages produced by this app's own OTP validation are already
-    // user-facing sentences. Anything else (short internal codes/state
-    // messages) is treated as an unexpected verification failure.
-    if (msg.split(RegExp(r'\s+')).length >= 3 && RegExp(r'[A-Za-z]').hasMatch(msg)) {
+    if (msg.isEmpty) return 'Phone verification failed. Please try again.';
+    // Preserve specific actionable messages; otherwise return a safe generic failure.
+    final lower = msg.toLowerCase();
+    if (lower.contains('phone number') ||
+        lower.contains('country calling code') ||
+        lower.contains('verification code') ||
+        lower.contains('expired') ||
+        lower.contains('session') ||
+        lower.contains('not enabled') ||
+        lower.contains('firebase')) {
       return msg;
     }
     return 'Phone verification failed. Please try again.';
@@ -176,6 +193,7 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
       case 'quota-exceeded':
         return 'Firebase SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
+        return 'The verification code is invalid or expired. Please try again.';
       case 'invalid-verification-id':
       case 'session-expired':
       case 'code-expired':

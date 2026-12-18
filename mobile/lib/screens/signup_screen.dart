@@ -259,11 +259,19 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Future<void> _sendOtp() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) setState(() => _submittedOnce = true);
 
     final name = _name.text.trim();
-    var phoneNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    final rawMobile = _mobile.text.trim();
+    final compactMobile = rawMobile.replaceAll(RegExp(r'[\s()\-]'), '');
+    if (compactMobile.isEmpty || !RegExp(r'^\d+$').hasMatch(compactMobile)) {
+      HapticFeedback.lightImpact();
+      showToast(context, 'Enter a valid international mobile number');
+      return;
+    }
+    var phoneNumber = compactMobile;
     // Most country calling codes expect the national trunk prefix to be omitted
     // when constructing an E.164 number (for example, +94 77..., not +94 077...).
     if (phoneNumber.startsWith('0')) {

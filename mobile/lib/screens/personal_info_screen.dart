@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/api_client.dart';
 import '../core/validators.dart';
 import '../core/format.dart';
+import '../core/personal_phone.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
@@ -105,23 +106,16 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     return name;
   }
 
-  static String _maskedPhone(String raw) {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return 'Not added';
-    var local = digits;
-    if (local.length == 12 && local.startsWith('91')) local = local.substring(2);
-    if (local.length == 11 && local.startsWith('0')) local = local.substring(1);
-    if (local.length == 10) return '+91 ${local.substring(0, 5)} ${local.substring(5)}';
-    if (digits.length > 4) return '+${digits.substring(0, digits.length - 5)} ••••• ${digits.substring(digits.length - 5)}';
-    return raw.trim().isEmpty ? 'Not added' : raw.trim();
-  }
-
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final rawPhone = asString(me['phone']);
-    final masked = _maskedPhone(rawPhone);
-    final phoneVerified = asBool(me['phoneVerified']) || asBool(me['isPhoneVerified']) || asBool(me['mobileVerified']);
+    // Older profile responses can omit `phone`; retain the verified number
+    // entered at sign-in so Personal Info never appears blank in that case.
+    final rawPhone = asString(me['phone']).trim().isNotEmpty
+        ? asString(me['phone'])
+        : (widget.state.api.getLoginPhone() ?? '');
+    final masked = displayPersonalPhone(rawPhone);
+    final phoneVerified = rawPhone.trim().isEmpty ? null : personalPhoneVerification(me);
     final displayName = _displayName(asString(me['fullName']), rawPhone);
 
     return DesignCanvas(
@@ -156,10 +150,10 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             r: 19,
             bg: C.green,
             border: Border.all(color: Colors.white, width: 3),
-            onTap: () => showToast(context, 'Profile photos are taken from your verified selfie'),
+            onTap: () => showToast(context, 'Profile photos are provided during identity verification'),
             child: const Icon(LucideIcons.camera, size: 16, color: Colors.white),
           ),
-          const DTxt('Photo must match your verified selfie',
+          const DTxt('Photo must match your identity selfie',
               x: 20, y: 207, w: 372, s: 12, lh: 16.8, c: C.muted, align: TextAlign.center),
 
           const DTxt('Full name', x: 20, y: 238, s: 13, wt: FontWeight.w600, lh: 18.2),
@@ -188,7 +182,8 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                       ),
                     ),
                   ),
-                  Pill(w: 120, label: 'As on Aadhaar', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
+                  if (displayName != 'Not added' && asBool(me['aadhaarNameVerified']))
+                    Pill(w: 120, label: 'As on Aadhaar', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
                 ],
               ),
             ),
@@ -219,12 +214,12 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                     ),
                   ),
                   Text(
-                    phoneVerified ? 'Verified' : 'Not verified',
+                    phoneVerified == true ? 'Verified' : phoneVerified == false ? 'Not verified' : 'Status unavailable',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: phoneVerified ? C.accent : C.muted,
+                      color: phoneVerified == true ? C.accent : C.muted,
                     ),
                   ),
                 ],
