@@ -123,8 +123,12 @@ class _OtpScreenState extends State<OtpScreen> {
         text: digits,
         selection: TextSelection.collapsed(offset: digits.length),
       );
+      return;
     }
     setState(() => _errorText = null);
+    if (digits.length == _otpLength && !_busy) {
+      _verify();
+    }
   }
 
   Future<void> _verify() async {
