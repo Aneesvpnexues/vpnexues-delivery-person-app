@@ -121,7 +121,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     try {
       final file = await _picker.pickImage(
         source: source,
-        preferredCameraDevice: CameraDevice.rear,
+        preferredCameraDevice: widget.type == 'selfie'
+            ? CameraDevice.front
+            : CameraDevice.rear,
         maxWidth: 2200,
         imageQuality: 85,
       );
@@ -203,19 +205,18 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     );
   }
 
-  Future<void> _deleteDocument() async {
-    if (_busy) return;
-    if (!widget.state.api.isLocalSession) {
-      showToast(
-        context,
-        'Document removal is unavailable from the server. Contact support.',
-      );
+  Future<void> _removeLocalDocument() async {
+    if (_busy ||
+        !widget.state.api.isLocalSession ||
+        widget.state.getLocalDocument(widget.type) == null) {
       return;
     }
+    final session = widget.state.sessionRevision;
+    setState(() => _busy = true);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Remove document?'),
+        title: const Text('Remove local selection?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -228,10 +229,33 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (confirmed != true ||
+        session != widget.state.sessionRevision ||
+        !widget.state.api.isLocalSession) {
+      return;
+    }
     widget.state.clearLocalDocument(widget.type);
-    widget.state.documentPreviews.remove(widget.type);
     Navigator.of(context).pop(true);
+  }
+
+  Future<void> _explainRemoval() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Document removal unavailable'),
+        content: const Text(
+          'Submitted documents cannot be removed in the app. Contact support for help.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _save() async {
@@ -286,8 +310,10 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final existing =
-        widget.state.getLocalDocument(widget.type) ?? widget.existing;
+    final local = widget.state.api.isLocalSession
+        ? widget.state.getLocalDocument(widget.type)
+        : null;
+    final existing = local ?? widget.existing;
     final hasImage = _bytes != null && _bytes!.isNotEmpty;
     final preview = _bytes ?? widget.state.documentPreviews[widget.type];
     final hasPreview = preview != null && preview.isNotEmpty;
@@ -421,12 +447,19 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                       ),
                     ),
                   ),
-                  if (existing != null) ...[
+                  if (local != null) ...[
                     const SizedBox(width: 8),
                     IconButton(
-                      tooltip: 'Delete document',
-                      onPressed: _busy ? null : _deleteDocument,
+                      tooltip: 'Remove local selection',
+                      onPressed: _busy ? null : _removeLocalDocument,
                       icon: const Icon(LucideIcons.trash2, color: C.danger),
+                    ),
+                  ] else if (existing != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'About document removal',
+                      onPressed: _busy ? null : _explainRemoval,
+                      icon: const Icon(LucideIcons.info, color: C.muted),
                     ),
                   ] else if (hasImage) ...[
                     const SizedBox(width: 8),

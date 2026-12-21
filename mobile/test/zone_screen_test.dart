@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vpnexues_partner/core/api_client.dart';
 import 'package:vpnexues_partner/screens/zone_screen.dart';
@@ -60,6 +61,37 @@ http.Response jsonListResponse(int status, List<dynamic> body) => http.Response(
 );
 
 void main() {
+  testWidgets('zone location control reports missing hub coordinates without refetching', (tester) async {
+    var reads = 0;
+    final state = await buildState(MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/v1/me/zone');
+      reads++;
+      return jsonResponse(200, zonePayload());
+    }));
+    await pumpZone(tester, state);
+    await tester.tap(find.byIcon(LucideIcons.locateFixed));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(find.text('Hub location is unavailable.'), findsOneWidget);
+    expect(find.text('Colombo Central'), findsOneWidget);
+    expect(find.text('5 km'), findsNWidgets(2));
+  });
+
+  testWidgets('zone has one back and one location control at different sizes', (tester) async {
+    final state = await buildState(MockClient((_) async => jsonResponse(200, zonePayload())));
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    for (final size in [const Size(320, 640), const Size(412, 915)]) {
+      tester.view.physicalSize = size;
+      await pumpZone(tester, state);
+      expect(find.byIcon(LucideIcons.arrowLeft), findsOneWidget);
+      expect(find.byIcon(LucideIcons.locateFixed), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('a forbidden zone request is distinct from an unassigned hub', (
     tester,
   ) async {

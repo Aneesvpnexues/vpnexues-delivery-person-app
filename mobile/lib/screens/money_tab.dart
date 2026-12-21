@@ -25,7 +25,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
-  bool _loadingInFlight = false;
+  final Set<String> _loadingRanges = {};
   Timer? _poll;
 
   static const _periods = [
@@ -67,13 +67,13 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   Future<void> _load() async {
-    if (_loadingInFlight) return;
-    _loadingInFlight = true;
+    final range = _range;
+    if (!_loadingRanges.add(range)) return;
     try {
-      await widget.state.refreshEarnings(range: _range);
-      if (mounted) setState(() => _loading = false);
+      await widget.state.refreshEarnings(range: range);
     } finally {
-      _loadingInFlight = false;
+      _loadingRanges.remove(range);
+      if (mounted && range == _range) setState(() => _loading = false);
     }
   }
 
@@ -180,7 +180,11 @@ class _MoneyTabState extends State<MoneyTab> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
-                  setState(() => _range = _periods[i].$2);
+                  setState(() {
+                    _range = _periods[i].$2;
+                    _loading = _loadingRanges.contains(_range) ||
+                        widget.state.earningsFor(_range) == null;
+                  });
                   _load();
                 },
                 child: Center(

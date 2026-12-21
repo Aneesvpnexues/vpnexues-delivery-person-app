@@ -36,6 +36,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
   Map<String, dynamic>? _vehicle;
   Map<String, dynamic>? _docs;
   bool _loading = true;
+  bool _documentsFailed = false;
   bool _edit = false;
   bool _saving = false;
   int _loadGeneration = 0;
@@ -61,28 +62,42 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final generation = ++_loadGeneration;
-    try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/vehicle'),
-        widget.state.api.get('/v1/documents'),
-      ]);
-      if (!mounted || generation != _loadGeneration) return;
-      setState(() {
-        _vehicle = res[0] is Map
-            ? Map<String, dynamic>.from(res[0] as Map)
-            : null;
-        _docs = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted || generation != _loadGeneration) return;
-      setState(() => _loading = false);
-      showToast(
-        context,
-        e is ApiException ? e.message : 'Could not load your vehicle',
-      );
+    bool current() => mounted && generation == _loadGeneration;
+    Future<void> vehicle() async {
+      try {
+        final result = await widget.state.api.get('/v1/vehicle');
+        if (current()) {
+          setState(() {
+            _vehicle = result is Map ? Map<String, dynamic>.from(result) : null;
+          });
+        }
+      } catch (e) {
+        if (mounted && generation == _loadGeneration) {
+          showToast(context,
+              e is ApiException ? e.message : 'Could not load your vehicle');
+        }
+      }
     }
+    Future<void> documents() async {
+      try {
+        final result = await widget.state.loadDocumentStatus();
+        if (current()) {
+          setState(() {
+            _docs = {
+              'documents': result.documents,
+              'missing': result.missing,
+            };
+            _documentsFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _documentsFailed = true);
+      }
+    }
+    await Future.wait([vehicle(), documents()]);
+    if (current()) setState(() => _loading = false);
   }
 
   Map<String, dynamic>? _doc(String type) {
@@ -366,7 +381,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            DocsScreen.subFor(
+                            _documentsFailed ? 'Status unavailable' : DocsScreen.subFor(
                               _doc(
                                 ['vehicle_rc', 'vehicle_insurance', 'pucc'][i],
                               ),
@@ -390,8 +405,8 @@ class _VehicleScreenState extends State<VehicleScreen> {
           ],
           Btn(
             y: 782,
-            label: insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
-            onTap: () => _upload('vehicle_insurance'),
+            label: _documentsFailed ? 'RETRY DOCUMENT STATUS' : insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
+            onTap: _documentsFailed ? _load : () => _upload('vehicle_insurance'),
           ),
           DTxt(
             v == null ? 'Add vehicle details' : 'Edit vehicle details',
@@ -531,6 +546,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
   );
 
   Widget _pill(Map<String, dynamic>? d) {
+    if (_documentsFailed) return Pill(label: 'Unavailable', bg: pillWarn.bg, fg: pillWarn.fg);
     final p = DocsScreen.pillFor(d);
     return Pill(label: p.$1, bg: p.$2, fg: p.$3, dot: p.$3);
   }

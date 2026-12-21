@@ -44,7 +44,7 @@ class _HomeTabState extends State<HomeTab> {
     _load();
     // Keep the bell badge, active orders, and today's earnings fresh.
     _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      if (widget.state.loggedIn) {
         widget.state.refreshUnread();
         _load();
       }
@@ -82,7 +82,7 @@ class _HomeTabState extends State<HomeTab> {
     if (_loadingInFlight) return;
     _loadingInFlight = true;
     try {
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      if (widget.state.loggedIn) {
         try {
           final results = await Future.wait<dynamic>([
             widget.state.refreshEarnings(range: 'today'),
@@ -123,7 +123,7 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _toggleOnline(bool value) async {
     try {
-      if (value) {
+      if (value && !widget.state.api.isLocalSession) {
         final ok = await _ensureLocationReady();
         if (!ok) return;
       }

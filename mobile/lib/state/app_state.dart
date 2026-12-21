@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
 import '../core/delivery_order_listener.dart';
+import '../core/document_status.dart';
 import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
@@ -17,6 +18,70 @@ class AppState extends ChangeNotifier {
   }
 
   final ApiClient api;
+  Future<DocumentStatus>? _documentStatusRequest;
+  int _documentRevision = 0;
+
+  Future<DocumentStatus> loadDocumentStatus() {
+    final existing = _documentStatusRequest;
+    if (existing != null) return existing;
+    final epoch = _sessionEpoch;
+    final revision = _documentRevision;
+    late final Future<DocumentStatus> request;
+    request =
+        (() async {
+          dynamic response;
+          try {
+            response = await api.get('/v1/documents');
+          } on ApiException catch (e) {
+            final category = e.code == 'TIMEOUT'
+                ? 'timeout'
+                : e.status == 0
+                ? 'network'
+                : 'http';
+            debugPrint(
+              'Document status GET failed: status=${e.status} category=$category exception=ApiException',
+            );
+            rethrow;
+          }
+          if (epoch != _sessionEpoch) {
+            throw ApiException(
+              0,
+              'SESSION_CHANGED',
+              'Your session changed. Sign in again.',
+            );
+          }
+          if (revision != _documentRevision) {
+            throw ApiException(
+              0,
+              'DOCUMENTS_CHANGED',
+              'Refresh document status.',
+            );
+          }
+          try {
+            return DocumentStatus.parse(response);
+          } on FormatException {
+            // Log only contract field types. Never log response values or records.
+            final shape = response is Map
+                ? 'map documentsList=${response['documents'] is List} missingList=${response['missing'] is List} '
+                      'verifiedCountPresent=${response.containsKey('verifiedCount')} requiredCountPresent=${response.containsKey('requiredCount')}'
+                : 'non-map';
+            debugPrint(
+              'Document status GET invalid response: shape=$shape exception=FormatException',
+            );
+            throw ApiException(
+              200,
+              'INVALID_DOCUMENT_RESPONSE',
+              'Invalid document status response.',
+            );
+          }
+        })().whenComplete(() {
+          if (identical(_documentStatusRequest, request)) {
+            _documentStatusRequest = null;
+          }
+        });
+    _documentStatusRequest = request;
+    return request;
+  }
 
   bool booting = true;
   bool offline = false;
@@ -24,6 +89,10 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic>? partner;
   Map<String, dynamic> settings = {};
   int _profileGeneration = 0;
+  int _settingsRevision = 0;
+  int _settingsLoadGeneration = 0;
+  Future<void> _settingsCacheWrite = Future<void>.value();
+  int get settingsRevision => _settingsRevision;
   int? _confirmedDeliveryRadiusKm;
 
   void updateConfirmedRadius(int km) {
@@ -82,7 +151,9 @@ class AppState extends ChangeNotifier {
   }
 
   void clearLocalDocument(String type) {
-    localDocuments.remove(documentTypeKey(type));
+    final key = documentTypeKey(type);
+    localDocuments.remove(key);
+    documentPreviews.remove(key);
     notifyListeners();
   }
 
@@ -117,11 +188,23 @@ class AppState extends ChangeNotifier {
       );
     }
     final typeKey = documentTypeKey(type);
+    final epoch = _sessionEpoch;
+    void checkSession() {
+      if (epoch != _sessionEpoch) {
+        throw ApiException(
+          0,
+          'SESSION_CHANGED',
+          'Your session changed. Sign in again.',
+        );
+      }
+    }
+
     final contentType = documentContentType(fileName);
     final upload = await api.post(
       '/v1/documents/$typeKey/upload-url',
       body: {'contentType': contentType, 'side': side},
     );
+    checkSession();
     final uploadMap = upload is Map
         ? Map<String, dynamic>.from(upload)
         : <String, dynamic>{};
@@ -135,6 +218,7 @@ class AppState extends ChangeNotifier {
       );
     }
     await api.upload(url, bytes, contentType);
+    checkSession();
     final submitted = await api.post(
       '/v1/documents/$typeKey/submit',
       body: {
@@ -145,6 +229,7 @@ class AppState extends ChangeNotifier {
         'consent': consent,
       },
     );
+    checkSession();
     if (submitted is! Map ||
         !['in_review', 'uploaded', 'verified'].contains(submitted['status'])) {
       throw ApiException(
@@ -155,6 +240,8 @@ class AppState extends ChangeNotifier {
     }
     localDocuments.remove(typeKey);
     documentPreviews[typeKey] = Uint8List.fromList(bytes);
+    _documentRevision++;
+    _documentStatusRequest = null;
     if (!_disposed) notifyListeners();
     return Map<String, dynamic>.from(submitted);
   }
@@ -211,9 +298,22 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<Map<String, dynamic>?> refreshEarnings({
-    String range = 'today',
-  }) async {
+  final Map<String, Future<Map<String, dynamic>?>> _earningsRequests = {};
+
+  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) {
+    final existing = _earningsRequests[range];
+    if (existing != null) return existing;
+    late final Future<Map<String, dynamic>?> request;
+    request = _fetchEarnings(range).whenComplete(() {
+      if (identical(_earningsRequests[range], request)) {
+        _earningsRequests.remove(range);
+      }
+    });
+    _earningsRequests[range] = request;
+    return request;
+  }
+
+  Future<Map<String, dynamic>?> _fetchEarnings(String range) async {
     if (!loggedIn) return earningsByRange[range];
     final epoch = _sessionEpoch;
     try {
@@ -243,6 +343,8 @@ class AppState extends ChangeNotifier {
   // Incremented whenever the signed-in account is cleared, so in-flight
   // requests cannot repopulate state after logout or session expiry.
   int _sessionEpoch = 0;
+  int get sessionRevision => _sessionEpoch;
+  int _unreadGeneration = 0;
 
   static String displayNameFrom(
     String? raw, {
@@ -310,27 +412,53 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void updateLocalSettings(Map<String, dynamic> patch) {
+  Future<void> updateLocalSettings(Map<String, dynamic> patch) async {
+    _settingsRevision++;
     settings = {...settings, ...patch};
-    api.saveLocalSettings(settings);
     if (!_disposed) notifyListeners();
+    await _cacheSettings();
+  }
+
+  Future<void> _cacheSettings() {
+    final epoch = _sessionEpoch;
+    final snapshot = Map<String, dynamic>.from(settings);
+    // Serialize cache writes, and discard snapshots from a cleared account.
+    // The server remains authoritative if local storage is unavailable.
+    _settingsCacheWrite = _settingsCacheWrite.then((_) async {
+      if (epoch != _sessionEpoch) return;
+      try {
+        await api.saveLocalSettings(snapshot);
+      } catch (_) {
+        debugPrint('Settings cache write failed.');
+      }
+    });
+    return _settingsCacheWrite;
   }
 
   Future<void> saveLanguage(String code) async {
-    applyLocalLanguage(code);
-    try {
-      await api.patch('/v1/me', body: {'language': code});
-      await loadMe();
-    } on ApiException catch (e) {
-      if (e.status != 0) rethrow;
+    final epoch = _sessionEpoch;
+    final result = await api.patch('/v1/me', body: {'language': code});
+    if (epoch != _sessionEpoch) {
+      throw ApiException(0, 'SESSION_CHANGED', 'Your session changed.');
     }
+    if (result is! Map ||
+        (result['ok'] != true && result['language'] != code)) {
+      throw ApiException(
+        200,
+        'SETTINGS_NOT_CONFIRMED',
+        'Language save could not be confirmed.',
+      );
+    }
+    await applyLocalLanguage(code);
   }
 
-  void applyLocalLanguage(String code) {
+  Future<void> applyLocalLanguage(String code) async {
+    _profileGeneration++;
+    _settingsRevision++;
     if (partner != null) partner = {...partner!, 'language': code};
     settings = {...settings, 'language': code, 'appLanguage': code};
-    api.saveLocalSettings(settings);
     _notify();
+    unawaited(_cacheSettings());
   }
 
   static bool _invalidSession(ApiException e) =>
@@ -341,11 +469,13 @@ class AppState extends ChangeNotifier {
 
   void _clearSessionState() {
     _sessionEpoch++;
+    _documentStatusRequest = null;
+    _documentRevision++;
     partner = null;
     _confirmedDeliveryRadiusKm = null;
     final lang = settings['appLanguage'];
     settings = {'appLanguage': ?lang};
-    api.saveLocalSettings(settings);
+    unawaited(_cacheSettings());
     unread = 0;
     homeTabIndex = 0;
     localDocuments.clear();
@@ -354,6 +484,7 @@ class AppState extends ChangeNotifier {
     payoutDraftBackup = true;
     demoOrders.clear();
     earningsByRange.clear();
+    _earningsRequests.clear();
   }
 
   Future<void> _stopOrderListener() async {
@@ -368,8 +499,23 @@ class AppState extends ChangeNotifier {
     return _bootFuture ??= _runBoot();
   }
 
+  void startLocalDemo() {
+    if (!api.isLocalSession) return;
+    partner = api.localDemoPartner;
+    settings = api.getLocalSettings();
+    booting = false;
+    offline = false;
+    _notify();
+    unawaited(loadCities());
+    unawaited(refreshUnread());
+  }
+
   Future<void> _runBoot() async {
     booting = true;
+    if (api.isLocalSession) {
+      startLocalDemo();
+      return;
+    }
     final epoch = _sessionEpoch;
     var openedFromCache = false;
     try {
@@ -462,6 +608,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> resumeSession() {
+    if (api.isLocalSession) return Future.value();
     if (booting || !api.hasSession) return Future.value();
     return _resuming ??= _doResume().whenComplete(() => _resuming = null);
   }
@@ -527,6 +674,13 @@ class AppState extends ChangeNotifier {
       }
     }
     partner = loaded;
+    final serverLanguage = asString(loaded['language']);
+    if (const {'en', 'ta', 'hi', 'ml', 'te', 'kn'}.contains(serverLanguage) &&
+        settings['appLanguage'] != serverLanguage) {
+      settings = {...settings, 'appLanguage': serverLanguage, 'language': serverLanguage};
+      _settingsRevision++;
+      unawaited(_cacheSettings());
+    }
     if (!_disposed) notifyListeners();
     // Persist profile and load secondary data in parallel to reduce latency.
     await Future.wait([
@@ -538,15 +692,27 @@ class AppState extends ChangeNotifier {
 
   Future<void> _loadSettings() async {
     final epoch = _sessionEpoch;
+    final revision = _settingsRevision;
+    final generation = ++_settingsLoadGeneration;
     try {
       final result = await api.get('/v1/me/settings');
-      if (epoch != _sessionEpoch) return;
+      if (epoch != _sessionEpoch ||
+          revision != _settingsRevision ||
+          generation != _settingsLoadGeneration) {
+        return;
+      }
       final local = api.getLocalSettings();
       final remote = result is Map
           ? Map<String, dynamic>.from(result)
           : <String, dynamic>{};
       settings = {...local, ...remote};
-      await api.saveLocalSettings(settings);
+      // An absent server value is unknown. A previous account's cached
+      // voice preference must never stand in for the current account's value.
+      if (!remote.containsKey('voiceNavigation')) {
+        settings.remove('voiceNavigation');
+        settings.remove('voice_navigation');
+      }
+      await _cacheSettings();
       if (!_disposed) notifyListeners();
     } catch (e) {
       debugPrint('Settings loading failed: $e');
@@ -555,9 +721,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshUnread() async {
     final epoch = _sessionEpoch;
+    final generation = ++_unreadGeneration;
     try {
       final result = await api.get('/v1/notifications', query: {'limit': '1'});
-      if (epoch != _sessionEpoch) return;
+      if (epoch != _sessionEpoch || generation != _unreadGeneration) return;
       unread = result is Map ? asInt(result['unreadCount']) : 0;
       if (!_disposed) notifyListeners();
     } catch (e) {
@@ -663,22 +830,34 @@ class AppState extends ChangeNotifier {
   Future<void> toggleOnline(bool value) async {
     final res = await api.put('/v1/me/online', body: {'online': value});
     partner?['isOnline'] = res is Map ? res['online'] : value;
-    await DeliveryOrderListener.instance.setOnline(
-      asBool(partner?['isOnline']),
-      partnerId: asString(partner?['id']),
-    );
+    if (!api.isLocalSession) {
+      await DeliveryOrderListener.instance.setOnline(
+        asBool(partner?['isOnline']),
+        partnerId: asString(partner?['id']),
+      );
+    }
     if (!_disposed) notifyListeners();
   }
 
   Future<void> saveSettings(Map<String, dynamic> patch) async {
+    final epoch = _sessionEpoch;
     final res = await api.patch('/v1/me/settings', body: patch);
-    settings = {
-      ...settings,
-      ...patch,
-      if (res is Map) ...Map<String, dynamic>.from(res),
-    };
-    await api.saveLocalSettings(settings);
-    if (!_disposed) notifyListeners();
+    if (epoch != _sessionEpoch) {
+      throw ApiException(0, 'SESSION_CHANGED', 'Your session changed.');
+    }
+    if (res is! Map ||
+        patch.entries.any(
+          (e) => !res.containsKey(e.key) || res[e.key] != e.value,
+        )) {
+      throw ApiException(
+        200,
+        'SETTINGS_NOT_CONFIRMED',
+        'The server could not confirm the saved setting. Retry or contact support.',
+      );
+    }
+    // Merge only the fields in this request. A concurrent partial response
+    // may contain older values for unrelated settings.
+    await updateLocalSettings(patch);
   }
 
   Future<void> saveProfile(Map<String, dynamic> patch) async {
@@ -687,6 +866,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (api.isLocalSession) {
+      _clearSessionState();
+      _notify();
+      return;
+    }
     final token = api.refreshToken;
     if (token != null) {
       try {

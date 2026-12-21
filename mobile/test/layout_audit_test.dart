@@ -269,9 +269,15 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
   // Convert to canvas-local coordinates: the design canvas is centred inside
   // the test window (y offset 15px at 412x915 because of the bottom slack).
   Offset origin = Offset.zero;
-  final fitted = find.byType(FittedBox);
-  if (fitted.evaluate().isNotEmpty) {
-    origin = tester.getTopLeft(fitted.first);
+  final canvases = find.byType(DesignCanvas);
+  if (canvases.evaluate().isNotEmpty) {
+    final fitted = find.descendant(
+      of: canvases.first,
+      matching: find.byType(FittedBox),
+    );
+    if (fitted.evaluate().isNotEmpty) {
+      origin = tester.getTopLeft(fitted.first);
+    }
   }
 
   final texts = tester.widgetList<Text>(find.byType(Text)).toList();

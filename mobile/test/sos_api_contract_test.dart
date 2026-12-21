@@ -137,7 +137,7 @@ void main() {
     expect(sHeaders, ['Bearer access-old', 'Bearer access-refreshed']);
   });
 
-  test('a forbidden SOS response is surfaced after one refresh-and-retry', () async {
+  test('a forbidden SOS response is surfaced without retrying', () async {
     final sHeaders = <String?>[];
     var refreshCalls = 0;
     var sosCalls = 0;
@@ -173,12 +173,12 @@ void main() {
     expect(failure!.status, 403);
     expect(failure.code, 'FORBIDDEN');
     expect(failure.message, 'You cannot do this');
-    expect(refreshCalls, 1);
-    expect(sosCalls, 2);
-    expect(sHeaders, ['Bearer access-forbidden', 'Bearer access-refreshed']);
+    expect(refreshCalls, 0);
+    expect(sosCalls, 1);
+    expect(sHeaders, ['Bearer access-forbidden']);
   });
 
-  test('an empty 403 (unauthenticated-by-gateway) is refreshed and retried', () async {
+  test('an empty 403 is not assumed to be an authentication challenge', () async {
     final sHeaders = <String?>[];
     var refreshCalls = 0;
     var sosCalls = 0;
@@ -204,12 +204,13 @@ void main() {
     );
     await client.setTokens(backendTokenResponse('access-old', 'refresh-old'));
 
-    final result = await client.post('/v1/sos', body: {'kind': 'sos'});
-
-    expect(result['id'], 'incident-3');
-    expect(refreshCalls, 1);
-    expect(sosCalls, 2);
-    expect(sHeaders, ['Bearer access-old', 'Bearer access-refreshed']);
+    await expectLater(
+      client.post('/v1/sos', body: {'kind': 'sos'}),
+      throwsA(isA<ApiException>().having((e) => e.status, 'status', 403)),
+    );
+    expect(refreshCalls, 0);
+    expect(sosCalls, 1);
+    expect(sHeaders, ['Bearer access-old']);
   });
 
   test('session expiry on SOS refresh failure clears the session and throws', () async {

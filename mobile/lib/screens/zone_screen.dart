@@ -1,5 +1,7 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
@@ -128,6 +130,26 @@ class _ZoneScreenState extends State<ZoneScreen> {
     return const [];
   }
 
+  Future<void> _openHubLocation() async {
+    final lat = double.tryParse('${_zone?['lat']}');
+    final lng = double.tryParse('${_zone?['lng']}');
+    if (!_hasHub || lat == null || lng == null ||
+        !lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+      showToast(context, 'Hub location is unavailable.');
+      return;
+    }
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '$lat,$lng',
+    });
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Report launch failures without exposing location data.
+    }
+    if (mounted) showToast(context, 'Could not open the hub location.');
+  }
+
   String _saveErrorMessage(ApiException e) {
     if (e.status == 403) {
       return 'You are not allowed to change the radius. Check your hub assignment or contact support.';
@@ -215,7 +237,10 @@ class _ZoneScreenState extends State<ZoneScreen> {
     return DesignCanvas(
       child: Stack(
         children: [
-          DImg('assets/art/map-zone.png', x: 0, y: 0, w: 412, h: 322),
+          Positioned(
+            left: 0, top: 0, width: 412, height: 322,
+            child: CustomPaint(painter: _ZoneIllustration(hasHub: _hasHub)),
+          ),
           RoundBtn(
             icon: LucideIcons.arrowLeft,
             x: 20,
@@ -226,12 +251,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
             icon: LucideIcons.locateFixed,
             x: 344,
             y: 48,
-            onTap: () async {
-              final loaded = await _load();
-              if (context.mounted && loaded) {
-                showToast(context, 'Zone refreshed');
-              }
-            },
+            onTap: _openHubLocation,
           ),
           Pill(
             x: 20,
@@ -518,6 +538,50 @@ class ChangeCityScreen extends StatefulWidget {
 
   @override
   State<ChangeCityScreen> createState() => _ChangeCityScreenState();
+}
+
+/// A schematic background. Interactive controls and live labels are widgets.
+class _ZoneIllustration extends CustomPainter {
+  const _ZoneIllustration({required this.hasHub});
+
+  final bool hasHub;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(bounds);
+    canvas.drawRect(bounds, Paint()..color = const Color(0xFFDDE7D0));
+    final roads = Paint()..color = const Color(0xFFF4F7EF)..strokeWidth = 3;
+    for (double x = 0; x < size.width; x += 48) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), roads);
+    }
+    for (double y = 12; y < size.height; y += 43) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), roads);
+    }
+    canvas.drawLine(Offset(size.width * .72, -10), Offset(size.width * .32, size.height + 10),
+      Paint()..color = const Color(0xFFB9DDE4)..strokeWidth = 20);
+    if (hasHub) {
+      final center = Offset(size.width / 2, size.height * .55);
+      final radius = size.height * .34;
+      canvas.drawCircle(center, radius, Paint()..color = const Color(0x3394BB57));
+      final outline = Paint()..color = C.green..style = PaintingStyle.stroke..strokeWidth = 2;
+      for (var i = 0; i < 64; i++) {
+        canvas.drawArc(Rect.fromCircle(center: center, radius: radius),
+          i * math.pi / 32, math.pi / 52, false, outline);
+      }
+      canvas.drawCircle(center, 16, Paint()..color = C.green);
+      final marker = TextPainter(
+        text: const TextSpan(text: 'H', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      marker.paint(canvas, center - Offset(marker.width / 2, marker.height / 2));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _ZoneIllustration oldDelegate) => oldDelegate.hasHub != hasHub;
 }
 
 class _ChangeCityScreenState extends State<ChangeCityScreen> {

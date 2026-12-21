@@ -129,6 +129,27 @@ export default async function engagementRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  app.patch('/emergency-contacts/:id', async (req) => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const b = parse(z.object({
+      name: z.string().trim().max(60).regex(/^[\p{L}\p{M} .’'-]+$/u).regex(/\p{L}/u),
+      relationship: z.enum(['parent', 'spouse', 'sibling', 'friend', 'relative', 'other']),
+      phone: z.string().trim().transform((raw) => {
+        let value = raw.replace(/[\s\-()]/g, '')
+        if (value.startsWith('00')) value = '+' + value.slice(2)
+        if (/^[6-9]\d{9}$/.test(value)) value = '+91' + value
+        if (/^0[6-9]\d{9}$/.test(value)) value = '+91' + value.slice(1)
+        if (/^91[6-9]\d{9}$/.test(value)) value = '+' + value
+        return value
+      }).refine((value) => /^\+[1-9]\d{7,14}$/.test(value), 'Enter a valid phone number'),
+    }), req.body)
+    const row = await one(
+      'UPDATE emergency_contacts SET name = $1, relationship = $2, phone = $3 WHERE id = $4 AND partner_id = $5 RETURNING id, name, relationship, phone, is_primary',
+      [b.name, b.relationship, b.phone, id, partnerId(req)])
+    if (!row) throw notFound('Contact')
+    return row
+  })
+
   // ---------- About → Rate the partner app ----------
 
   app.post('/app-rating', async (req, reply) => {

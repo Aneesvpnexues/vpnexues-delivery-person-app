@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -24,6 +26,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   List<Map<String, dynamic>> _items = [];
   int _unread = 0;
   bool _loading = true;
+  bool _failed = false;
+  bool _readingAll = false;
+  final Set<String> _reading = {};
+  int _loadGeneration = 0;
   String _cat = 'All';
 
   @override
@@ -33,9 +39,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
     try {
       final res = await widget.state.api.get('/v1/notifications?limit=50');
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final map = res is Map ? Map<String, dynamic>.from(res) : {};
       setState(() {
         _items = mapList(map['items']);
@@ -43,33 +55,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
       showToast(context, e is ApiException ? e.message : 'Could not load notifications');
     }
   }
 
   Future<void> _readAll() async {
+    if (_readingAll) return;
+    setState(() => _readingAll = true);
     try {
       await widget.state.api.post('/v1/notifications/read');
       await _load();
-      widget.state.refreshUnread();
+      await widget.state.refreshUnread();
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not mark all as read');
+    } finally {
+      if (mounted) setState(() => _readingAll = false);
+    }
+  }
+
+  Future<void> _markRead(String id) async {
+    if (id.isEmpty || !_reading.add(id)) return;
+    try {
+      await widget.state.api.post('/v1/notifications/$id/read');
+      if (!mounted) return;
+      await _load();
+      await widget.state.refreshUnread();
+    } catch (e) {
+      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not mark notification as read');
+    } finally {
+      _reading.remove(id);
     }
   }
 
   Future<void> _open(Map<String, dynamic> x) async {
     if (asString(x['readAt']).isEmpty) {
       final id = asString(x['id']);
-      widget.state.api.post('/v1/notifications/$id/read').catchError((_) => <String, dynamic>{});
-      widget.state.refreshUnread();
-      if (mounted) {
-        setState(() => _items = [
-              for (final i in _items)
-                asString(i['id']) == id ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
-            ]);
-      }
+      unawaited(_markRead(id));
     }
     final match = RegExp(r'^/orders/([0-9a-f-]{36})$').firstMatch(asString(x['actionUrl']));
     if (!mounted) return;
@@ -143,7 +169,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             lh: 18.2,
             c: _unread > 0 ? C.green : C.muted,
             align: TextAlign.right,
-            onTap: _unread > 0 ? _readAll : null,
+            onTap: _unread > 0 && !_readingAll ? _readAll : null,
           ),
           Positioned(
             left: 20,
@@ -185,7 +211,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             top: 180,
             width: 372,
             height: 725,
-            child: _loading && _items.isEmpty
+            child: _failed && _items.isEmpty
+                ? Center(child: TextButton(onPressed: _load, child: const Text('Retry notifications')))
+                : _loading && _items.isEmpty
                 ? const Center(
                     child: Text('Loading…', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
                   )

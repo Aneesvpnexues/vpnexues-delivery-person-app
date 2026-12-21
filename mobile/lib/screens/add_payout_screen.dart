@@ -28,12 +28,14 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   bool _primary = true;
   bool _backup = true;
   bool _busy = false;
+  late String _mode;
 
-  bool get _isUpi => widget.mode == 'upi';
+  bool get _isUpi => _mode == 'upi';
 
   @override
   void initState() {
     super.initState();
+    _mode = widget.mode;
     _primary = widget.state.payoutDraftPrimary;
     _backup = widget.state.payoutDraftBackup;
     final name = widget.state.name.trim();
@@ -86,6 +88,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
       return _fail('Enter a valid bank name');
     }
+    final session = widget.state.sessionRevision;
     setState(() {
       _busy = true;
     });
@@ -103,14 +106,14 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
           'makePrimary': true,
         },
       );
-      if (!mounted) return;
+      if (!mounted || session != widget.state.sessionRevision) return;
       showToast(
         context,
         'Bank account saved. Verification takes a few minutes.',
       );
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || session != widget.state.sessionRevision) return;
       // Never surface raw SQL/database internals to the user.
       if (e is ApiException) {
         if (e.status == 0 || e.status >= 500) {
@@ -130,11 +133,12 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     if (_busy) return;
     final upiErr = Validators.upi(_upi.text);
     if (upiErr != null) return _fail(upiErr);
+    final session = widget.state.sessionRevision;
     setState(() {
       _busy = true;
     });
     try {
-      await widget.state.api.post(
+      final result = await widget.state.api.post(
         '/v1/payout-methods',
         body: {
           'type': 'upi',
@@ -143,11 +147,16 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
           'keepBankAsBackup': _backup,
         },
       );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      if (result is! Map || result['id'] == null || result['type'] != 'upi') {
+        _fail('Could not confirm the saved UPI ID. Refresh payout accounts before retrying.');
+        return;
+      }
       if (!mounted) return;
-      showToast(context, 'UPI ID saved. Verification takes a few minutes.');
-      Navigator.of(context).pop();
+      showToast(context, 'UPI ID saved.');
+      Navigator.of(context).pop(true);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || session != widget.state.sessionRevision) return;
       if (e is ApiException) {
         if (e.status == 0 || e.status >= 500) {
           _fail('Could not save the UPI ID. Please try again.');
@@ -167,11 +176,8 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   void _switch(String mode) {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => AddPayoutScreen(state: widget.state, mode: mode),
-      ),
-    );
+    if (_busy || mode == _mode) return;
+    setState(() => _mode = mode);
   }
 
   @override

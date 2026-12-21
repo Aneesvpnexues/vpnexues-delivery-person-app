@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -17,6 +18,20 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  const localDemoEnabled = bool.fromEnvironment(
+    'DELIVERY_LOCAL_DEMO',
+    // Demo settings live only in memory. Normal debug builds should exercise
+    // authenticated persistence unless the developer explicitly opts in.
+    defaultValue: false,
+  );
+  if (kDebugMode && localDemoEnabled) {
+    final prefs = await SharedPreferences.getInstance();
+    final state = AppState(ApiClient.localDemo(prefs));
+    runApp(PartnerApp(state: state));
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.boot());
+    return;
+  }
 
   // Start Firebase init immediately, but don't block first paint on it.
   final firebaseReady = Firebase.initializeApp();

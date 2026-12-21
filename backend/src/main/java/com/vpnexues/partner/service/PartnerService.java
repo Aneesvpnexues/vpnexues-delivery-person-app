@@ -82,7 +82,15 @@ public class PartnerService {
         }
         if (sets.isEmpty()) return Json.map("ok", true);
         args.add(current.partnerId());
-        db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+        try {
+            int updated = db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+            if (updated != 1) throw ApiException.notFound("Partner");
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            if (b.email() != null) {
+                throw ApiException.conflict("EMAIL_IN_USE", "This email is already linked to another account");
+            }
+            throw e;
+        }
         return Json.map("ok", true);
     }
 
@@ -100,7 +108,13 @@ public class PartnerService {
 
     public Map<String, Object> settings() {
         Map<String, Object> s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
-        return s == null ? Map.of() : s;
+        if (s == null) {
+            // Legacy accounts may predate the settings row. Use schema defaults once.
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT (partner_id) DO NOTHING", current.partnerId());
+            s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
+        }
+        if (s == null) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings are unavailable");
+        return s;
     }
 
     public Map<String, Object> patchSettings(Dtos.SettingsBody b) {
@@ -119,11 +133,18 @@ public class PartnerService {
         if (b.dataSaver() != null) { sets.add("data_saver = ?"); args.add(b.dataSaver()); }
         if (b.voiceNavigation() != null) { sets.add("voice_navigation = ?"); args.add(b.voiceNavigation()); }
         if (b.fingerprintUnlock() != null) { sets.add("fingerprint_unlock = ?"); args.add(b.fingerprintUnlock()); }
-        if (!sets.isEmpty()) {
-            args.add(current.partnerId());
-            db.update("UPDATE partner_settings SET " + String.join(", ", sets) + " WHERE partner_id = ?", args.toArray());
-        }
-        return settings();
+        String partnerId = current.partnerId();
+        return db.inTx(() -> {
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT (partner_id) DO NOTHING", partnerId);
+            if (!sets.isEmpty()) {
+                args.add(partnerId);
+                int updated = db.update("UPDATE partner_settings SET " + String.join(", ", sets) + " WHERE partner_id = ?", args.toArray());
+                if (updated != 1) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings could not be saved");
+            }
+            Map<String, Object> persisted = settings();
+            if (persisted.isEmpty()) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings could not be saved");
+            return persisted;
+        });
     }
 
     public Map<String, Object> zone() {

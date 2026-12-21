@@ -353,6 +353,10 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _raiseLocationShare() async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Location sharing is disabled in the local demo.');
+      return;
+    }
     if (_raiseBusy) return;
     _raiseBusy = true;
     try {
@@ -483,6 +487,10 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _dial(String phone) async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Calling is disabled in the local demo.');
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     try {
       await launchUrl(uri);

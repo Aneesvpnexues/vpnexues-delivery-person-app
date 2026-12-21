@@ -29,11 +29,13 @@ class _RootGateState extends State<RootGate> {
     super.initState();
     _wasLoggedIn = widget.state.loggedIn;
     // Save in the background. Never block the UI.
-    unawaited(
-      widget.state.api.markSplashSeen().catchError((Object error) {
-        debugPrint('Unable to save splash preference: $error');
-      }),
-    );
+    if (!widget.state.api.isLocalSession) {
+      unawaited(
+        widget.state.api.markSplashSeen().catchError((Object error) {
+          debugPrint('Unable to save splash preference: $error');
+        }),
+      );
+    }
   }
 
   @override
@@ -59,6 +61,17 @@ class _RootGateState extends State<RootGate> {
 
     if (state.loggedIn) {
       return HomeShell(state: state);
+    }
+
+    if (state.api.isLocalSession) {
+      return Scaffold(
+        body: Center(
+          child: FilledButton(
+            onPressed: state.startLocalDemo,
+            child: const Text('Start local demo'),
+          ),
+        ),
+      );
     }
 
     // Unauthenticated user sees welcome screen.

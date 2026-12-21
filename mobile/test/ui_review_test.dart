@@ -15,7 +15,9 @@ Future<AppState> makeState(Map<String, dynamic> partner) async {
   final prefs = await SharedPreferences.getInstance();
   return AppState(ApiClient(prefs, httpClient: MockClient((request) async {
     expect(request.method, 'GET');
-    return http.Response(request.url.path.endsWith('/v1/documents') ? '{"documents":[]}' : '[]', 200);
+    return http.Response(request.url.path.endsWith('/v1/documents')
+        ? '{"documents":[],"missing":[],"verifiedCount":0,"requiredCount":6}'
+        : '[]', 200);
   })))..partner = partner;
 }
 
@@ -54,7 +56,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
       await tester.pumpWidget(MaterialApp(home: DocsScreen(state: state)));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Not added'), findsWidgets);
       expect(tester.takeException(), isNull);
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -24,6 +25,49 @@ const _key = 'partners/p1/documents/pan/single-test.jpg';
 const _uploadUrl = 'http://localhost:8080/v1/documents/upload?key=$_key';
 
 void main() {
+  test('a list started before submission cannot restore stale documents', () async {
+    final oldList = Completer<http.Response>();
+    var listCalls = 0;
+    final state = await buildState(MockClient((request) async {
+      switch (request.url.path) {
+        case '/api/v1/documents':
+          listCalls++;
+          if (listCalls == 1) return oldList.future;
+          return jsonResponse(200, {
+            'documents': [
+              {'type': 'pan', 'status': 'in_review'},
+            ],
+            'missing': ['aadhaar'],
+            'verifiedCount': 0,
+            'requiredCount': 2,
+          });
+        case '/api/v1/documents/pan/upload-url':
+          return jsonResponse(200, {'url': _uploadUrl, 'key': _key});
+        case '/v1/documents/upload':
+          return jsonResponse(200, {'ok': true});
+        case '/api/v1/documents/pan/submit':
+          return jsonResponse(201, {'type': 'pan', 'status': 'in_review'});
+        default:
+          return jsonResponse(500, {});
+      }
+    }));
+    final pending = state.loadDocumentStatus();
+    final rejected = expectLater(pending, throwsA(
+      isA<ApiException>().having((e) => e.code, 'code', 'DOCUMENTS_CHANGED'),
+    ));
+    await state.uploadDocument(
+      type: 'pan', bytes: Uint8List.fromList([1]), fileName: 'pan.jpg',
+    );
+    final current = await state.loadDocumentStatus();
+    oldList.complete(jsonResponse(200, {
+      'documents': [], 'missing': ['aadhaar', 'pan'],
+      'verifiedCount': 0, 'requiredCount': 2,
+    }));
+    await rejected;
+    expect(current.documents.single['type'], 'pan');
+    expect(current.missing, ['aadhaar']);
+    expect(listCalls, 2);
+  });
   test('uploads and submits a document through the backend contract', () async {
     final calls = <String>[];
     Map<String, dynamic>? uploadUrlBody;
@@ -277,15 +321,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Delete document'));
+      expect(find.byTooltip('Delete document'), findsNothing);
+      await tester.tap(find.byTooltip('About document removal'));
       await tester.pumpAndSettle();
 
       expect(deleteRequests, 0);
       expect(find.byType(DocumentUploadScreen), findsOneWidget);
       expect(
-        find.text(
-          'Document removal is unavailable from the server. Contact support.',
-        ),
+        find.text('Submitted documents cannot be removed in the app. Contact support for help.'),
         findsOneWidget,
       );
     },

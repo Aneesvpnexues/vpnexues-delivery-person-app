@@ -34,6 +34,10 @@ class _ProfileTabState extends State<ProfileTab> {
   int _missing = 0;
   int _expiring = 0;
   bool _out = false;
+  bool _documentsFailed = false;
+  int _loadGeneration = 0;
+  bool _methodsFailed = false;
+  bool _vehicleFailed = false;
 
   @override
   void initState() {
@@ -42,27 +46,51 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 
   Future<void> _load() async {
-    try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/payout-methods'),
-        widget.state.api.get('/v1/vehicle'),
-        widget.state.api.get('/v1/documents'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _methods = mapList(res[0]);
-        _vehicle = res[1] is Map
-            ? Map<String, dynamic>.from(res[1] as Map)
-            : null;
-        final docs = res[2] is Map
-            ? Map<String, dynamic>.from(res[2] as Map)
-            : const <String, dynamic>{};
-        _missing = mapList(docs['missing']).length;
-        _expiring = mapList(docs['documents'])
-            .where((d) => asBool(d['expiringSoon']))
-            .length;
-      });
-    } catch (_) {}
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
+    bool current() => mounted && generation == _loadGeneration;
+    Future<void> loadMethods() async {
+      try {
+        final result = await widget.state.api.get('/v1/payout-methods');
+        if (current()) {
+          setState(() {
+          _methods = mapList(result);
+          _methodsFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _methodsFailed = true);
+      }
+    }
+    Future<void> loadVehicle() async {
+      try {
+        final result = await widget.state.api.get('/v1/vehicle');
+        if (current()) {
+          setState(() {
+          _vehicle = result is Map ? Map<String, dynamic>.from(result) : null;
+          _vehicleFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _vehicleFailed = true);
+      }
+    }
+    Future<void> loadDocs() async {
+      try {
+        final result = await widget.state.loadDocumentStatus();
+        if (current()) {
+          setState(() {
+          _missing = result.missing.length;
+          _expiring = result.documents
+              .where((d) => asBool(d['expiringSoon'])).length;
+          _documentsFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _documentsFailed = true);
+      }
+    }
+    await Future.wait([loadMethods(), loadVehicle(), loadDocs()]);
   }
 
   Future<void> _push(Widget screen) async {
@@ -101,7 +129,7 @@ class _ProfileTabState extends State<ProfileTab> {
     final method = primary.isNotEmpty
         ? primary.first
         : (_methods.isNotEmpty ? _methods.first : null);
-    final methodText = method == null
+    final methodText = _methodsFailed ? 'Unavailable' : method == null
         ? l.notAdded
         : asString(method['type']) == 'upi'
             ? scalarText(method['upiVpa'])
@@ -156,7 +184,9 @@ class _ProfileTabState extends State<ProfileTab> {
                             _MenuRow(
                               icon: LucideIcons.fileText,
                               title: l.documentsTitle,
-                              right: _missing > 0
+                              right: _documentsFailed
+                                  ? _pill('Unavailable')
+                                  : _missing > 0
                                   ? _pill(l.docsToUpload(_missing))
                                   : _expiring > 0
                                       ? _pill(l.docsExpiring(_expiring))
@@ -172,7 +202,7 @@ class _ProfileTabState extends State<ProfileTab> {
                             _MenuRow(
                               icon: LucideIcons.bike,
                               title: l.vehicleTitle,
-                              value: _vehicle == null
+                              value: _vehicleFailed ? 'Unavailable' : _vehicle == null
                                   ? l.notAdded
                                   : asString(
                                       _vehicle!['registrationNumber'],
