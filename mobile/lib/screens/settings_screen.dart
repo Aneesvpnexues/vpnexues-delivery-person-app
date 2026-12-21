@@ -383,7 +383,7 @@ class LanguageScreen extends StatefulWidget {
 
 class _LanguageScreenState extends State<LanguageScreen> {
   static const _langs = [
-    ('Aa', 'English', 'Default', 'en', false),
+    ('Aa', 'English', 'English', 'en', false),
     ('த', 'தமிழ்', 'Tamil', 'ta', false),
     ('हि', 'हिन्दी', 'Hindi', 'hi', false),
     ('മ', 'മലയാളം', 'Malayalam', 'ml', false),
@@ -409,8 +409,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
       final m = res is Map
           ? Map<String, dynamic>.from(res)
           : <String, dynamic>{};
-      if (m.containsKey('voiceNavigation')) {
-        setState(() => _voice = asBool(m['voiceNavigation']));
+      if (m.containsKey('voiceNavigation') && m['voiceNavigation'] is bool) {
+        setState(() => _voice = m['voiceNavigation'] as bool);
       }
     } catch (_) {}
   }

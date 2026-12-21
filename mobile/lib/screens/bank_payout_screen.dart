@@ -475,7 +475,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
         color: _ink, fontWeight: FontWeight.w700, fontSize: 11,
       )),
     ),
-    onPressed: () => _setAmount(value > _balanceRupees ? _balanceRupees : value),
+    onPressed: () => _setAmount(value),
     backgroundColor: Colors.white,
     side: const BorderSide(color: _line),
     padding: EdgeInsets.zero,

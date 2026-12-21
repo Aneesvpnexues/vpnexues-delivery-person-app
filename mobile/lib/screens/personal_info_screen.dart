@@ -117,9 +117,15 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     final masked = displayPersonalPhone(rawPhone);
     final phoneVerified = rawPhone.trim().isEmpty ? null : personalPhoneVerification(me);
     final displayName = _displayName(asString(me['fullName']), rawPhone);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return DesignCanvas(
-      child: Stack(
+      child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset + 24 : 24),
+        child: SizedBox(
+          height: 940,
+          child: Stack(
         children: [
           const Backdrop(),
           const BackBar(title: 'Personal info'),
@@ -368,8 +374,10 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             ),
           ),
 
-          Btn(y: 840, label: _busy ? 'SAVING…' : 'SAVE CHANGES', onTap: _busy ? null : _save),
+          Btn(y: 840, label: _busy ? 'SAVING...' : 'SAVE CHANGES', onTap: _busy ? null : _save),
         ],
+          ),
+        ),
       ),
     );
   }

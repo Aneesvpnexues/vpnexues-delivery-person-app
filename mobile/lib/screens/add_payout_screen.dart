@@ -115,8 +115,9 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         'keepBankAsBackup': _backup,
       });
       if (!mounted) return;
-      widget.state.payoutDraftPrimary = true;
-      widget.state.payoutDraftBackup = true;
+      // Keep the user's chosen preferences for next time.
+      widget.state.payoutDraftPrimary = _primary;
+      widget.state.payoutDraftBackup = _backup;
       showToast(context, 'UPI ID saved. Verification takes a few minutes.');
       Navigator.of(context).pop();
     } catch (e) {

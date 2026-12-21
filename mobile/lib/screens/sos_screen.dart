@@ -297,11 +297,15 @@ Future<void> _sendHapticPattern() async {
       HapticFeedback.successNotification();
     }
 
+    final isLiveShare = kind == 'other' &&
+        (details ?? '').toLowerCase().contains('shared live location');
     showToast(
       context,
       kind == 'sos'
           ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
-          : 'Incident reported. The safety team will contact you.',
+          : isLiveShare
+              ? 'Your live location has been shared with the safety team.'
+              : 'Incident reported. The safety team will contact you.',
     );
 
   } catch (e) {
