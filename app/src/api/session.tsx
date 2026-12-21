@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 // app/src/api/session.tsx
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -43,8 +44,11 @@ const PENDING_KEY = 'vpn.pending'
 const readPending = (): PendingOtp | null => { try { return JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null') } catch { return null } }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<Session['status']>(getTokens() ? 'loading' : 'out')
-  const [me, setMeState] = useState<Me | null>(getStoredMe()) // Load from local storage initially
+  const cachedMe = getStoredMe()
+  const [status, setStatus] = useState<Session['status']>(
+    getTokens() ? (cachedMe ? 'in' : 'loading') : 'out',
+  )
+  const [me, setMeState] = useState<Me | null>(cachedMe) // Use cached profile for instant app open
   const [pending, setPendingState] = useState<PendingOtp | null>(readPending)
   const [trial, setTrial] = useState(false)
 
@@ -57,49 +61,68 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  /** Bumped on every sign-out so a /v1/me request that was already in flight can't sign the partner back in. */
+  const epoch = useRef(0)
   useEffect(() => {
     fetch(API_URL + '/health/ready').then((r) => r.json()).then((h) => setTrial(!!h.trial)).catch(() => {})
   }, [])
 
   const refreshMe = useCallback(async () => {
+    const mine = epoch.current
     try {
       const m = await api<Me>('/v1/me')
+      if (mine !== epoch.current || !getTokens()) return null // signed out while this was loading
       setMe(m)
       setStatus('in')
       return m
     } catch (e) {
+      if (mine !== epoch.current) return null
       if (!getTokens()) setStatus('out')
       else { setStatus('in'); showError(e) }
       return null
     }
   }, [setMe])
 
-  useEffect(() => { if (getTokens()) void refreshMe() }, [refreshMe])
-  
   useEffect(() => {
-    return onSessionLost(() => { 
+    if (!getTokens()) return
+    const t = setTimeout(() => { void refreshMe() }, 0)
+    return () => clearTimeout(t)
+  }, [refreshMe])
+
+  useEffect(() => {
+    return onSessionLost(() => {
+      // Invalidate any in-flight /v1/me request before clearing the session.
+      epoch.current += 1
       setMe(null)
       setStatus('out')
-      toast('Your session ended. Please log in again.') 
+      toast('Your session ended. Please log in again.')
     })
   }, [setMe])
 
-  const signIn = useCallback(async (t: Tokens) => { 
+  const signIn = useCallback(async (t: Tokens) => {
     setTokens(t)
-    return refreshMe() 
+    return refreshMe()
   }, [refreshMe])
 
   const signOut = useCallback(async () => {
     const t = getTokens()
-    if (t) await api('/v1/auth/logout', { body: { refreshToken: t.refreshToken }, auth: false }).catch(() => {})
+    // Sign out on this phone first, right away. Revoking the token on the server can take up to a minute when the
+    // free server is asleep, and must never keep the partner stuck on a screen they chose to leave.
+    epoch.current += 1
     setTokens(null)
     setMe(null) // This clears state and local storage
+    setPendingState(null)
+    try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
     setStatus('out')
+    if (t) void api('/v1/auth/logout', { body: { refreshToken: t.refreshToken }, auth: false }).catch(() => {})
   }, [setMe])
 
   const setPending = useCallback((p: PendingOtp | null) => {
     setPendingState(p)
-    try { p ? sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)) : sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
+    try {
+      if (p) sessionStorage.setItem(PENDING_KEY, JSON.stringify(p))
+      else sessionStorage.removeItem(PENDING_KEY)
+    } catch { /* ignore */ }
   }, [])
 
   const setOnline = useCallback(async (v: boolean) => {
@@ -168,7 +191,10 @@ export function useApi<T>(path: string | null) {
       if (n === seq.current) setLoading(false)
     }
   }, [path])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const t = setTimeout(() => { void load() }, 0)
+    return () => clearTimeout(t)
+  }, [load])
   return { data, error, loading, reload: load, setData }
 }
 

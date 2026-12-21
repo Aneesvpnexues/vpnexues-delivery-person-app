@@ -1,15 +1,17 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
+import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'otp_screen.dart';
 import 'reset_password_screen.dart';
 import 'signup_screen.dart';
 import 'support_screen.dart';
+import '../i18n/tr_text.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.state});
@@ -53,9 +55,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -83,15 +86,17 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _submittedOnce = true);
     }
 
-    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0+'), '');
     final phone = '$_selectedCountryCode$nationalNumber';
-    final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
-    if (internationalDigits.length < 8 || internationalDigits.length > 15) {
+    String normalizedPhone;
+    try {
+      normalizedPhone = normalizeFirebasePhoneNumber(phone);
+    } catch (_) {
       HapticFeedback.lightImpact();
       showToast(context, 'Enter a valid international mobile number');
       return;
     }
-    if (_tab == 'password' && _password.text.isEmpty) {
+    if (_tab == 'password' && _password.text.trim().isEmpty) {
       HapticFeedback.lightImpact();
       showToast(context, 'Enter your password');
       return;
@@ -101,43 +106,38 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       if (_tab == 'password') {
-        await widget.state.login(phone, _password.text.trim());
-await widget.state.saveLoginPhone(phone);
-
-if (!mounted) return;
-
-Navigator.of(context).popUntil((r) => r.isFirst);
+        await widget.state.login(normalizedPhone, _password.text.trim());
+        if (!mounted) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
-        // Ask the backend for a login OTP. In development it returns the code
-        // so the app can fill it in; in production the code arrives by SMS.
-        final res = await widget.state.loginOtpStart(phone);
-        final devCode = (res['devCode'] as String?)?.trim();
-        await widget.state.saveLoginPhone(phone);
+        final otpService = LegacyPhoneOtpService();
+        final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
+        // Persist locally without delaying navigation.
+        // ignore: discarded_futures
+        widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => OtpScreen(
               state: widget.state,
-              phone: phone,
+              phone: normalizedPhone,
               purpose: 'login',
-              devCode: devCode,
-              useBackendOtp: true,
-              onResend: () async {
-                final again = await widget.state.loginOtpStart(phone);
-                return (again['devCode'] as String?)?.trim();
-              },
+              verificationId: sent.verificationId,
+              resendToken: sent.resendToken,
             ),
           ),
         );
       }
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not log you in');
+      final msg = e is ApiException
+          ? e.message
+          : firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s');
+      showToast(context, msg);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
@@ -285,7 +285,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT…'
+                                  ? 'PLEASE WAIT'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),
@@ -318,14 +318,17 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                                           height: 17,
                                         ),
                                         SizedBox(width: 8),
-                                        Text(
-                                          'Log in with fingerprint',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.4,
-                                            color: C.green,
+                                        Flexible(
+                                          child: Text(
+                                            'Log in with fingerprint',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.4,
+                                              color: C.green,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -626,7 +629,7 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: tr(context, 'Search country or calling code'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -712,13 +715,13 @@ Navigator.of(context).popUntil((r) => r.isFirst);
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: '10-digit number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -754,22 +757,25 @@ Navigator.of(context).popUntil((r) => r.isFirst);
                 color: C.ink,
               ),
             ),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ResetPasswordScreen(state: widget.state),
+            Flexible(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ResetPasswordScreen(state: widget.state),
+                  ),
                 ),
-              ),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text(
-                  'Forgot password?',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: C.green,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    'Forgot password?',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: C.green,
+                    ),
                   ),
                 ),
               ),
@@ -814,13 +820,13 @@ Navigator.of(context).popUntil((r) => r.isFirst);
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Your password',
+              hintText: tr(context, 'Your password'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -1245,7 +1251,7 @@ class _LoginPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(
@@ -1339,3 +1345,6 @@ class _LoginOutlineButton extends StatelessWidget {
     );
   }
 }
+
+
+

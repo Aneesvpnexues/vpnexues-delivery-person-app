@@ -18,7 +18,7 @@ spring:
       data-source-properties:
         stringtype: unspecified
   flyway:
-    # Never enable this against Supabase. The Java V1-V11 scripts are NOT
+    # Never enable this against Supabase. The Java V1+ scripts are NOT
     # equivalent to the SQL 0001-0011 migrations already applied there.
     enabled: false
     locations: classpath:db/migration
@@ -36,13 +36,17 @@ app:
   refresh-token-ttl-days: ${APP_REFRESH_TOKEN_TTL_DAYS:30}
   otp-ttl-seconds: ${APP_OTP_TTL_SECONDS:300}
   otp-max-attempts: ${APP_OTP_MAX_ATTEMPTS:5}
-
-
+  otp-ip-max-requests: ${APP_OTP_IP_MAX_REQUESTS:10}
+  otp-ip-window-seconds: ${APP_OTP_IP_WINDOW_SECONDS:900}
+  sms:
+    provider: ${APP_SMS_PROVIDER:disabled}
+    aws-region: ${APP_SMS_AWS_REGION:${AWS_REGION:ap-south-1}}
+    sender-id: ${APP_SMS_SENDER_ID:}
   migration-target: ${APP_MIGRATION_TARGET:none}
   otp-dev-echo: ${APP_OTP_DEV_ECHO:false}
   trial-mode: ${APP_TRIAL_MODE:false}
-
-
+  firebase-service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
+  firebase-project-id: ${FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
   cors-origins: ${APP_CORS_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://localhost:3000,http://localhost:8080,http://localhost:5199,http://localhost:5200}
   upload-dir: ${APP_UPLOAD_DIR:./uploads}
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8080}
@@ -52,6 +56,12 @@ app:
   bootstrap-admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
   bootstrap-admin-name: ${APP_BOOTSTRAP_ADMIN_NAME:Ops Owner}
   demo-seed: ${APP_DEMO_SEED:false}
+  # Firebase Admin verification is opt-in. Credentials come only from ADC.
+  firebase:
+    enabled: ${APP_FIREBASE_ENABLED:false}
+    project-id: ${APP_FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
+    allow-test-phone-normalization: ${APP_FIREBASE_ALLOW_TEST_PHONE_NORMALIZATION:false}
+    test-phone-numbers: ${APP_FIREBASE_TEST_PHONE_NUMBERS:}
 
 logging:
   level:

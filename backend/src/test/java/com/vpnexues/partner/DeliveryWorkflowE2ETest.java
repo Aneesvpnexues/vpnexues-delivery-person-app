@@ -66,6 +66,7 @@ class DeliveryWorkflowE2ETest {
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.vpnexues.partner.security.JwtService jwtService;
+    @Autowired com.vpnexues.partner.service.AuthService authService;
 
     private void record(String label, String method, String path, int expected,
                         ResponseEntity<?> response, String detail) {
@@ -144,18 +145,18 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V11|ASSERT|expected=11|actual=").append(applied)
-                    .append('|').append(applied == 11 ? "PASS" : "FAIL")
+            REPORT.append("LOCAL_FLYWAY_V1_V21|ASSERT|expected=21|actual=").append(applied)
+                    .append('|').append(applied == 21 ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 11, "V1-V11 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == 21, "V1-V21 applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
             record("HEALTH_READY", "GET", "/health/ready", 200, ready,
-                    "status=" + ready.getBody().get("status") + ",database=" + ready.getBody().get("database")
-                            + ",trial=" + ready.getBody().get("trial"));
+                    "status=" + ready.getBody().get("status"));
             check("HEALTH_STATUS", "ready".equals(String.valueOf(ready.getBody().get("status"))), "local status ready");
-            check("HEALTH_DATABASE", "up".equals(String.valueOf(ready.getBody().get("database"))), "local database up");
+            check("HEALTH_RESPONSE_MINIMAL", ready.getBody().keySet().equals(Set.of("status")),
+                    "readiness response does not expose database or trial configuration");
 
             ResponseEntity<Map> adminLogin = post("/v1/admin/auth/login",
                     Map.of("email", "owner@vpnexues.local", "password", "Owner@12345"), null);
@@ -167,10 +168,12 @@ class DeliveryWorkflowE2ETest {
             ResponseEntity<Map> adminMe = get("/v1/admin/me", adminToken);
             record("ADMIN_ME", "GET", "/v1/admin/me", 200, adminMe, "email=owner@vpnexues.local");
 
-            ResponseEntity<Map> partnerLogin = post("/v1/auth/login",
-                    Map.of("phone", "9876543210", "password", "Demo@12345"), null);
-            record("PARTNER_LOGIN", "POST", "/v1/auth/login", 200, partnerLogin, "accessTokenPresent=" + (token(partnerLogin.getBody()) != null));
-            String partnerToken = token(partnerLogin.getBody());
+            String sessionPartnerId = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+            Map<String, Object> partnerSession = authService.issueTokens(sessionPartnerId);
+            String partnerToken = token(partnerSession);
+            REPORT.append("PARTNER_SESSION_FIXTURE|ASSERT|expected=issued|actual=")
+                    .append(partnerToken == null ? "missing" : "issued").append('|')
+                    .append(partnerToken == null ? "FAIL" : "PASS").append("|isolated test session\n");
             assertNotNull(partnerToken, "partner token");
 
             ResponseEntity<Map> me = get("/v1/me", partnerToken);
@@ -490,6 +493,10 @@ class DeliveryWorkflowE2ETest {
                     .map(r -> String.valueOf(r.get("table_name"))).toList();
             List<String> localAppTables = localTables.stream()
                     .filter(t -> !"flyway_schema_history".equals(t)).toList();
+            Set<String> javaOnlyInfrastructureTables = Set.of("otp_ip_rate_limits");
+            Set<String> localRemoteComparableTables = localAppTables.stream()
+                    .filter(t -> !javaOnlyInfrastructureTables.contains(t))
+                    .collect(java.util.stream.Collectors.toSet());
             List<String> localEnums = jdbc.queryForList(
                     "SELECT t.typname AS typname FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid "
                             + "GROUP BY t.typname ORDER BY t.typname").stream()
@@ -518,17 +525,19 @@ class DeliveryWorkflowE2ETest {
                     "notification_category", "order_status", "otp_purpose", "partner_status", "payout_kind",
                     "payout_method_type", "payout_status", "sos_status", "ticket_status", "vehicle_type",
                     "verification_status");
-            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 25, "25 local app tables");
+            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 26, "26 local tables including Java-only OTP rate limiting");
             check("LOCAL_ENUM_COUNT", localEnums.size() == 16, "16 local enum types");
-            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(new HashSet<>(localAppTables)),
-                    "local app tables match verified remote public app tables");
+            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(localRemoteComparableTables),
+                    "local shared app tables match verified remote public app tables");
             check("SCHEMA_COMPARE_ENUMS", expectedRemoteEnums.equals(new HashSet<>(localEnums)),
                     "local enum types match verified remote public enums");
             check("LOCAL_RLS_TABLES", rlsCount == localAppTables.size(),
-                    "all 25 local app tables RLS-enabled");
+                    "all 26 local app and infrastructure tables RLS-enabled");
             check("LOCAL_RLS_POLICIES", policyCount == 0, "no local public RLS policies");
             REPORT.append("EXPECTED_DIFFERENCE|remote public.schema_migrations vs local public.flyway_schema_history|"
                     + "both migration-history tables are outside the 25 app tables\n");
+            REPORT.append("EXPECTED_DIFFERENCE|local public.otp_ip_rate_limits|"
+                    + "Java-only OTP throttling table; do not apply Java migrations to production Supabase\n");
             REPORT.append("EXPECTED_DIFFERENCE|remote public citext email/referral_code/upi_vpa vs local text|"
                     + "documented Spring/Supabase compatibility difference, API access is through JDBC\n");
 

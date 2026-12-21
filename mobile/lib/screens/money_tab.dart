@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,12 +8,21 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'transactions_screen.dart';
+import '../i18n/tr_text.dart';
 
 class MoneyTab extends StatefulWidget {
-  const MoneyTab({super.key, required this.state, required this.onOpenTab});
+  const MoneyTab({
+    super.key,
+    required this.state,
+    required this.onOpenTab,
+    this.active = true,
+  });
 
   final AppState state;
   final ValueChanged<int> onOpenTab;
+
+  /// Whether this tab is currently visible. Polling pauses while hidden.
+  final bool active;
 
   @override
   State<MoneyTab> createState() => _MoneyTabState();
@@ -23,6 +32,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  bool _loadingInFlight = false;
   Timer? _poll;
 
   static const _periods = [
@@ -40,7 +50,12 @@ class _MoneyTabState extends State<MoneyTab> {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
     _load();
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
+    // Only refresh while visible, and skip ranges the backend does not serve
+    // (the "yesterday" view is not a backend-supported summary range).
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!widget.active || _range == 'yesterday') return;
+      _load();
+    });
   }
 
   @override
@@ -49,6 +64,9 @@ class _MoneyTabState extends State<MoneyTab> {
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_onAppStateChanged);
       widget.state.addListener(_onAppStateChanged);
+    }
+    if (!oldWidget.active && widget.active) {
+      _load();
     }
   }
 
@@ -64,8 +82,14 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   Future<void> _load() async {
-    await widget.state.refreshEarnings(range: _range);
-    if (mounted) setState(() => _loading = false);
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
+    try {
+      await widget.state.refreshEarnings(range: _range);
+      if (mounted) setState(() => _loading = false);
+    } finally {
+      _loadingInFlight = false;
+    }
   }
 
   Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
@@ -96,6 +120,11 @@ class _MoneyTabState extends State<MoneyTab> {
   @override
   Widget build(BuildContext context) {
     final d = _summary;
+    final hasData = d != null;
+    final unavailable =
+        !hasData && widget.state.isEarningsUnavailableFor(_range);
+    final stale = hasData && widget.state.isEarningsCachedFor(_range);
+    final balanceAvailable = d?['availableBalancePaise'] != null;
     final base = asInt(d?['basePaise']);
     final dist = asInt(d?['distancePaise']);
     final extras = asInt(d?['extrasPaise']);
@@ -128,9 +157,22 @@ class _MoneyTabState extends State<MoneyTab> {
     final withdrawable = asInt(d?['availableBalancePaise']);
 
     return DesignCanvas(
+      bottomNav: BottomNav(
+        active: 'earnings',
+        onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
+      ),
       child: Stack(
+        fit: StackFit.expand,
         children: [
-          const Backdrop(),
+          SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            padding: EdgeInsets.only(bottom: 84 + MediaQuery.paddingOf(context).bottom),
+            child: SizedBox(
+          height: 790,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Backdrop(),
           const DTxt('Earnings', x: 20, y: 49, s: 24, wt: FontWeight.w700, lh: 33.6),
           RoundBtn(
             icon: LucideIcons.receipt,
@@ -192,10 +234,44 @@ class _MoneyTabState extends State<MoneyTab> {
           ),
           DTxt(_tag, x: 40, y: 199, s: 11, wt: FontWeight.w700, lh: 15.4, c: const Color(0xFFB6DC45)),
           if (_loading)
-            const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91)),
-          DTxt(money(asInt(d?['netPaise'])), x: 40, y: 222, s: 34, wt: FontWeight.w700, lh: 46, c: Colors.white),
-          DTxt('$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
-              x: 40, y: 273, s: 13, wt: FontWeight.w500, lh: 18.2, c: const Color(0xFFCFE3D0)),
+            const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91))
+          else if (unavailable || stale)
+            DTxt(
+              'Tap to retry',
+              x: 258,
+              y: 198,
+              w: 112,
+              s: 11.5,
+              wt: FontWeight.w700,
+              lh: 16,
+              c: const Color(0xFFDFEE91),
+              align: TextAlign.right,
+              onTap: _load,
+            ),
+          // Missing data must never be rendered as a confirmed ₹0.
+          DTxt(
+            hasData ? money(asInt(d['netPaise'])) : '—',
+            x: 40,
+            y: 222,
+            s: 34,
+            wt: FontWeight.w700,
+            lh: 46,
+            c: Colors.white,
+          ),
+          DTxt(
+            !hasData
+                ? (unavailable
+                    ? "Couldn't load earnings · Check your connection"
+                    : 'Loading earnings…')
+                : '$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions${stale ? ' · cached' : ''}',
+            x: 40,
+            y: 273,
+            w: 326,
+            s: 13,
+            wt: FontWeight.w500,
+            lh: 18.2,
+            c: const Color(0xFFCFE3D0),
+          ),
           for (var i = 0; i < 3; i++)
             DBox(
               x: 40 + i * 113.5,
@@ -208,7 +284,11 @@ class _MoneyTabState extends State<MoneyTab> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    [deliveries.toString(), money(avg), money(withdrawable)][i],
+                    [
+                      hasData ? deliveries.toString() : '—',
+                      hasData ? money(avg) : '—',
+                      balanceAvailable ? money(withdrawable) : '—',
+                    ][i],
                     style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
                   ),
                   const SizedBox(height: 5),
@@ -251,47 +331,61 @@ class _MoneyTabState extends State<MoneyTab> {
             ),
           ],
 
-          DBox(x: 20, y: 572, w: 372, h: 174, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Every rupee, explained', x: 37, y: 590, s: 16, wt: FontWeight.w700, lh: 22.4),
+          DBox(x: 20, y: 564, w: 372, h: 156, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          const DTxt('Every rupee, explained', x: 37, y: 580, s: 16, wt: FontWeight.w700, lh: 22.4),
           if (total == 0)
-            DBox(x: 37, y: 619, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
+            DBox(x: 37, y: 606, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
           else ...[
-            DBox(x: 37, y: 619, w: widths[0], h: 12, r: 6, bg: C.green),
-            DBox(x: 37 + widths[0] + 3, y: 619, w: widths[1], h: 12, r: 6, bg: const Color(0xFF9CC42C)),
-            DBox(x: 37 + widths[0] + widths[1] + 6, y: 619, w: widths[2], h: 12, r: 6, bg: const Color(0xFFE0B021)),
+            DBox(x: 37, y: 606, w: widths[0], h: 12, r: 6, bg: C.green),
+            DBox(x: 37 + widths[0] + 3, y: 606, w: widths[1], h: 12, r: 6, bg: const Color(0xFF9CC42C)),
+            DBox(x: 37 + widths[0] + widths[1] + 6, y: 606, w: widths[2], h: 12, r: 6, bg: const Color(0xFFE0B021)),
           ],
           for (var i = 0; i < 3; i++) ...[
-            if (i > 0) DBox(x: 37, y: 639 + i * 26, w: 338, h: 1, bg: C.tint5),
-            DBox(x: 37, y: 647 + i * 26, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
-            DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 643 + i * 26, s: 13, lh: 18.2, c: const Color(0xFF333333)),
-            DTxt(money([base, dist, extras][i]), x: 235, y: 642 + i * 26, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+            if (i > 0) DBox(x: 37, y: 626 + i * 24, w: 338, h: 1, bg: C.tint5),
+            DBox(x: 37, y: 634 + i * 24, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
+            DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 630 + i * 24, s: 13, lh: 18.2, c: const Color(0xFF333333)),
+            DTxt(
+              hasData ? money([base, dist, extras][i]) : '—',
+              x: 235,
+              y: 629 + i * 24,
+              w: 140,
+              s: 14,
+              wt: FontWeight.w700,
+              lh: 20,
+              c: const Color(0xFF222222),
+              align: TextAlign.right,
+            ),
           ],
 
           DBox(
             x: 20,
-            y: 758,
+            y: 726,
             w: 372,
             h: 42,
             r: 21,
             bg: const Color(0xFFEEF5DB),
-            onTap: () => setState(() => _withdraw = true),
+            onTap: balanceAvailable
+                ? () => setState(() => _withdraw = true)
+                : _load,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 17),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Next weekly payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])} · Withdraw now',
+                  balanceAvailable
+                      ? 'Next weekly payout · ${d!['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d['nextWeeklyPayoutAt'])} · Withdraw now'
+                      : 'Withdraw balance unavailable · Tap to retry',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A4A40)),
                 ),
               ),
             ),
           ),
-
-          BottomNav(
-            active: 'earnings',
-            onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 2),
+            ],
           ),
-
+            ),
+          ),
           if (_withdraw)
             Modal(
               onClose: () => setState(() => _withdraw = false),

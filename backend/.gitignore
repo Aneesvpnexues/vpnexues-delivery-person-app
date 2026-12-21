@@ -18,7 +18,8 @@ desktop.ini
 .pgdata/
 pg/
 
-# Local secrets and Supabase/Firebase credentials must never be committed.
+# Environment variables and local secrets (Supabase/Firebase credentials) must
+# never be committed. Keep .env.example available as the shared template.
 .env
 .env.*
 !.env.example

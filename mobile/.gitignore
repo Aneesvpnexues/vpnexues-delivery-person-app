@@ -48,6 +48,6 @@ app.*.map.json
 .widget_preview/
 
 dist/
-
-# Firebase Android config (keep local, never commit)
-android/app/google-services.json
+# Ignore Java crash and replay logs
+hs_err_pid*.log
+replay_pid*.log

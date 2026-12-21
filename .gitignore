@@ -1,26 +1,10 @@
 # Never commit local secrets or build/dependency output
 .env
-.env.*
-!.env.example
-!backend/.env.example
 backend/.env
 backend/node_modules/
 backend/dist/
-backend/coverage/
 app/node_modules/
-app/dist/
-app/.vite/
 mobile/android/build/
-
-# Firebase / Google service-account private keys and signing material
-backend/firebase/
-**/google-services.json
-**/GoogleService-Info.plist
-**/key.properties
-*.jks
-*.keystore
-*.p12
-*.pem
 
 # Flutter / Dart build + tool output
 mobile/build/
@@ -36,3 +20,13 @@ mobile/ios/Flutter/flutter_export_environment.sh
 mobile/ios/Runner/GeneratedPluginRegistrant.h
 mobile/ios/Runner/GeneratedPluginRegistrant.m
 mobile/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+
+# Local crash dumps
+hs_err_pid*.log
+replay_pid*.log
+
+# Supabase CLI temp
+supabase/.temp/
+
+# Firebase service account keys (secrets) - never commit
+backend/firebase/*firebase-adminsdk*.json

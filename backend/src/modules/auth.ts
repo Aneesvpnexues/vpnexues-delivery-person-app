@@ -100,7 +100,7 @@ export default async function authRoutes(app: FastifyInstance) {
       phone: phoneSchema,
       cityId: z.number().int().positive(),
       vehicleType: z.enum(vehicleTypes),
-      referralCode: z.string().trim().max(20).nullish(),
+      referralCode: z.string().trim().max(20).optional(),
       acceptedTerms: z.literal(true, { message: 'You must accept the partner terms' }),
     }), req.body)
     if (await one(`SELECT 1 FROM partners WHERE phone = $1`, [body.phone])) throw new AppError(409, 'PHONE_TAKEN', 'This number already has an account. Log in instead')
@@ -156,8 +156,9 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/login/otp/verify', async (req) => {
     const { phone, code } = parse(z.object({ phone: phoneSchema, code: z.string().regex(/^\d{6}$/) }), req.body)
     return withOtp(phone, 'login', code, async (db) => {
-      const p = await one<{ id: string }>(`SELECT id FROM partners WHERE phone = $1`, [phone], db)
+      const p = await one<{ id: string; status: string }>(`SELECT id, status FROM partners WHERE phone = $1`, [phone], db)
       if (!p) throw new AppError(404, 'NO_ACCOUNT', 'No account with this number')
+      if (p.status === 'suspended' || p.status === 'deactivated') throw new AppError(403, 'ACCOUNT_BLOCKED', 'Your account is not active. Contact support')
       return issueTokens(app, req, db, p.id)
     })
   })

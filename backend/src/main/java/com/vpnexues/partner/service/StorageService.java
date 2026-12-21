@@ -61,6 +61,20 @@ public class StorageService {
         }
     }
 
+    public String fileUrl(String key) {
+        // Relative path so the mobile client resolves it against its configured API base URL.
+        return "/v1/documents/file?key="
+                + java.net.URLEncoder.encode(key, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    public String contentTypeForKey(String key) {
+        String lower = key == null ? "" : key.toLowerCase();
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        return "application/octet-stream";
+    }
+
     private Path resolve(String key) {
         Path target = root.resolve(key).normalize();
         if (!target.startsWith(root)) throw ApiException.badRequest("BAD_S3_KEY", "Invalid file key");

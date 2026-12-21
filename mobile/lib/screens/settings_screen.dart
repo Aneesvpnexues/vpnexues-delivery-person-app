@@ -1,14 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
-import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'reset_password_screen.dart';
 import 'zone_screen.dart';
-import 'about_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.state});
@@ -26,501 +24,284 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    // Refresh the "city · hub · radius" row when the zone screen saves a new
-    // radius and calls loadMe() while this screen is still on the stack.
-    widget.state.addListener(_onStateChanged);
     _load();
   }
 
-  void _onStateChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.state.removeListener(_onStateChanged);
-    super.dispose();
-  }
-
   Future<void> _load() async {
-    // Show the cached values immediately so a slow or offline request never
-    // makes every toggle look reset.
-    final cached = Map<String, dynamic>.from(widget.state.settings);
-    if (cached.isNotEmpty) {
-      setState(() {
-        _s = cached;
-        _loading = false;
-      });
-    }
-
-    // Test/local mode: read settings locally without calling the backend.
-    if (widget.state.isLocalizationTestMode ||
-        widget.state.api.isLocalSession) {
-      setState(() {
-        _s = cached;
-        _loading = false;
-      });
-      return;
-    }
-
-    // Normal mode: load settings from the backend.
     try {
       final res = await widget.state.api.get('/v1/me/settings');
-
       if (!mounted) return;
-
-      final remote = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
-
-      // Keep locally saved choices when the server has no value for a key.
-      final merged = {...cached, ...remote};
-      widget.state.updateLocalSettings(merged);
-
       setState(() {
-        _s = merged;
+        _s = res is Map ? Map<String, dynamic>.from(res) : {};
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-
       setState(() => _loading = false);
-
-      // The cached values stay on screen; only warn when there is nothing
-      // to fall back to.
-      if (cached.isEmpty) {
-        showToast(
-          context,
-          e is ApiException
-              ? e.message
-              : AppLocalizations.of(context).errLoadSettings,
-        );
-      }
+      showToast(
+        context,
+        e is ApiException ? e.message : 'Could not load settings',
+      );
     }
   }
 
   bool _b(String key) => asBool(_s?[key]);
 
   Future<void> _update(String key, dynamic value) async {
-    final next = {...?_s, key: value};
-
-    // Apply and persist the choice immediately. This is what keeps the
-    // toggle correct after navigating back, even before the API responds.
-    setState(() => _s = next);
-    widget.state.updateLocalSettings({key: value});
-
-    // Test/local mode: update only local settings.
-    if (widget.state.isLocalizationTestMode ||
-        widget.state.api.isLocalSession) {
-      return;
-    }
-
-    // Normal mode: save to backend.
+    final prev = _s;
+    setState(() => _s = {...?_s, key: value});
     try {
-      final saved = await widget.state.api.patch(
-        '/v1/me/settings',
-        body: {key: value},
-      );
-
-      if (saved is Map) {
-        final remote = Map<String, dynamic>.from(saved);
-        if (remote.isNotEmpty) {
-          widget.state.updateLocalSettings(remote);
-          if (mounted) {
-            setState(() => _s = {...next, ...remote});
-          }
-        }
-      }
+      await widget.state.api.patch('/v1/me/settings', body: {key: value});
     } catch (e) {
       if (!mounted) return;
-
-      // Keep the local choice so the UI does not snap back while offline;
-      // the next successful load/save reconciles it with the server.
+      setState(() => _s = prev);
       showToast(
         context,
-        e is ApiException
-            ? e.message
-              : AppLocalizations.of(context).errSaveSetting,
-        );
+        e is ApiException ? e.message : 'Could not save that setting',
+      );
     }
-  }
-
-  Future<void> _editApiBaseUrl() async {
-    final controller = TextEditingController(
-      text: widget.state.api.effectiveBaseUrl,
-    );
-    await showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(AppLocalizations.of(context).apiBaseUrlTitle),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration:
-              const InputDecoration(hintText: 'http://192.168.1.1:4000'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(AppLocalizations.of(context).cancel),
-          ),
-          TextButton(
-            onPressed: () {
-              final url = controller.text.trim();
-              if (url.isNotEmpty) {
-                widget.state.api.setBaseUrlOverride(url);
-                if (mounted) setState(() {});
-              }
-              Navigator.of(context).pop();
-            },
-            child: Text(AppLocalizations.of(context).save),
-          ),
-        ],
-      ),
-    );
-    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final me = widget.state.partner ?? {};
-
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-
     final hub = me['hub'] is Map
-        ? asString((me['hub'] as Map)['name'], l.noHub)
-        : l.noHub;
-
+        ? asString((me['hub'] as Map)['name'], 'No hub')
+        : 'No hub';
     final km = asInt(me['deliveryRadiusKm'], 5);
-
     final navApp = asString(_s?['navigationApp'], 'google_maps');
+    final lang = asString(me['language'], 'en');
 
-    // The backend stores the selected language in the partners table.
-    // Therefore, use the partner profile as the source of truth.
-    final lang = asString(
-      me['language'],
-      asString(widget.state.settings['language'], 'en'),
+    Widget toggle(String key) => ToggleSwitch(
+      on: _b(key),
+      onColor: C.green,
+      onChanged: (v) => _update(key, v),
     );
 
-    Widget toggle(String key) {
-      return ToggleSwitch(
-        on: _b(key),
-        onColor: C.green,
-        onChanged: (v) => _update(key, v),
-      );
-    }
-
     return DesignCanvas(
-      child: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        child: SizedBox(
-          width: 412,
-          height: 1000,
-          child: Stack(
-            children: [
-              const Backdrop(),
+      child: Stack(
+        children: [
+          const Backdrop(),
+          const BackBar(title: 'Settings'),
 
-              BackBar(title: l.settingsTitle),
-
-              DTxt(
-                l.secDeliveries,
-                x: 20,
-                y: 100,
-                s: 11,
-                wt: FontWeight.w700,
-                lh: 15.4,
-                c: C.accent,
-                ls: 1.2,
-              ),
-
-              DBox(
-                x: 20,
-                y: 125,
-                w: 372,
-                h: 180,
-                r: 24,
-                bg: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
-                shadow: sh(8, 20, .04),
-              ),
-
-              _row(
-                0,
-                icon: LucideIcons.zap,
-                title: l.autoAcceptTitle,
-                sub: l.autoAcceptSub,
-                right: toggle('autoAcceptNearby'),
-              ),
-
-              _row(
-                1,
-                icon: LucideIcons.mapPin,
-                title: l.zoneTitle,
-                sub: '$city · $hub · $km km',
-                right: const Icon(
-                  LucideIcons.chevronRight,
-                  size: 16,
-                  color: Color(0xFF8A988F),
-                ),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ZoneScreen(state: widget.state),
-                    ),
-                  );
-                },
-              ),
-
-              _row(
-                2,
-                icon: LucideIcons.navigation,
-                title: l.navTitle,
-                sub: navApp == 'in_app' ? l.navInApp : l.navGoogleMaps,
-                right: ToggleSwitch(
-                  on: navApp != 'in_app',
-                  onColor: C.green,
-                  onChanged: (v) {
-                    _update('navigationApp', v ? 'google_maps' : 'in_app');
-                  },
-                ),
-              ),
-
-              DTxt(
-                l.secAlerts,
-                x: 20,
-                y: 317,
-                s: 11,
-                wt: FontWeight.w700,
-                lh: 15.4,
-                c: C.accent,
-                ls: 1.2,
-              ),
-
-              DBox(
-                x: 20,
-                y: 342,
-                w: 372,
-                h: 169,
-                r: 24,
-                bg: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
-                shadow: sh(8, 20, .04),
-              ),
-
-              _row(
-                0,
-                base: 342,
-                h: 56.3,
-                icon: LucideIcons.volume1,
-                title: l.newOrderSoundTitle,
-                sub: l.newOrderSoundSub,
-                right: toggle('newOrderSound'),
-              ),
-
-              _row(
-                1,
-                base: 342,
-                h: 56.3,
-                icon: LucideIcons.wallet,
-                title: l.payoutAlertsTitle,
-                right: toggle('payoutAlerts'),
-              ),
-
-              _row(
-                2,
-                base: 342,
-                h: 56.3,
-                icon: LucideIcons.star,
-                title: l.offersTitle,
-                right: toggle('offersCampaigns'),
-              ),
-
-              DTxt(
-                l.secApp,
-                x: 20,
-                y: 523,
-                s: 11,
-                wt: FontWeight.w700,
-                lh: 15.4,
-                c: C.accent,
-                ls: 1.2,
-              ),
-
-              DBox(
-                x: 20,
-                y: 549,
-                w: 372,
-                h: 168,
-                r: 24,
-                bg: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
-                shadow: sh(8, 20, .04),
-              ),
-
-              _row(
-                0,
-                base: 549,
-                h: 56,
-                icon: LucideIcons.globe,
-                title: l.languageTitle,
-                right: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      langLabel(lang),
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(
-                      LucideIcons.chevronRight,
-                      size: 16,
-                      color: Color(0xFF8A988F),
-                    ),
-                  ],
-                ),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => LanguageScreen(state: widget.state),
-                    ),
-                  );
-                },
-              ),
-
-              _row(
-                1,
-                base: 549,
-                h: 56,
-                icon: LucideIcons.moon,
-                title: l.darkModeTitle,
-                right: toggle('darkModeAtNight'),
-              ),
-
-              _row(
-                2,
-                base: 549,
-                h: 56,
-                icon: LucideIcons.activity,
-                title: l.dataSaverTitle,
-                sub: l.dataSaverSub,
-                right: toggle('dataSaver'),
-              ),
-
-              DTxt(
-                l.secSecurity,
-                x: 20,
-                y: 728,
-                s: 11,
-                wt: FontWeight.w700,
-                lh: 15.4,
-                c: C.accent,
-                ls: 1.2,
-              ),
-
-              DBox(
-                x: 20,
-                y: 754,
-                w: 372,
-                h: 126,
-                r: 24,
-                bg: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
-                shadow: sh(8, 20, .04),
-              ),
-
-              _row(
-                0,
-                base: 754,
-                h: 63,
-                icon: LucideIcons.lock,
-                title: l.changePasswordTitle,
-                right: const Icon(
-                  LucideIcons.chevronRight,
-                  size: 16,
-                  color: Color(0xFF8A988F),
-                ),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ResetPasswordScreen(state: widget.state),
-                    ),
-                  );
-                },
-              ),
-
-              _row(
-                1,
-                base: 754,
-                h: 63,
-                icon: LucideIcons.shield,
-                title: l.fingerprintTitle,
-                right: toggle('fingerprintUnlock'),
-              ),
-
-              // About VP Nexues is placed below the Security card.
-              DTxt(
-                l.aboutApp,
-                x: 20,
-                y: 955,
-                w: 372,
-                s: 14,
-                wt: FontWeight.w700,
-                lh: 20,
-                c: C.green,
-                align: TextAlign.center,
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => AboutScreen(state: widget.state),
-                    ),
-                  );
-                },
-              ),
-
-              DBox(
-                x: 20,
-                y: 890,
-                w: 372,
-                h: 60,
-                r: 24,
-                bg: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
-                shadow: sh(8, 20, .04),
-              ),
-
-              _row(
-                0,
-                base: 890,
-                h: 56,
-                 icon: LucideIcons.globe,
-                title: 'API server',
-                sub: widget.state.api.effectiveBaseUrl,
-                right: const Icon(
-                  LucideIcons.chevronRight,
-                  size: 16,
-                  color: Color(0xFF8A988F),
-                ),
-                onTap: () => _editApiBaseUrl(),
-              ),
-
-              if (_loading)
-                DTxt(
-                  l.loadingSettings,
-                  x: 80,
-                  y: 78,
-                  s: 11,
-                  lh: 15,
-                  c: C.muted,
-                ),
-            ],
+          const DTxt(
+            'DELIVERIES',
+            x: 20,
+            y: 100,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
           ),
-        ),
+          DBox(
+            x: 20,
+            y: 125,
+            w: 372,
+            h: 180,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          _row(
+            0,
+            icon: LucideIcons.zap,
+            title: 'Auto-accept nearby orders',
+            sub: 'Within 2 km of your location',
+            right: toggle('autoAcceptNearby'),
+          ),
+          _row(
+            1,
+            icon: LucideIcons.mapPin,
+            title: 'City, hub & delivery radius',
+            sub: '$city · $hub · $km km',
+            right: const Icon(
+              LucideIcons.chevronRight,
+              size: 16,
+              color: Color(0xFF8A988F),
+            ),
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ZoneScreen(state: widget.state),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+          ),
+          _row(
+            2,
+            icon: LucideIcons.navigation,
+            title: 'Navigation',
+            sub: navApp == 'in_app'
+                ? 'In-app maps'
+                : 'Google Maps · turn-by-turn',
+            right: ToggleSwitch(
+              on: navApp != 'in_app',
+              onColor: C.green,
+              onChanged: (v) =>
+                  _update('navigationApp', v ? 'google_maps' : 'in_app'),
+            ),
+          ),
+
+          const DTxt(
+            'ALERTS',
+            x: 20,
+            y: 317,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
+          ),
+          DBox(
+            x: 20,
+            y: 342,
+            w: 372,
+            h: 169,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          _row(
+            0,
+            base: 342,
+            h: 56.3,
+            icon: LucideIcons.volume1,
+            title: 'New order sound',
+            sub: 'Plays even on silent',
+            right: toggle('newOrderSound'),
+          ),
+          _row(
+            1,
+            base: 342,
+            h: 56.3,
+            icon: LucideIcons.wallet,
+            title: 'Payout & bonus alerts',
+            right: toggle('payoutAlerts'),
+          ),
+          _row(
+            2,
+            base: 342,
+            h: 56.3,
+            icon: LucideIcons.star,
+            title: 'Offers & campaigns',
+            right: toggle('offersCampaigns'),
+          ),
+
+          const DTxt(
+            'APP',
+            x: 20,
+            y: 523,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
+          ),
+          DBox(
+            x: 20,
+            y: 549,
+            w: 372,
+            h: 168,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          _row(
+            0,
+            base: 549,
+            h: 56,
+            icon: LucideIcons.globe,
+            title: 'Language',
+            right: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  langLabel(lang),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: C.muted,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: Color(0xFF8A988F),
+                ),
+              ],
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => LanguageScreen(state: widget.state),
+              ),
+            ),
+          ),
+          _row(
+            1,
+            base: 549,
+            h: 56,
+            icon: LucideIcons.moon,
+            title: 'Dark mode for night shifts',
+            right: toggle('darkModeAtNight'),
+          ),
+          _row(
+            2,
+            base: 549,
+            h: 56,
+            icon: LucideIcons.activity,
+            title: 'Data saver',
+            sub: 'Lighter maps on 3G / weak signal',
+            right: toggle('dataSaver'),
+          ),
+
+          const DTxt(
+            'SECURE SIGN IN',
+            x: 20,
+            y: 728,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.accent,
+            ls: 1.2,
+          ),
+          DBox(
+            x: 20,
+            y: 754,
+            w: 372,
+            h: 100,
+            r: 24,
+            bg: Colors.white,
+            border: Border.all(color: C.line),
+            shadow: sh(8, 20, .04),
+          ),
+          _row(
+            0,
+            base: 754,
+            h: 100,
+            icon: LucideIcons.shieldCheck,
+            title: 'Phone verification',
+            sub: 'Your partner account uses a verified mobile number',
+            right: const Icon(LucideIcons.check, size: 18, color: C.green),
+          ),
+
+          if (_loading)
+            const DTxt(
+              'Loading settings…',
+              x: 80,
+              y: 78,
+              s: 11,
+              lh: 15,
+              c: C.muted,
+            ),
+        ],
       ),
     );
   }
@@ -544,58 +325,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             SizedBox(
               width: 32,
               height: 32,
-              child: Center(
-                child: Icon(
-                  icon,
-                  size: 16,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
+              child: Center(child: Icon(icon, size: 16, color: C.green)),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      softWrap: true,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13.5,
-                        height: 1.12,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
                     ),
-                    if (sub != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
+                  ),
+                  if (sub != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
                         sub,
                         maxLines: 1,
-                        softWrap: false,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontFamily: 'Inter',
-                          fontSize: 11,
-                          height: 1.15,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: 12,
+                          color: C.muted,
                         ),
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 8),
@@ -617,15 +382,13 @@ class LanguageScreen extends StatefulWidget {
 }
 
 class _LanguageScreenState extends State<LanguageScreen> {
-  // Keep this list aligned with the backend app_language enum.
-  // Supported languages: en, ta, hi, ml, te, kn.
   static const _langs = [
-    ('Aa', 'English', 'Default', 'en', false),
+    ('Aa', 'English', 'English', 'en', false),
     ('த', 'தமிழ்', 'Tamil', 'ta', false),
     ('हि', 'हिन्दी', 'Hindi', 'hi', false),
     ('മ', 'മലയാളം', 'Malayalam', 'ml', false),
-    ('తె', 'తెలుగు', 'Telugu', 'te', false),
-    ('ಕ', 'ಕನ್ನಡ', 'Kannada', 'kn', false),
+    ('తె', 'తెలుగు', 'Telugu · coming soon', 'te', true),
+    ('ಕ', 'ಕನ್ನಡ', 'Kannada · coming soon', 'kn', true),
   ];
 
   String _sel = 'en';
@@ -635,153 +398,91 @@ class _LanguageScreenState extends State<LanguageScreen> {
   @override
   void initState() {
     super.initState();
-
-    // The selected language is stored on the partner profile.
-    _sel = asString(
-      widget.state.isLocalizationTestMode
-          ? widget.state.settings['language']
-          : widget.state.partner?['language'],
-      asString(widget.state.settings['language'], 'en'),
-    );
-
-    // Guard against an old/unsupported value being returned by local state.
-    if (!_langs.any((language) => language.$4 == _sel)) {
-      _sel = 'en';
-    }
-
-    _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
-
+    _sel = widget.state.locale.languageCode;
     _load();
   }
 
   Future<void> _load() async {
-    // Test mode: do not send API requests.
-    if (widget.state.isLocalizationTestMode) {
-      if (!mounted) return;
-
-      setState(() {
-        _voice = asBool(widget.state.settings['voiceNavigation'] ?? true);
-      });
-
-      return;
-    }
-
-    // Normal mode: get voice navigation preference from backend.
     try {
       final res = await widget.state.api.get('/v1/me/settings');
-
       if (!mounted) return;
-
       final m = res is Map
           ? Map<String, dynamic>.from(res)
           : <String, dynamic>{};
-
-      if (m.containsKey('voiceNavigation')) {
-        setState(() {
-          _voice = asBool(m['voiceNavigation']);
-        });
+      if (m.containsKey('voiceNavigation') && m['voiceNavigation'] is bool) {
+        setState(() => _voice = m['voiceNavigation'] as bool);
       }
     } catch (_) {}
   }
 
-  /// Voice navigation is a preference, so save it the moment the switch is
-  /// flipped instead of waiting for the APPLY button.
-  Future<void> _saveVoice(bool value) async {
-    final previous = _voice;
-    setState(() => _voice = value);
-    widget.state.updateLocalSettings({'voiceNavigation': value});
-
-    if (widget.state.isLocalizationTestMode ||
-        widget.state.api.isLocalSession) {
-      return;
-    }
-
-    try {
-      final saved = await widget.state.api.patch(
-        '/v1/me/settings',
-        body: {'voiceNavigation': value},
-      );
-      if (saved is Map) {
-        widget.state.updateLocalSettings(Map<String, dynamic>.from(saved));
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _voice = previous);
-      widget.state.updateLocalSettings({'voiceNavigation': previous});
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : AppLocalizations.of(context).errSaveSetting,
-      );
-    }
-  }
-
   Future<void> _apply() async {
     setState(() => _busy = true);
-
+    var languageSaved = false;
+    var voiceSaved = false;
+    String? languageError;
+    String? voiceError;
     try {
-      if (widget.state.isLocalizationTestMode ||
-          widget.state.api.isLocalSession) {
-        // Test/local mode: update language locally.
-        widget.state.updateLocalSettings({
-          'language': _sel,
-          'voiceNavigation': _voice,
-        });
-        widget.state.applyLocalLanguage(_sel);
-      } else {
-        // Language belongs to the partner profile, not partner_settings.
-        // This also updates the app locale immediately, before the request.
-        await widget.state.saveLanguage(_sel);
-
-        // Voice navigation is normally saved as soon as the switch changes.
-        // Retry it here so a previous offline toggle is not lost, but never
-        // let it block the language change.
-        try {
-          await widget.state.api.patch(
-            '/v1/me/settings',
-            body: {'voiceNavigation': _voice},
-          );
-        } catch (_) {}
+      // Save each preference independently so a failure in one does not hide
+      // or undo a change that already succeeded.
+      try {
+        await widget.state.saveProfile({'language': _sel});
+        languageSaved = true;
+      } catch (e) {
+        languageError =
+            e is ApiException ? e.message : 'Could not save the language';
       }
-
+      try {
+        await widget.state.saveSettings({'voiceNavigation': _voice});
+        voiceSaved = true;
+      } catch (e) {
+        voiceError = e is ApiException
+            ? e.message
+            : 'Could not save the voice setting';
+      }
+      if (languageSaved) {
+        // saveProfile already refreshes /v1/me; apply the new language locally.
+        widget.state.applyLocalLanguage(_sel);
+      }
       if (!mounted) return;
-
-      showToast(
-        context,
-        AppLocalizations.of(context).languageSetTo(langLabel(_sel)),
-      );
-
-      Navigator.of(context).maybePop();
-    } catch (e) {
-      if (mounted) {
+      if (languageSaved && voiceSaved) {
+        showToast(context, 'Language set to ${langLabel(_sel)}');
+        Navigator.of(context).maybePop();
+      } else if (languageSaved) {
+        // Partial success: keep the screen open so the user can retry the
+        // voice setting, and describe exactly what was saved.
         showToast(
           context,
-          e is ApiException
-              ? e.message
-              : AppLocalizations.of(context).errChangeLanguage,
+          'Language saved, but the voice setting could not be saved'
+          '${voiceError == null ? '.' : ': $voiceError'}',
+        );
+      } else if (voiceSaved) {
+        showToast(
+          context,
+          'Voice setting saved, but the language could not be changed'
+          '${languageError == null ? '.' : ': $languageError'}',
+        );
+      } else {
+        showToast(
+          context,
+          languageError ??
+              voiceError ??
+              'Could not save your language settings',
         );
       }
     } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
-
-          BackBar(title: l.appLanguageTitle),
-
-          DTxt(
-            l.appLanguageDesc,
+          const BackBar(title: 'App language'),
+          const DTxt(
+            'Choose the language for menus, alerts and voice navigation.',
             x: 20,
             y: 104,
             w: 350,
@@ -789,42 +490,30 @@ class _LanguageScreenState extends State<LanguageScreen> {
             lh: 19,
             c: C.muted,
           ),
-
-          Positioned(
-            left: 20,
-            top: 154,
-            width: 372,
-            height: 510,
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              physics: const BouncingScrollPhysics(),
-              itemCount: _langs.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
-              itemBuilder: (context, i) {
-                final selected = _sel == _langs[i].$4;
-
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _busy
-                      ? null
-                      : () {
-                          setState(() {
-                            _sel = _langs[i].$4;
-                          });
-                        },
+          for (var i = 0; i < _langs.length; i++)
+            Positioned(
+              left: 20,
+              top: 154 + i * 85,
+              width: 372,
+              height: 73,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: (_busy || _langs[i].$5)
+                    ? null
+                    : () => setState(() => _sel = _langs[i].$4),
+                child: Opacity(
+                  opacity: _langs[i].$5 ? .5 : 1,
                   child: Container(
-                    height: 73,
                     padding: const EdgeInsets.symmetric(horizontal: 15),
                     decoration: BoxDecoration(
-                      color: selected
-                          ? Theme.of(context).colorScheme.secondaryContainer
-                          : Theme.of(context).colorScheme.surface,
+                      color: _sel == _langs[i].$4
+                          ? const Color(0xFFE6F2D6)
+                          : Colors.white,
                       borderRadius: BorderRadius.circular(22),
                       border: Border.all(
-                        color: selected
-                            ? Theme.of(context).colorScheme.primary
-                                  .withValues(alpha: 0.35)
-                            : Theme.of(context).dividerColor,
+                        color: _sel == _langs[i].$4
+                            ? const Color(0xFFD3E6BD)
+                            : C.line,
                       ),
                     ),
                     child: Row(
@@ -834,11 +523,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
                           height: 48,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: selected
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
+                            color: _sel == _langs[i].$4
+                                ? C.green
+                                : const Color(0xFFEEF5DB),
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Text(
@@ -847,9 +534,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
                               fontFamily: 'Inter',
                               fontSize: 20,
                               fontWeight: FontWeight.w700,
-                              color: selected
-                                  ? Theme.of(context).colorScheme.onPrimary
-                                  : Theme.of(context).colorScheme.primary,
+                              color: _sel == _langs[i].$4
+                                  ? Colors.white
+                                  : C.green,
                             ),
                           ),
                         ),
@@ -861,82 +548,65 @@ class _LanguageScreenState extends State<LanguageScreen> {
                             children: [
                               Text(
                                 _langs[i].$2,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 17,
                                   fontWeight: FontWeight.w700,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
+                                  color: C.ink,
                                 ),
                               ),
                               Text(
                                 _langs[i].$3,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                                  color: C.muted,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        if (selected)
-                          Icon(
+                        if (_sel == _langs[i].$4)
+                          const Icon(
                             LucideIcons.check,
                             size: 16,
-                            color: Theme.of(context).colorScheme.primary,
+                            color: C.green,
                           ),
                       ],
                     ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
-          ),
-
           DBox(
             x: 20,
-            y: 680,
+            y: 663,
             w: 372,
             h: 65,
             r: 22,
-            bg: Theme.of(context).colorScheme.surfaceContainerHighest,
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
+            bg: const Color(0xFFEEF5DB),
+            border: Border.all(color: const Color(0xFFDDEBC3)),
           ),
-
-          DTxt(
-            l.voiceNavTitle,
+          const DTxt(
+            'Voice navigation in same language',
             x: 36,
-            y: 694,
+            y: 677,
             s: 14,
             wt: FontWeight.w700,
             lh: 20,
           ),
-
-          DTxt(l.voiceNavSub, x: 36, y: 715, s: 12, lh: 16.8),
-
+          const DTxt('Turn-by-turn directions', x: 36, y: 698, s: 12, lh: 16.8),
           ToggleSwitch(
             x: 325,
-            y: 698,
+            y: 681,
             on: _voice,
             onColor: C.green,
-            onChanged: _saveVoice,
+            onChanged: (v) => setState(() => _voice = v),
           ),
-
-          Positioned(
-            left: 20,
-            right: 20,
-            // Keep the button above DesignCanvas's 30px bottom safe area.
-            bottom: 40,
-            child: Btn(
-              label: _busy ? l.saving : l.apply,
-              onTap: _busy ? null : _apply,
-            ),
+          Btn(
+            y: 839,
+            label: _busy ? 'SAVING…' : 'APPLY',
+            onTap: _busy ? null : _apply,
           ),
         ],
       ),

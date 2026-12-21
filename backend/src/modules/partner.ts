@@ -14,7 +14,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
   /** Profile screen header + Personal info. */
   app.get('/', async (req) => {
     const p = await one(
-      `SELECT p.id, p.partner_code, p.full_name, p.phone, p.email, p.status, p.kyc_status, p.is_online, p.language,
+      `SELECT p.id, p.partner_code, p.full_name, p.phone, p.phone_verified_at, (p.phone_verified_at IS NOT NULL) AS phone_verified, p.email, p.status, p.kyc_status, p.is_online, p.language,
               p.date_of_birth, p.blood_group, p.address, p.rating, p.referral_code, p.vehicle_type, p.delivery_radius_km,
               p.created_at AS partner_since,
               json_build_object('id', c.id, 'name', c.name) AS city,
@@ -45,7 +45,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
-  /** Home → Online / Offline toggle. Only fully-verified, active partners can go online. */
+  /** Home → Online / Offline toggle. In production only active partners may go online; trial mode allows everyone. */
   app.put('/online', async (req) => {
     const { online } = parse(z.object({ online: z.boolean() }), req.body)
     const p = await one<{ status: string; kyc_status: string }>(`SELECT status, kyc_status FROM partners WHERE id = $1`, [partnerId(req)])
@@ -56,16 +56,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
   })
 
   /** Settings screen. */
-  const ensureSettings = async (pid: string) => {
-    let settings = await one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [pid])
-    if (!settings) {
-      await query(`INSERT INTO partner_settings (partner_id) VALUES ($1) ON CONFLICT (partner_id) DO NOTHING`, [pid])
-      settings = await one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [pid])
-    }
-    return settings ?? {}
-  }
-
-  app.get('/settings', async (req) => ensureSettings(partnerId(req)))
+  app.get('/settings', async (req) => one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)]))
 
   app.patch('/settings', async (req) => {
     const b = parse(z.object({
@@ -73,15 +64,13 @@ export default async function partnerRoutes(app: FastifyInstance) {
       payoutAlerts: z.boolean(), offersCampaigns: z.boolean(), darkModeAtNight: z.boolean(), dataSaver: z.boolean(),
       voiceNavigation: z.boolean(), fingerprintUnlock: z.boolean(),
     }).partial(), req.body)
-    const pid = partnerId(req)
-    await ensureSettings(pid)
     const snake = (k: string) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())
     const keys = Object.keys(b)
     if (keys.length) {
       await query(`UPDATE partner_settings SET ${keys.map((k, i) => `${snake(k)} = $${i + 2}`).join(', ')} WHERE partner_id = $1`,
-        [pid, ...keys.map((k) => (b as any)[k])])
+        [partnerId(req), ...keys.map((k) => (b as any)[k])])
     }
-    return ensureSettings(pid)
+    return one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)])
   })
 
   /** My zone screen: hub, radius options, areas covered. */
@@ -93,7 +82,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
               COALESCE(h.recommended_radius_km, 5) AS recommended_radius_km,
               COALESCE(h.areas_by_radius, '{}'::jsonb) AS areas_by_radius,
               c.name AS city
-       FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = $1`,
+       FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = $1`,
       [partnerId(req)],
     )
     if (!z1) throw notFound('Partner')
@@ -109,8 +98,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
     )
     if (!p) throw notFound('Partner')
 
-    // Partners in cities without a pilot hub yet have no hub-specific limits,
-    // so let them use the standard radius options.
+    // Partners without an assigned hub have no hub-specific limits, so allow the standard radius options.
     const allowed = (p.allowed_radii_km ?? [3, 5, 7]).map(Number)
     if (!allowed.includes(radiusKm)) {
       throw new AppError(

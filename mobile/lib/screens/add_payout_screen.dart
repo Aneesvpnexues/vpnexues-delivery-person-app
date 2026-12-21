@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class AddPayoutScreen extends StatefulWidget {
   const AddPayoutScreen({super.key, required this.state, required this.mode});
@@ -32,7 +34,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   @override
   void initState() {
     super.initState();
-    _name.text = widget.state.name;
+    final name = widget.state.name.trim();
+    _name.text = name.toLowerCase() == 'partner' ? '' : name;
+    _primary = widget.state.payoutDraftPrimary;
+    _backup = widget.state.payoutDraftBackup;
     for (final c in [_acc, _acc2, _ifsc, _upi]) {
       c.addListener(() => setState(() {}));
     }
@@ -46,16 +51,32 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     super.dispose();
   }
 
-  bool get _accMatch => _acc.text.length >= 9 && _acc.text == _acc2.text;
-  bool get _ifscOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifsc.text);
-  bool get _upiOk => RegExp(r'^[\w.-]{2,}@[a-z]{2,}$', caseSensitive: false).hasMatch(_upi.text.trim());
-  String get _handle => '@${_upi.text.split('@').length > 1 ? _upi.text.split('@')[1] : ''}';
+  String get _accText => _acc.text.trim();
+  String get _acc2Text => _acc2.text.trim();
+  String get _ifscText => _ifsc.text.trim().toUpperCase();
+  String get _upiText => _upi.text.trim().toLowerCase();
+
+  bool get _accMatch => _accText.length >= 9 && _accText == _acc2Text;
+  bool get _ifscOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifscText);
+  bool get _upiOk => RegExp(r'^[\w.-]{2,}@[a-z]{2,}$', caseSensitive: false).hasMatch(_upiText);
+  String get _handle => '@${_upiText.split('@').length > 1 ? _upiText.split('@')[1] : ''}';
 
   Future<void> _saveBank() async {
-    if (_name.text.trim().length < 2) return _fail('Enter the account holder’s name');
-    if (_acc.text.length < 9) return _fail('Account number must be 9–18 digits');
-    if (_acc.text != _acc2.text) return _fail('The account numbers don’t match');
-    if (!_ifscOk) return _fail('Enter a valid 11-character IFSC');
+    if (_busy) return;
+    if (_name.text.trim().toLowerCase() == 'partner') {
+      return _fail('Enter the account holder name as shown on your bank account');
+    }
+    final nameErr = Validators.name(_name.text, what: 'the account holder’s name');
+    if (nameErr != null) return _fail(nameErr);
+    final accErr = Validators.accountNumber(_accText);
+    if (accErr != null) return _fail(accErr);
+    if (_acc2Text.isEmpty) return _fail('Re-enter your account number');
+    if (_accText != _acc2Text) return _fail('The account numbers don’t match');
+    final ifscErr = Validators.ifsc(_ifscText);
+    if (ifscErr != null) return _fail(ifscErr);
+    if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
+      return _fail('Enter a valid bank name');
+    }
     setState(() {
       _busy = true;
     });
@@ -63,9 +84,9 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       await widget.state.api.post('/v1/payout-methods', body: {
         'type': 'bank_account',
         'accountHolderName': _name.text.trim(),
-        'accountNumber': _acc.text,
-        'confirmAccountNumber': _acc2.text,
-        'ifsc': _ifsc.text,
+        'accountNumber': _accText,
+        'confirmAccountNumber': _acc2Text,
+        'ifsc': _ifscText,
         if (_bank.text.trim().isNotEmpty) 'bankName': _bank.text.trim(),
         'accountType': _type,
         'makePrimary': true,
@@ -81,18 +102,22 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   }
 
   Future<void> _saveUpi() async {
-    if (!_upiOk) return _fail('Enter a valid UPI ID, like name@okhdfcbank');
+    final upiErr = Validators.upi(_upiText);
+    if (upiErr != null) return _fail(upiErr);
     setState(() {
       _busy = true;
     });
     try {
       await widget.state.api.post('/v1/payout-methods', body: {
         'type': 'upi',
-        'upiVpa': _upi.text.trim(),
+        'upiVpa': _upiText,
         'makePrimary': _primary,
         'keepBankAsBackup': _backup,
       });
       if (!mounted) return;
+      // Keep the user's chosen preferences for next time.
+      widget.state.payoutDraftPrimary = _primary;
+      widget.state.payoutDraftBackup = _backup;
       showToast(context, 'UPI ID saved. Verification takes a few minutes.');
       Navigator.of(context).pop();
     } catch (e) {
@@ -114,9 +139,15 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return DesignCanvas(
-      child: Stack(
-        children: [
+      child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset + 24 : 24),
+        child: SizedBox(
+          height: 870,
+          child: Stack(
+            children: [
           const Backdrop(),
           BackBar(title: _isUpi ? 'Add payout method' : 'Add bank account'),
           DBox(x: 20, y: 105, w: 372, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
@@ -155,7 +186,9 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
 
           if (_isUpi) ..._upiBody() else ..._bankBody(),
 
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -208,7 +241,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         child: TextField(
           controller: _bank,
           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             filled: false,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
@@ -218,13 +251,13 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             focusedErrorBorder: InputBorder.none,
             isDense: true,
             contentPadding: EdgeInsets.zero,
-            hintText: 'Bank name (e.g. HDFC Bank)',
+            hintText: tr(context, 'Bank name (e.g. HDFC Bank)'),
             hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
           ),
         ),
       ),
       DTxt(
-        _ifscOk ? 'Branch code ${_ifsc.text.substring(5)}' : 'Enter the IFSC from your cheque book',
+        _ifscOk ? 'Branch code ${_ifscText.substring(5)}' : 'Enter the IFSC from your cheque book',
         x: 90,
         y: top + 408,
         s: 12,
@@ -353,8 +386,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
           onChanged: (v) => setState(() {
             if (i == 0) {
               _primary = v;
+              widget.state.payoutDraftPrimary = v;
             } else {
               _backup = v;
+              widget.state.payoutDraftBackup = v;
             }
           }),
           onColor: C.green,

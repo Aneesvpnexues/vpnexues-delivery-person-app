@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import 'bank_screen.dart';
+import '../i18n/tr_text.dart';
 
 class BankPayoutScreen extends StatefulWidget {
   const BankPayoutScreen({
@@ -144,7 +145,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                         child: Transform.rotate(
                           angle: -.55,
                           child: Icon(Icons.eco_rounded, size: 120,
-                              color: const Color(0xFFB9D69B).withOpacity(.18)),
+                              color: const Color(0xFFB9D69B).withValues(alpha: .18)),
                         ),
                       ),
                       Padding(
@@ -224,7 +225,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                   disabledBackgroundColor: const Color(0xFF9EB8AA),
                                   foregroundColor: Colors.white,
                                   elevation: 7,
-                                  shadowColor: _green.withOpacity(.20),
+                                  shadowColor: _green.withValues(alpha: .20),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
                                 ),
                                 child: _busy
@@ -266,7 +267,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
       ),
       boxShadow: [
         BoxShadow(
-          color: _green.withOpacity(.14),
+          color: _green.withValues(alpha: .14),
           blurRadius: 16,
           offset: const Offset(0, 7),
         ),
@@ -293,7 +294,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '₹${_balanceRupees.toStringAsFixed(2)}',
+            '₹${(widget.availableBalancePaise / 100).toStringAsFixed(2)}',
             textAlign: TextAlign.left,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -474,7 +475,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
         color: _ink, fontWeight: FontWeight.w700, fontSize: 11,
       )),
     ),
-    onPressed: () => _setAmount(value > _balanceRupees ? _balanceRupees : value),
+    onPressed: () => _setAmount(value),
     backgroundColor: Colors.white,
     side: const BorderSide(color: _line),
     padding: EdgeInsets.zero,

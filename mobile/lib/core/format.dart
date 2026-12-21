@@ -11,8 +11,16 @@ double asDouble(dynamic v, [double fallback = 0]) {
   return double.tryParse('$v') ?? fallback;
 }
 
-String asString(dynamic v, [String fallback = '']) =>
-    v == null ? fallback : '$v';
+String asString(dynamic v, [String fallback = '']) {
+  if (v == null) return fallback;
+  if (v is String) return v;
+  if (v is Map) {
+    // Some backends/drivers serialize DB values (e.g. citext) as {type, value}.
+    final value = v['value'] ?? v['vpa'] ?? v['upiVpa'] ?? v['name'];
+    if (value != null && value is! Map && value is! List) return '$value';
+  }
+  return '$v';
+}
 
 bool asBool(dynamic v) => v == true;
 
@@ -99,6 +107,7 @@ String statusLabel(String status) {
     'open': 'Open',
     'resolved': 'Resolved',
     'closed': 'Closed',
+    'onboarding': 'Onboarding',
     'active': 'Active',
     'suspended': 'Suspended',
     'deactivated': 'Deactivated',
@@ -109,6 +118,17 @@ String statusLabel(String status) {
     'weekly': 'Weekly',
   };
   return labels[status] ?? status.replaceAll('_', ' ');
+}
+
+/// KYC labels use the backend `kyc_status` enum verbatim in readable form.
+String kycStatusLabel(String status) {
+  const labels = {
+    'not_started': 'KYC not started',
+    'in_review': 'KYC in review',
+    'verified': 'KYC verified',
+    'rejected': 'KYC rejected',
+  };
+  return labels[status] ?? 'KYC ${statusLabel(status).toLowerCase()}';
 }
 
 String docLabel(String type) {

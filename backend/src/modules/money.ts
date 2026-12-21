@@ -12,8 +12,8 @@ const METHOD_COLS = `id, type, account_holder_name, account_last4, ifsc, bank_na
 const bankSchema = z.object({
   type: z.literal('bank_account'),
   accountHolderName: z.string().trim().min(2).max(80),
-  accountNumber: z.string().regex(/^\d{9,18}$/, 'Account number must be 9–18 digits'),
-  confirmAccountNumber: z.string(),
+  accountNumber: z.string().trim().regex(/^\d{9,18}$/, 'Account number must be 9–18 digits'),
+  confirmAccountNumber: z.string().trim(),
   ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid IFSC'),
   bankName: z.string().trim().max(80).optional(),
   branch: z.string().trim().max(120).optional(),
@@ -24,8 +24,9 @@ const bankSchema = z.object({
 const upiSchema = z.object({
   type: z.literal('upi'),
   upiVpa: z.string().trim().toLowerCase().regex(/^[\w.-]{2,256}@[a-z]{2,64}$/, 'Enter a valid UPI ID'),
-  makePrimary: z.boolean().default(false),
-  keepBankAsBackup: z.boolean().default(true),
+  makePrimary: z.boolean().default(true),
+  keepBankAsBackup: z.boolean().default(false),
+  makeBackup: z.boolean().optional(),
 })
 
 /** Payout methods, earnings, transactions and payouts. */
@@ -41,15 +42,25 @@ export default async function moneyRoutes(app: FastifyInstance) {
     const b = parse(z.discriminatedUnion('type', [bankSchema as any, upiSchema]), req.body) as z.infer<typeof bankSchema> | z.infer<typeof upiSchema>
     const pid = partnerId(req)
     const m = await tx(async (db) => {
-      if (b.makePrimary) await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
-      if (b.type === 'upi' && b.makePrimary && b.keepBankAsBackup) {
-        await query(`UPDATE payout_methods SET is_backup = true WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`, [pid], db)
+      if (b.makePrimary) {
+        await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
+        const keepBackup = b.type === 'upi' && (b.keepBankAsBackup || b.makeBackup === true)
+        if (b.type === 'upi') {
+          // Always write the requested backup state so clearing the option
+          // also clears an earlier is_backup flag on bank accounts.
+          await query(
+            `UPDATE payout_methods SET is_backup = $2 WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`,
+            [pid, keepBackup], db,
+          )
+        } else {
+          await query(`UPDATE payout_methods SET is_backup = false WHERE partner_id = $1 AND is_backup`, [pid], db)
+        }
       }
       return b.type === 'bank_account'
         ? one(
             `INSERT INTO payout_methods (partner_id, type, account_holder_name, account_number_enc, account_last4, ifsc, bank_name, branch, account_type, is_primary)
              VALUES ($1, 'bank_account', $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${METHOD_COLS}`,
-            [pid, b.accountHolderName, encrypt(b.accountNumber), b.accountNumber.slice(-4), b.ifsc, b.bankName ?? null, b.branch ?? null, b.accountType, b.makePrimary], db)
+            [pid, b.accountHolderName, encrypt(b.accountNumber), b.accountNumber.slice(-4), b.ifsc, b.bankName || null, b.branch || null, b.accountType, b.makePrimary], db)
         : one(
             `INSERT INTO payout_methods (partner_id, type, upi_vpa, is_primary) VALUES ($1, 'upi', $2, $3) RETURNING ${METHOD_COLS}`,
             [pid, b.upiVpa, b.makePrimary], db)
@@ -65,7 +76,7 @@ export default async function moneyRoutes(app: FastifyInstance) {
       const m = await one(`SELECT id FROM payout_methods WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, partnerId(req)], db)
       if (!m) throw notFound('Payout method')
       await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [partnerId(req)], db)
-      return one(`UPDATE payout_methods SET is_primary = true WHERE id = $1 RETURNING ${METHOD_COLS}`, [id], db)
+      return one(`UPDATE payout_methods SET is_primary = true, is_backup = false WHERE id = $1 RETURNING ${METHOD_COLS}`, [id], db)
     })
   })
 
@@ -79,14 +90,9 @@ export default async function moneyRoutes(app: FastifyInstance) {
   // ---------- Earnings (Earnings tab) ----------
 
   app.get('/earnings/summary', async (req) => {
-    const { range } = parse(z.object({ range: z.enum(['today', 'yesterday', 'week', 'month', 'year']).default('today') }), req.query)
+    const { range } = parse(z.object({ range: z.enum(['today', 'week', 'month', 'year']).default('today') }), req.query)
+    const trunc = { today: 'day', week: 'week', month: 'month', year: 'year' }[range]
     const pid = partnerId(req)
-    const whereRange = range === 'yesterday'
-      ? `created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata'
-         AND created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`
-      : `created_at >= date_trunc($2, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`
-    const trunc = { today: 'day', yesterday: 'day', week: 'week', month: 'month', year: 'year' }[range]
-    const rangeParams = range === 'yesterday' ? [pid] : [pid, trunc]
     const [totals, byHour, balance, nextPayout] = await Promise.all([
       one(
         `SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise,
@@ -94,13 +100,13 @@ export default async function moneyRoutes(app: FastifyInstance) {
                 COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise,
                 COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise,
                 count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries
-         FROM wallet_ledger WHERE partner_id = $1 AND ${whereRange}`,
-        rangeParams),
+         FROM wallet_ledger WHERE partner_id = $1 AND created_at >= date_trunc($2, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
+        [pid, trunc]),
       query(
         `SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise
          FROM wallet_ledger WHERE partner_id = $1 AND type IN ('delivery_base','delivery_distance','tip')
-           AND ${whereRange}
-         GROUP BY 1 ORDER BY 1`, rangeParams),
+           AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+         GROUP BY 1 ORDER BY 1`, [pid]),
       one(`SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = $1`, [pid]),
       one(`SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at`),
     ])

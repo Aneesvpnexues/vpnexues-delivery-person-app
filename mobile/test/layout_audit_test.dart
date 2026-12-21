@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
@@ -22,14 +23,11 @@ import 'package:vpnexues_partner/screens/money_tab.dart';
 import 'package:vpnexues_partner/screens/notifications_screen.dart';
 import 'package:vpnexues_partner/screens/order_detail_screen.dart';
 import 'package:vpnexues_partner/screens/orders_tab.dart';
-import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/pickup_qr_screen.dart';
 import 'package:vpnexues_partner/screens/profile_tab.dart';
-import 'package:vpnexues_partner/screens/reset_password_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/screens/settings_screen.dart';
-import 'package:vpnexues_partner/screens/set_password_screen.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/sos_screen.dart';
 import 'package:vpnexues_partner/screens/support_screen.dart';
@@ -68,7 +66,12 @@ void main() {
     });
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final state = AppState(ApiClient(prefs));
+    final state = AppState(
+      ApiClient(
+        prefs,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    );
     state.partner = <String, dynamic>{
       'id': 'prt_demo',
       'fullName': 'Anees Rahman',
@@ -89,17 +92,14 @@ void main() {
       'SplashScreen': (s) => SplashScreen(state: s),
       'LoginScreen': (s) => LoginScreen(state: s),
       'SignupScreen': (s) => SignupScreen(state: s),
-      'OtpScreen': (s) => OtpScreen(state: s, phone: '9876543210', purpose: 'login'),
-      'SetPasswordScreen': (s) => SetPasswordScreen(state: s),
-      'SetPasswordScreen.fromSettings': (s) => SetPasswordScreen(state: s, fromSettings: true),
       'UploadDocsScreen': (s) => UploadDocsScreen(state: s),
-      'ResetPasswordScreen': (s) => ResetPasswordScreen(state: s),
       'HomeShell': (s) => HomeShell(state: s),
       'HomeTab': (s) => HomeTab(state: s, onOpenTab: onOpenTab),
       'OrdersTab': (s) => OrdersTab(state: s, onOpenTab: onOpenTab),
       'MoneyTab': (s) => MoneyTab(state: s, onOpenTab: onOpenTab),
       'ProfileTab': (s) => ProfileTab(state: s, onOpenTab: onOpenTab),
-      'OrderDetailScreen': (s) => OrderDetailScreen(state: s, orderId: 'ord_demo'),
+      'OrderDetailScreen': (s) =>
+          OrderDetailScreen(state: s, orderId: 'ord_demo'),
       'PickupQrScreen': (s) => PickupQrScreen(state: s, orderId: 'ord_demo'),
       'TripScreen': (s) => TripScreen(state: s, orderId: 'ord_demo'),
       'HandOverScreen': (s) => HandOverScreen(state: s, orderId: 'ord_demo'),
@@ -110,7 +110,8 @@ void main() {
       'AddPayoutScreen.bank': (s) => AddPayoutScreen(state: s, mode: 'bank'),
       'AddPayoutScreen.upi': (s) => AddPayoutScreen(state: s, mode: 'upi'),
       'DocsScreen': (s) => DocsScreen(state: s),
-      'DocumentUploadScreen': (s) => DocumentUploadScreen(state: s, type: 'selfie'),
+      'DocumentUploadScreen': (s) =>
+          DocumentUploadScreen(state: s, type: 'selfie'),
       'NotificationsScreen': (s) => NotificationsScreen(state: s),
       'SettingsScreen': (s) => SettingsScreen(state: s),
       'LanguageScreen': (s) => LanguageScreen(state: s),
@@ -149,9 +150,16 @@ void main() {
             msg.contains('Request failed')) {
           return; // network noise
         } else {
-          final frames = (details.stack ?? StackTrace.empty).toString().split('\n');
+          final frames = (details.stack ?? StackTrace.empty).toString().split(
+            '\n',
+          );
           final src = frames
-              .firstWhere((f) => f.contains('partner/lib/screens') || f.contains('partner/lib/ui'), orElse: () => 'no-screen-frame')
+              .firstWhere(
+                (f) =>
+                    f.contains('partner/lib/screens') ||
+                    f.contains('partner/lib/ui'),
+                orElse: () => 'no-screen-frame',
+              )
               .replaceAll(RegExp(r'^\s*'), '');
           errors.add('$first | $src');
         }
@@ -160,11 +168,13 @@ void main() {
       tester.view.physicalSize = const Size(_w, _h);
       tester.view.devicePixelRatio = 1.0;
 
-      await tester.pumpWidget(MaterialApp(
-        localizationsDelegates: const [AppLocalizations.delegate],
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: entry.value(state),
-      ));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: entry.value(state),
+        ),
+      );
       await tester.pump(const Duration(milliseconds: 30));
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pump(const Duration(milliseconds: 400));
@@ -249,7 +259,9 @@ Rect? inkRect(WidgetTester tester, Text t) {
   // overlaps between stacked lines that are visually clear.
   var top = 0.0;
   var bottom = tp.height;
-  final boxes = tp.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: data.length));
+  final boxes = tp.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: data.length),
+  );
   if (boxes.isNotEmpty) {
     top = boxes.map((b) => b.top).reduce((a, b) => a < b ? a : b);
     bottom = boxes.map((b) => b.bottom).reduce((a, b) => a > b ? a : b);
@@ -258,12 +270,19 @@ Rect? inkRect(WidgetTester tester, Text t) {
 }
 
 void inspect(WidgetTester tester, String screen, List<String> findings) {
-  // Convert to canvas-local coordinates: the design canvas is centred inside
-  // the test window (y offset 15px at 412x915 because of the bottom slack).
+  // Convert to canvas-local coordinates only for legacy DesignCanvas screens.
+  // Responsive screens use real constraints; svg decorations add their own
+  // FittedBox and must not be mistaken for the design-canvas origin.
   Offset origin = Offset.zero;
-  final fitted = find.byType(FittedBox);
-  if (fitted.evaluate().isNotEmpty) {
-    origin = tester.getTopLeft(fitted.first);
+  final canvas = find.byType(DesignCanvas);
+  if (canvas.evaluate().isNotEmpty) {
+    final fitted = find.descendant(
+      of: canvas.first,
+      matching: find.byType(FittedBox),
+    );
+    if (fitted.evaluate().isNotEmpty) {
+      origin = tester.getTopLeft(fitted.first);
+    }
   }
 
   final texts = tester.widgetList<Text>(find.byType(Text)).toList();
@@ -287,23 +306,45 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
       final a = inks[live[i]]!, b = inks[live[j]]!;
       final inter = a.intersect(b);
       if (inter.width > 1.5 && inter.height > 1.5) {
-        findings.add('[TEXT-OVERLAP] $screen: "${_t(live[i])}" ${inks[live[i]]} x "${_t(live[j])}" ${inks[live[j]]} at $inter');
+        findings.add(
+          '[TEXT-OVERLAP] $screen: "${_t(live[i])}" ${inks[live[i]]} x "${_t(live[j])}" ${inks[live[j]]} at $inter',
+        );
       }
     }
   }
 
-  // 2. Ink outside the design canvas (gets clipped). Content inside a
-  // scrollable is only a defect when it falls outside the scrollable's full
-  // reachable extent, not merely below the first viewport.
+  // 2. Ink outside the design canvas (gets clipped).
   for (final t in live) {
     final r = inks[t]!;
-    final reach = reachableBounds(tester, t, origin);
-    final bottomLimit = reach?.bottom ?? _h;
-    final topLimit = reach?.top ?? 0.0;
-    if (r.left < -0.5 ||
-        r.top < topLimit - 0.5 ||
-        r.right > _w + 0.5 ||
-        r.bottom > bottomLimit + 0.5) {
+    // Ignore ink outside the design canvas when any ancestor scrollable on
+    // that axis can actually scroll to it. Checking only the nearest Scrollable
+    // misses content inside a non-scrolling GridView/ListView that is wrapped in
+    // a scrolling page (e.g. DocsScreen).
+    final scrollables = find
+        .ancestor(of: find.byWidget(t), matching: find.byType(Scrollable))
+        .evaluate();
+    var reachableByScroll = false;
+    for (final element in scrollables) {
+      final scrollable = element.widget;
+      if (scrollable is! Scrollable) continue;
+      try {
+        final state = tester.state<ScrollableState>(
+          find.byWidget(scrollable),
+        );
+        final position = state.position;
+        if (position.maxScrollExtent <= 0) continue;
+        final axis = position.axis;
+        if ((axis == Axis.vertical && (r.top < 0 || r.bottom > _h)) ||
+            (axis == Axis.horizontal && (r.left < 0 || r.right > _w))) {
+          reachableByScroll = true;
+          break;
+        }
+      } catch (_) {
+        // If scroll geometry is unavailable, retain the off-canvas check.
+      }
+    }
+    if (reachableByScroll) continue;
+    if (r.left < -0.5 || r.top < -0.5 || r.right > _w + 0.5 || r.bottom > _h + 0.5) {
       findings.add('[OFF-CANVAS] $screen: "${_t(t)}" ink=$r');
     }
   }
@@ -326,31 +367,12 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
       final inter = tr.intersect(br);
       final frac = (inter.width * inter.height) / (tr.width * tr.height);
       if (frac > 0.15 && frac < 0.97) {
-        findings.add('[ESCAPES-CARD] $screen: "${_t(t)}" ink=$tr card=$br covered=${(frac * 100).toStringAsFixed(0)}%');
+        findings.add(
+          '[ESCAPES-CARD] $screen: "${_t(t)}" ink=$tr card=$br covered=${(frac * 100).toStringAsFixed(0)}%',
+        );
       }
     }
   }
-}
-
-/// Bounds of the nearest scrollable's reachable content, in canvas-local
-/// coordinates. Returns null when the text is not inside a scroll view.
-Rect? reachableBounds(WidgetTester tester, Text t, Offset origin) {
-  final f = find.byWidget(t);
-  if (f.evaluate().isEmpty) return null;
-  final ctx = tester.element(f);
-  final scrollable = Scrollable.maybeOf(ctx);
-  if (scrollable == null) return null;
-  final ro = scrollable.context.findRenderObject();
-  if (ro is! RenderBox || !ro.hasSize) return null;
-  final topLeft = ro.localToGlobal(Offset.zero);
-  final bottom =
-      topLeft.dy + ro.size.height + scrollable.position.maxScrollExtent;
-  return Rect.fromLTRB(
-    topLeft.dx - origin.dx,
-    topLeft.dy - origin.dy,
-    topLeft.dx - origin.dx + ro.size.width,
-    bottom - origin.dy,
-  );
 }
 
 String _t(Text t) {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -6,16 +6,21 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'trip_screen.dart';
+import '../i18n/tr_text.dart';
 
 class PickupQrScreen extends StatefulWidget {
   const PickupQrScreen({
     super.key,
     required this.state,
     required this.orderId,
+    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
+  final Map<String, dynamic>? demoOrder;
+
+  bool get isDemo => demoOrder != null;
 
   @override
   State<PickupQrScreen> createState() => _PickupQrScreenState();
@@ -34,7 +39,38 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.demoOrder != null) {
+      _order = _makeDemoPickupOrder(widget.demoOrder!);
+      _loading = false;
+    } else {
+      _load();
+    }
+  }
+
+  Map<String, dynamic> _makeDemoPickupOrder(Map<String, dynamic> source) {
+    final local = Map<String, dynamic>.from(source);
+    local['crates'] = [
+      {
+        'position': 1,
+        'label': 'Vegetables',
+        'weightGrams': 4000,
+        'scanned': false,
+        'trialQr': 'DEMO-VEG-001',
+      },
+      {
+        'position': 2,
+        'label': 'Fruits & greens',
+        'weightGrams': 2500,
+        'scanned': false,
+        'trialQr': 'DEMO-FRUITS-002',
+      },
+    ];
+    local['pickup'] = {
+      'name': 'Anna Nagar Hub',
+      'lat': 0,
+      'lng': 0,
+    };
+    return local;
   }
 
   @override
@@ -44,6 +80,15 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
   }
 
   Future<void> _load() async {
+    if (widget.isDemo) {
+      if (!mounted) return;
+      setState(() {
+        _order = _makeDemoPickupOrder(widget.demoOrder!);
+        _loading = false;
+      });
+      return;
+    }
+
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
@@ -59,6 +104,36 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
   }
 
   Future<void> _scan(String code) async {
+    if (widget.isDemo) {
+      final crates = mapList(_order?['crates'])
+          .map((crate) => Map<String, dynamic>.from(crate))
+          .toList();
+      final nextIndex = crates.indexWhere((crate) => !asBool(crate['scanned']));
+      if (nextIndex < 0) {
+        showToast(context, 'All crates are verified.');
+        return;
+      }
+
+      final expectedCode = asString(crates[nextIndex]['trialQr']);
+      if (code.trim().toUpperCase() != expectedCode.toUpperCase()) {
+        showToast(context, 'That crate code does not match the demo crate.');
+        return;
+      }
+
+      crates[nextIndex]['scanned'] = true;
+      if (!mounted) return;
+      setState(() {
+        _order = {
+          ...?_order,
+          'crates': crates,
+        };
+        _manual = null;
+      });
+      _code.clear();
+      showToast(context, 'Crate ${nextIndex + 1} of ${crates.length} verified.');
+      return;
+    }
+
     setState(() => _busy = true);
     try {
       final res = await widget.state.api.post('/v1/orders/${widget.orderId}/crates/scan', body: {'qrCode': code.trim()});
@@ -75,21 +150,68 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     }
   }
 
-  void _tapScan() async {
+  void _tapScan() {
+    if (widget.isDemo) {
+      final crates = mapList(_order?['crates'])
+          .map((crate) => Map<String, dynamic>.from(crate))
+          .toList();
+      final nextIndex = crates.indexWhere((crate) => !asBool(crate['scanned']));
+      if (nextIndex < 0) {
+        showToast(context, 'All crates are scanned');
+        return;
+      }
+      crates[nextIndex]['scanned'] = true;
+      setState(() {
+        _order = {
+          ...?_order,
+          'crates': crates,
+        };
+      });
+      showToast(context, 'Crate ${nextIndex + 1} of ${crates.length} verified.');
+      return;
+    }
+
     final crates = mapList(_order?['crates']);
     final next = crates.where((c) => !asBool(c['scanned'])).toList();
     if (next.isEmpty) {
       showToast(context, 'All crates are scanned');
       return;
     }
-    // Verify the next crate immediately on tap: trial orders expose the code
-    // as `trialQr`, real orders carry the printed crate code as `qrCode`.
-    final trialQr = asString(next.first['trialQr']);
-    final qr = trialQr.isNotEmpty ? trialQr : asString(next.first['qrCode']);
-    await _scan(qr.isNotEmpty ? qr : 'DEV-AUTO-SCAN');
+    final qr = asString(next.first['trialQr']);
+    if (qr.isNotEmpty) {
+      _scan(qr);
+    } else {
+      setState(() => _manual = '');
+    }
   }
 
   Future<void> _confirm() async {
+    if (widget.isDemo) {
+      final demoTripOrder = Map<String, dynamic>.from(_order!);
+      demoTripOrder['status'] = 'picked_up';
+      final timeline = mapList(demoTripOrder['timeline'])
+          .map((event) => Map<String, dynamic>.from(event))
+          .toList();
+      timeline.add({
+        'status': 'picked_up',
+        'at': DateTime.now().toIso8601String(),
+      });
+      demoTripOrder['timeline'] = timeline;
+
+      if (!mounted) return;
+      showToast(context, 'Demo pickup confirmed. Trip started.');
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => TripScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: demoTripOrder,
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() => _busy = true);
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/pickup', body: const <String, dynamic>{});
@@ -115,6 +237,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     final scanned = crates.where((c) => asBool(c['scanned'])).length;
     final all = crates.isNotEmpty && scanned == crates.length;
     final pickup = o?['pickup'] is Map ? Map<String, dynamic>.from(o!['pickup'] as Map) : const <String, dynamic>{};
+    final trial = crates.any((c) => asString(c['trialQr']).isNotEmpty);
 
     return DesignCanvas(
       // Keep the lower page area warm off-white, like the reference design.
@@ -219,7 +342,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
               child: const Icon(LucideIcons.check, size: 28, color: Colors.white),
             ),
           DTxt(
-            all ? 'All crates verified' : 'Point at the QR label on each crate',
+            all ? 'All crates verified' : trial ? 'Trial: tap the frame to scan the next crate' : 'Point at the QR label on each crate',
             x: 20,
             y: 379,
             w: 372,
@@ -349,7 +472,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               focusedErrorBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'VPN-CRATE-1234',
+                              hintText: 'VPN-CRATE-�?�',
                               hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.muted),
                             ),
                           ),

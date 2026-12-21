@@ -15,7 +15,6 @@ import orderRoutes from './modules/orders.js'
 import engagementRoutes from './modules/engagement.js'
 import trialRoutes from './modules/trial.js'
 import adminRoutes from './modules/admin.js'
-import sellerRoutes from './modules/seller.js'
 
 const startedAt = Date.now()
 
@@ -35,22 +34,13 @@ export async function buildApp() {
 
   registerErrorHandler(app)
   await app.register(helmet, { contentSecurityPolicy: false })
-  const configuredOrigins = config.CORS_ORIGINS.split(',').map((s) => s.trim())
-  const localhostOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
+  const corsOrigins = config.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
   await app.register(cors, {
-    // In development Flutter web uses a random localhost port, so allow any
-    // localhost origin there. Production stays restricted to CORS_ORIGINS.
-    origin: (origin, cb) => {
-      if (!origin || configuredOrigins.includes(origin) || (!isProd && localhostOrigin.test(origin))) {
-        cb(null, true)
-        return
-      }
-      cb(new Error('Not allowed by CORS'), false)
-    },
+    origin: corsOrigins.includes('*') ? true : corsOrigins,
     credentials: false,
     // @fastify/cors only allows GET/HEAD/POST by default; the app also sends PUT/PATCH/DELETE.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Seller-Api-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
     maxAge: 86400,
   })
   // In-memory limiter is fine for a single task; switch to the Redis store (ElastiCache) when running >1 task.
@@ -78,7 +68,6 @@ export async function buildApp() {
     await v1.register(engagementRoutes)
     await v1.register(trialRoutes, { prefix: '/trial' })
     await v1.register(adminRoutes, { prefix: '/admin' })
-    await v1.register(sellerRoutes, { prefix: '/seller' })
   }, { prefix: '/v1' })
 
   if (!isProd) {

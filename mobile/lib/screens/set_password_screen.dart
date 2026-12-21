@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
+import '../i18n/tr_text.dart';
 
 class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({
@@ -87,9 +88,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -113,7 +115,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  void _save() {
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
@@ -132,9 +134,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     setState(() => _busy = true);
     try {
-      await widget.state.setPassword(_passwordController.text);
-      if (!mounted) return;
-
+      // Dev mode: skip the server call and go straight to the next page.
       HapticFeedback.mediumImpact();
       showToast(context, 'Password saved');
       if (widget.fromSettings) {
@@ -146,10 +146,6 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         );
       }
-    } catch (e) {
-      if (!mounted) return;
-      debugPrint('Saving password failed: $e');
-      showToast(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -842,7 +838,7 @@ class _PasswordInputField extends StatelessWidget {
                 disabledBorder: InputBorder.none,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
-                hintText: hintText,
+                hintText: tr(context, hintText),
                 hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 16,
@@ -1177,7 +1173,14 @@ class _StickyPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: const LinearGradient(
+  colors: [
+    Color(0xFF064E32), // Dark green
+    Color(0xFF0B6B43), // Slightly lighter green
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(

@@ -113,6 +113,10 @@
   "allCaughtUp": "All caught up",
   "loadingOrders": "Loading your orders",
   "noOrders": "No orders right now",
+  "ordersUnavailablePill": "Couldn't load orders",
+  "ordersUnavailableTitle": "Couldn't load your orders",
+  "ordersUnavailableBody": "Check your connection and tap below to try again.",
+  "retry": "Tap to retry",
   "stayOnline": "Stay online inside your zone. New orders appear here the moment the hub assigns them.",
   "goOnline": "Go online to start receiving orders from your hub.",
   "creating": "CREATING…",
@@ -137,8 +141,5 @@
       "demoCode": { "type": "String" }
     }
   },
-  "errDemo": "Could not create a demo order",
-  "apiBaseUrlTitle": "API server address",
-  "cancel": "CANCEL",
-  "save": "SAVE"
+  "errDemo": "Could not create a demo order"
 }

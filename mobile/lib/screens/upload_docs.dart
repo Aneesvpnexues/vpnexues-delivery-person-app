@@ -1,15 +1,14 @@
-import 'dart:ui';
-import 'package:image_picker/image_picker.dart';
-
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
-/// Shown right after "Save & Continue" in [SetPasswordScreen] during signup.
+/// Shown right after the mobile number is verified during signup.
 class UploadDocsScreen extends StatefulWidget {
   const UploadDocsScreen({super.key, required this.state});
 
@@ -22,14 +21,17 @@ class UploadDocsScreen extends StatefulWidget {
 class _UploadDocsScreenState extends State<UploadDocsScreen> {
   final _scrollController = ScrollController();
 
-  final ImagePicker _picker = ImagePicker();
-
-  bool _isUploaded(String type) => widget.state.getLocalDocument(type) != null;
-
-  int get _uploadedCount => _docs.where((d) => _isUploaded(d.id)).length;
-  double get _progress => _uploadedCount / _docs.length;
+  final Map<String, bool> _uploaded = {
+    'aadhaar': false,
+    'pan': false,
+    'dl': false,
+    'rc': false,
+    'selfie': false,
+  };
 
   bool _busy = false;
+  bool _picking = false;
+  final ImagePicker _picker = ImagePicker();
 
   static const _docs = [
     _DocItem(
@@ -74,6 +76,19 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     ),
   ];
 
+  int get _uploadedCount => _uploaded.values.where((v) => v).length;
+  double get _progress => _uploadedCount / _docs.length;
+
+  @override
+  void initState() {
+    super.initState();
+    // Reflect any documents already selected earlier in this session.
+    for (final doc in _docs) {
+      if (widget.state.getLocalDocument(doc.id) != null) {
+        _uploaded[doc.id] = true;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -136,7 +151,11 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                   label: doc.isSelfie ? 'Open front camera' : 'Take photo',
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
-                    _pickDocument(doc, ImageSource.camera);
+                    _pickAndUpload(
+                      doc,
+                      source: ImageSource.camera,
+                      useFrontCamera: doc.isSelfie,
+                    );
                   },
                 ),
                 if (!doc.isSelfie) ...[
@@ -146,7 +165,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                     label: 'Choose from gallery',
                     onTap: () {
                       Navigator.of(sheetCtx).pop();
-                      _pickDocument(doc, ImageSource.gallery);
+                      _pickAndUpload(doc, source: ImageSource.gallery);
                     },
                   ),
                 ],
@@ -158,22 +177,30 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     );
   }
 
-  Future<void> _pickDocument(_DocItem doc, ImageSource source) async {
+  Future<void> _pickAndUpload(
+    _DocItem doc, {
+    required ImageSource source,
+    bool useFrontCamera = false,
+  }) async {
+    if (_picking) return;
+    _picking = true;
     try {
       final file = await _picker.pickImage(
         source: source,
-        preferredCameraDevice: doc.isSelfie
-            ? CameraDevice.front
-            : CameraDevice.rear,
+        preferredCameraDevice:
+            useFrontCamera ? CameraDevice.front : CameraDevice.rear,
         maxWidth: 2200,
         imageQuality: 85,
       );
-
-      // A cancelled picker must not change the document status.
+      // User cancelled the camera/gallery — do not mark as uploaded.
       if (file == null || !mounted) return;
-
       final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || !mounted) return;
+      if (bytes.isEmpty || !mounted) {
+        if (mounted) {
+          showToast(context, 'The selected image is empty. Please try again.');
+        }
+        return;
+      }
 
       widget.state.saveLocalDocument(
         type: doc.id,
@@ -182,19 +209,42 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
       );
 
       HapticFeedback.mediumImpact();
-      setState(() {});
+      if (!mounted) return;
+      setState(() {
+        _uploaded[doc.id] = true;
+      });
       showToast(
         context,
-        doc.isSelfie ? 'Live selfie selected' : '${doc.title} selected',
+        doc.isSelfie ? 'Live selfie captured' : '${doc.title} uploaded',
       );
-    } catch (e) {
-      if (!mounted) return;
-      showToast(context, 'Could not select the image. Please try again.');
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          doc.isSelfie
+              ? 'Could not open the front camera. Please try again.'
+              : 'Could not open the camera or gallery. Please try again.',
+        );
+      }
+    } finally {
+      _picking = false;
     }
   }
 
   void _continueToNext() {
     if (_busy) return;
+
+    // Every document is required before the partner can move on.
+    final missing = _docs.where((d) => _uploaded[d.id] != true).toList();
+    if (missing.isNotEmpty) {
+      HapticFeedback.lightImpact();
+      showToast(
+        context,
+        'Please add ${missing.map((d) => d.title).join(', ')} to continue',
+      );
+      return;
+    }
+
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
 
@@ -246,14 +296,14 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
               children: [
                 _DocsTopBar(
                   title: 'Verify your documents',
-                  stepLabel: 'Step 4 of 5',
+                  stepLabel: 'Step 3 of 4',
                   onBack: () => Navigator.of(context).maybePop(),
                 ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: _DocsStepProgressBar(
-                    totalSteps: 5,
-                    currentIndex: 3,
+                    totalSteps: 4,
+                    currentIndex: 2,
                   ),
                 ),
                 Expanded(
@@ -275,7 +325,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
                             for (var i = 0; i < _docs.length; i++) ...[
                               _DocUploadCard(
                                 doc: _docs[i],
-                                uploaded: _isUploaded(_docs[i].id),
+                                uploaded: _uploaded[_docs[i].id] ?? false,
                                 onTap: () => _openUploadSheet(_docs[i]),
                               ),
                               if (i < _docs.length - 1)
@@ -463,7 +513,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFCFE8FA)),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
@@ -479,13 +529,13 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: 'Verification usually takes '),
+                  TextSpan(text: tr(context, 'Verification usually takes ')),
                   TextSpan(
-                    text: '2–24 hours.',
+                    text: tr(context, '2–24 hours.'),
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   TextSpan(
-                    text: " We'll notify you as each document is approved.",
+                    text: tr(context, " We'll notify you as each document is approved."),
                   ),
                 ],
               ),
@@ -669,7 +719,7 @@ class _DocUploadCard extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        gradient: kGrad,
+        gradient: kDarkGreenGrad,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -706,8 +756,6 @@ class _DashedRRectPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const dashWidth = 5.0;
-    const dashGap = 4.0;
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
@@ -722,9 +770,9 @@ class _DashedRRectPainter extends CustomPainter {
     for (final metric in path.computeMetrics()) {
       double distance = 0;
       while (distance < metric.length) {
-        final next = (distance + dashWidth).clamp(0.0, metric.length);
+        final next = (distance + 5.0).clamp(0.0, metric.length);
         canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance += dashWidth + dashGap;
+        distance += 5.0 + 4.0;
       }
     }
   }
@@ -916,7 +964,7 @@ class _DocsPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(28),
               boxShadow: [
                 BoxShadow(

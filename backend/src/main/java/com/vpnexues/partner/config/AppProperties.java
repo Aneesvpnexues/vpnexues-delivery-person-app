@@ -9,13 +9,16 @@ public record AppProperties(
         int refreshTokenTtlDays,
         int otpTtlSeconds,
         int otpMaxAttempts,
+        int otpIpMaxRequests,
+        int otpIpWindowSeconds,
         boolean otpDevEcho,
         boolean trialMode,
         String corsOrigins,
         String uploadDir,
         String publicBaseUrl,
         int instantPayoutFeePaise,
-        int instantPayoutMinPaise
+        int instantPayoutMinPaise,
+        FirebaseProperties firebase
 ) {
     public String[] corsOriginList() {
         return corsOrigins.split(",");

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key, required this.state});
@@ -23,6 +24,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   List<Map<String, dynamic>> _items = [];
   int _unread = 0;
   bool _loading = true;
+  bool _loadFailed = false;
+  bool _loadingInFlight = false;
   String _cat = 'All';
 
   @override
@@ -31,7 +34,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool showErrors = true}) async {
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
     try {
       final res = await widget.state.api.get('/v1/notifications?limit=50');
       if (!mounted) return;
@@ -39,33 +44,72 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       setState(() {
         _items = mapList(map['items']);
         _unread = asInt(map['unreadCount']);
+        _loadFailed = false;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load notifications');
+      // Keep any already-loaded items visible; surface a persistent retry
+      // banner (or an error state when the list is empty) instead of
+      // pretending there are no notifications.
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+      if (showErrors) {
+        showToast(context, e is ApiException ? e.message : 'Could not load notifications');
+      }
+    } finally {
+      _loadingInFlight = false;
     }
+  }
+
+  Future<void> _retryLoad() async {
+    if (!mounted) return;
+    setState(() => _loading = _items.isEmpty);
+    await _load();
   }
 
   Future<void> _readAll() async {
     try {
       await widget.state.api.post('/v1/notifications/read');
-      await _load();
-      widget.state.refreshUnread();
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not mark all as read');
+      return;
+    }
+    await _load(showErrors: false);
+    widget.state.refreshUnread();
+  }
+
+  Future<void> _markRead(Map<String, dynamic> x, String id) async {
+    try {
+      await widget.state.api.post('/v1/notifications/$id/read');
+      widget.state.refreshUnread();
+    } catch (_) {
+      // The optimistic "read" state could not be persisted: roll it back so
+      // the row still shows as unread and can be retried by opening it again.
+      if (!mounted) return;
+      setState(() {
+        _items = [
+          for (final i in _items)
+            asString(i['id']) == id
+                ? {...i, 'readAt': asString(x['readAt'])}
+                : i,
+        ];
+      });
     }
   }
 
   Future<void> _open(Map<String, dynamic> x) async {
     if (asString(x['readAt']).isEmpty) {
-      widget.state.api.post('/v1/notifications/${asString(x['id'])}/read').catchError((_) => <String, dynamic>{});
-      widget.state.refreshUnread();
-      setState(() => _items = [
-            for (final i in _items)
-              asString(i['id']) == asString(x['id']) ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
-          ]);
+      final id = asString(x['id']);
+      if (mounted) {
+        setState(() => _items = [
+              for (final i in _items)
+                asString(i['id']) == id ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
+            ]);
+      }
+      _markRead(x, id);
     }
     final match = RegExp(r'^/orders/([0-9a-f-]{36})$').firstMatch(asString(x['actionUrl']));
     if (!mounted) return;
@@ -73,7 +117,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => OrderDetailScreen(state: widget.state, orderId: match.group(1)!),
       ));
-      _load();
+      if (mounted) await _load(showErrors: false);
       return;
     }
     switch (asString(x['category'])) {
@@ -185,20 +229,81 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ? const Center(
                     child: Text('Loading…', style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted)),
                   )
-                : list.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.only(top: 50),
-                        child: Text(
-                          'No notifications yet. Order, payout and account updates will show up here.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w500, color: C.muted, height: 20 / 13.5),
+                : _loadFailed && _items.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 50),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              "Couldn't load notifications. Check your connection and try again.",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w500, color: C.muted, height: 20 / 13.5),
+                            ),
+                            const SizedBox(height: 14),
+                            TextButton.icon(
+                              onPressed: _retryLoad,
+                              icon: const Icon(Icons.refresh_rounded, size: 17),
+                              label: const Text(
+                                'Retry',
+                                style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w700, color: C.green),
+                              ),
+                            ),
+                          ],
                         ),
                       )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 24),
-                        itemCount: list.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 11),
-                        itemBuilder: (_, i) => _tile(list[i]),
+                    : Column(
+                        children: [
+                          if (_loadFailed)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF1CB),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFF0DC8C)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      "Couldn't refresh notifications. Showing earlier updates.",
+                                      style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF795109), height: 17 / 12.5),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _retryLoad,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: C.green,
+                                      minimumSize: const Size(48, 32),
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    ),
+                                    child: const Text(
+                                      'Retry',
+                                      style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Expanded(
+                            child: list.isEmpty
+                                ? const Padding(
+                                    padding: EdgeInsets.only(top: 40),
+                                    child: Text(
+                                      'No notifications yet. Order, payout and account updates will show up here.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w500, color: C.muted, height: 20 / 13.5),
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.only(bottom: 24),
+                                    itemCount: list.length,
+                                    separatorBuilder: (_, _) => const SizedBox(height: 11),
+                                    itemBuilder: (_, i) => _tile(list[i]),
+                                  ),
+                          ),
+                        ],
                       ),
           ),
         ],

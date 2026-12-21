@@ -1,8 +1,6 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:firebase_auth/firebase_auth.dart';
+import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
@@ -13,6 +11,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
 import 'otp_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({
@@ -84,7 +83,10 @@ class _SignupScreenState extends State<SignupScreen> {
     // City list is loaded in the background and never blocks the form.
     widget.state.addListener(_onState);
     if (widget.state.cities.isEmpty) {
-      widget.state.loadCities();
+      // notifyListeners() inside initState triggers "setState during build".
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.state.loadCities();
+      });
     }
   }
 
@@ -93,17 +95,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
     // The draft restored in [initState] may pre-date the city list, so match
     // it as soon as `GET /v1/cities` answers.
-    if (_cityId == null) {
-      final name = _selectedCity?.trim().toLowerCase();
-      if (name != null && name.isNotEmpty) {
-        for (final c in widget.state.cities) {
-          if (c['name'].toString().trim().toLowerCase() == name) {
-            _cityId = _asCityId(c['id']);
-            break;
-          }
-        }
-      }
-    }
+    _resolveCityIdFromSelection();
 
     setState(() {});
   }
@@ -121,15 +113,37 @@ class _SignupScreenState extends State<SignupScreen> {
     return null;
   }
 
+  int? _resolveCityIdByName(String name) {
+    final needle = name.trim().toLowerCase();
+    if (needle.isEmpty) return null;
+    for (final c in widget.state.cities) {
+      if (c['name'].toString().trim().toLowerCase() == needle) {
+        return _asCityId(c['id']);
+      }
+    }
+    return null;
+  }
+
+  void _resolveCityIdFromSelection() {
+    if (_cityId != null) return;
+    final name = (_selectedCity ?? _cityCtl.text).trim();
+    if (name.isEmpty) return;
+    final resolved = _resolveCityIdByName(name);
+    if (resolved != null) {
+      _cityId = resolved;
+    }
+  }
+
   void _handleFocus(FocusNode node, GlobalKey fieldKey) {
     if (mounted) setState(() {});
     if (!node.hasFocus) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -183,16 +197,12 @@ class _SignupScreenState extends State<SignupScreen> {
     super.dispose();
   }
 
-  /// Cities offered by the picker.
-  ///
-  /// Prefers the backend list (`GET /v1/cities`) so the sign-up payload can
-  /// carry a real `cityId`, and falls back to the bundled list while the API
-  /// has not answered yet or is unreachable.
+  /// Cities offered by the picker (limited to 3 options).
   List<Map<String, dynamic>> get _visibleCities {
     final List<Map<String, dynamic>> source = widget.state.cities.isNotEmpty
-        ? widget.state.cities
+        ? widget.state.cities.take(3).toList()
         : <Map<String, dynamic>>[
-            for (final name in availableCities)
+            for (final name in availableCities.take(3))
               {'id': null, 'name': name, 'state': ''},
           ];
 
@@ -203,6 +213,7 @@ class _SignupScreenState extends State<SignupScreen> {
         .where((c) =>
             c['name'].toString().toLowerCase().contains(query) ||
             c['state'].toString().toLowerCase().contains(query))
+        .take(3)
         .toList();
   }
 
@@ -220,13 +231,18 @@ class _SignupScreenState extends State<SignupScreen> {
     HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
     final name = city['name'].toString();
+    final resolvedId = _asCityId(city['id']) ?? _resolveCityIdByName(name);
     setState(() {
       _selectedCity = name;
-      _cityId = _asCityId(city['id']);
+      _cityId = resolvedId;
       _cityCtl.text = name;
       _cityCtl.selection = TextSelection.collapsed(offset: name.length);
       _pickCity = false;
     });
+    if (resolvedId == null && widget.state.cities.isEmpty && !widget.state.citiesLoading) {
+      // The fallback list has no IDs; fetch backend cities so we can resolve.
+      widget.state.loadCities();
+    }
   }
 
   /// Accepts free text typed by the partner as a custom city.
@@ -253,7 +269,7 @@ class _SignupScreenState extends State<SignupScreen> {
     if (phoneNumber.startsWith('0')) {
       phoneNumber = phoneNumber.substring(1);
     }
-    final phone = '$_selectedCountryCode$phoneNumber';
+    final rawPhone = '$_selectedCountryCode$phoneNumber';
     final city = _cityCtl.text.trim();
 
     if (name.length < 2) {
@@ -262,18 +278,12 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
-    final internationalDigits = phone.replaceAll(RegExp(r'\D'), '');
-    if (internationalDigits.length < 8 || internationalDigits.length > 15) {
+    String phone;
+    try {
+      phone = normalizeFirebasePhoneNumber(rawPhone);
+    } catch (_) {
       HapticFeedback.lightImpact();
       showToast(context, 'Enter a valid international mobile number');
-      return;
-    }
-
-    // The partner API currently verifies Indian (+91) mobile numbers only.
-    if (_selectedCountryCode != '+91' ||
-        !RegExp(r'^[6-9]\d{9}$').hasMatch(phoneNumber)) {
-      HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid 10-digit Indian mobile number (+91)');
       return;
     }
 
@@ -283,10 +293,9 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
+    // Resolve city ID when possible (optional); selection by name is enough.
     if (_cityId == null) {
-      HapticFeedback.lightImpact();
-      showToast(context, 'Please select a city from the available city list');
-      return;
+      _resolveCityIdFromSelection();
     }
 
     if (!_agree) {
@@ -312,43 +321,8 @@ class _SignupScreenState extends State<SignupScreen> {
         'acceptedTerms': _agree,
       });
 
-      if (kIsWeb) {
-        // Firebase has no Web app registered for this project, so phone auth
-        // cannot send an SMS in the browser. Use the backend OTP flow instead;
-        // the backend echoes the code in development (OTP_DEV_ECHO=true).
-        final vehicleType = vehicles.firstWhere((v) => v.$1 == _vehicle).$2;
-        final referral = _ref.text.trim().isEmpty ? null : _ref.text.trim();
-
-        Future<String?> requestBackendCode() async {
-          final response = await widget.state.signupStart(
-            fullName: name,
-            phone: phone,
-            cityId: _cityId!,
-            vehicleType: vehicleType,
-            referralCode: referral,
-          );
-          return response['devCode']?.toString();
-        }
-
-        final devCode = await requestBackendCode();
-        if (!mounted) return;
-
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => OtpScreen(
-              state: widget.state,
-              phone: phone,
-              purpose: 'signup',
-              useBackendOtp: true,
-              devCode: devCode,
-              onResend: requestBackendCode,
-            ),
-          ),
-        );
-        return;
-      }
-
-      final verification = await _requestFirebaseOtp(phone);
+      final otpService = LegacyPhoneOtpService();
+      final sent = await otpService.sendCode(phoneNumber: phone);
       if (!mounted) return;
 
       Navigator.of(context).push(
@@ -357,15 +331,15 @@ class _SignupScreenState extends State<SignupScreen> {
             state: widget.state,
             phone: phone,
             purpose: 'signup',
-            verificationId: verification.$1,
-            resendToken: verification.$2,
+            verificationId: sent.verificationId,
+            resendToken: sent.resendToken,
           ),
         ),
       );
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       debugPrint('Firebase phone verification failed: ${e.code} ${e.message}');
-      showToast(context, _firebaseErrorMessage(e));
+      showToast(context, firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'));
     } catch (e) {
       if (!mounted) return;
       debugPrint('Signup OTP request failed: $e');
@@ -373,55 +347,10 @@ class _SignupScreenState extends State<SignupScreen> {
         context,
         e is ApiException
             ? e.message
-            : 'Could not send the verification code. Please try again.',
+            : firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<(String, int?)> _requestFirebaseOtp(
-    String phone, {
-    int? forceResendingToken,
-  }) async {
-    final completer = Completer<(String, int?)>();
-
-    await FirebaseAuth.instance.verifyPhoneNumber(
-      phoneNumber: phone,
-      timeout: const Duration(seconds: 60),
-      forceResendingToken: forceResendingToken,
-      verificationCompleted: (PhoneAuthCredential credential) {
-        // Keep manual code entry available. Firebase may also auto-verify on
-        // supported Android devices; the user can still continue via the code.
-      },
-      verificationFailed: (FirebaseAuthException error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      },
-      codeSent: (String verificationId, int? resendToken) {
-        if (!completer.isCompleted) {
-          completer.complete((verificationId, resendToken));
-        }
-      },
-      codeAutoRetrievalTimeout: (String verificationId) {
-        // The current verification ID remains valid for manual SMS entry.
-      },
-    );
-
-    return completer.future;
-  }
-
-  String _firebaseErrorMessage(FirebaseAuthException error) {
-    switch (error.code) {
-      case 'invalid-phone-number':
-        return 'Please enter a valid mobile number.';
-      case 'too-many-requests':
-        return 'Too many attempts. Please try again later.';
-      case 'quota-exceeded':
-        return 'SMS verification limit reached. Please try again later.';
-      case 'app-not-authorized':
-        return 'This app is not authorised for Firebase phone verification.';
-      default:
-        return error.message ?? 'Unable to send the verification code.';
     }
   }
 
@@ -701,13 +630,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Enter your full legal name',
+              hintText: tr(context, 'Enter your full legal name'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -764,8 +693,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 width: 82,
                 child: CountryCodePicker(
                   initialSelection: _selectedCountryIso,
-                  countryFilter: const ['LK', 'IN', 'SG', 'MY', 'AE'],
-                  favorite: const ['+94', '+91', '+65', '+60', '+971'],
+                  favorite: const ['+91', 'IN'],
                   showCountryOnly: false,
                   showOnlyCountryWhenClosed: false,
                   showFlag: true,
@@ -831,7 +759,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: tr(context, 'Search country or calling code'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -906,13 +834,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 15,
@@ -1013,7 +941,7 @@ class _SignupScreenState extends State<SignupScreen> {
               setState(() {
                 _pickCity = true;
                 _selectedCity = typed.isEmpty ? null : typed;
-                if (!stillMatches) _cityId = null;
+                _cityId = stillMatches ? _cityId : _resolveCityIdByName(typed);
               });
             },
             onSubmitted: (_) {
@@ -1029,13 +957,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Type or choose your city',
+              hintText: tr(context, 'Type or choose your city'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -1058,10 +986,8 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _buildCityDropdown() {
-    final st = widget.state;
     final visible = _visibleCities;
     final query = _cityCtl.text.trim();
-    final loading = st.citiesLoading && st.cities.isEmpty;
 
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -1077,52 +1003,6 @@ class _SignupScreenState extends State<SignupScreen> {
         shrinkWrap: true,
         padding: EdgeInsets.zero,
         children: [
-          if (st.citiesFailed)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-              color: const Color(0xFFFFF7E6),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Couldn't refresh cities — using the saved list.",
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF8A6D3B),
-                      ),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => st.loadCities(),
-                    child: const Text(
-                      'Retry',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: C.green,
-                        decoration: TextDecoration.underline,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (loading)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Loading cities…',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: C.muted,
-                ),
-              ),
-            ),
           for (final city in visible)
             InkWell(
               onTap: () => _pick(city),
@@ -1179,7 +1059,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 child: Text.rich(
                   TextSpan(
                     children: [
-                      const TextSpan(text: 'Use custom city: '),
+                      TextSpan(text: tr(context, 'Use custom city: ')),
                       TextSpan(
                         text: query,
                         style: const TextStyle(
@@ -1359,11 +1239,11 @@ class _SignupScreenState extends State<SignupScreen> {
                   : null,
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Text.rich(
                 TextSpan(
                   children: [
-                    TextSpan(text: 'I agree to the '),
+                    TextSpan(text: tr(context, 'I agree to the ')),
                     TextSpan(
                       text: 'Partner terms',
                       style: TextStyle(
@@ -1371,7 +1251,7 @@ class _SignupScreenState extends State<SignupScreen> {
                         color: C.ink,
                       ),
                     ),
-                    TextSpan(text: ' and '),
+                    TextSpan(text: tr(context, ' and ')),
                     TextSpan(
                       text: 'Privacy policy',
                       style: TextStyle(
@@ -1668,7 +1548,7 @@ class _SignupPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              gradient: kGrad,
+              gradient: kDarkGreenGrad,
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(

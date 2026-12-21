@@ -7,6 +7,7 @@ import com.vpnexues.partner.common.Db;
 import com.vpnexues.partner.common.Json;
 import com.vpnexues.partner.security.AuthPrincipal;
 import com.vpnexues.partner.security.CurrentUser;
+import com.vpnexues.partner.security.IpRateLimiter;
 import com.vpnexues.partner.security.JwtService;
 import com.vpnexues.partner.web.dto.Dtos;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -17,6 +18,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,13 +38,18 @@ public class AdminService {
     private final JwtService jwt;
     private final PasswordEncoder encoder;
     private final ObjectMapper mapper;
+    private final IpRateLimiter ipRateLimiter;
+    private final String dummyHash;
 
-    public AdminService(Db db, CurrentUser current, JwtService jwt, PasswordEncoder encoder, ObjectMapper mapper) {
+    public AdminService(Db db, CurrentUser current, JwtService jwt, PasswordEncoder encoder,
+                        ObjectMapper mapper, IpRateLimiter ipRateLimiter) {
         this.db = db;
         this.current = current;
         this.jwt = jwt;
         this.encoder = encoder;
         this.mapper = mapper;
+        this.ipRateLimiter = ipRateLimiter;
+        this.dummyHash = encoder.encode("admin-login-timing-equaliser");
     }
 
     private static String uuid(String id) {
@@ -67,15 +74,27 @@ public class AdminService {
     // ---------------- auth ----------------
 
     public Map<String, Object> login(Dtos.AdminLogin b) {
+        return login(b, null);
+    }
+
+    public Map<String, Object> login(Dtos.AdminLogin b, String clientIp) {
+        ipRateLimiter.check("admin-password-login", clientIp, 10, 900,
+                "ADMIN_LOGIN_RATE_LIMITED", "Too many sign-in attempts. Please wait 15 minutes and try again");
         Map<String, Object> a = db.one("SELECT id, email, full_name, password_hash, role, is_active FROM admin_users WHERE email = ?",
                 b.email().trim().toLowerCase());
-        if (a == null || !encoder.matches(b.password(), String.valueOf(a.get("passwordHash")))) {
+        String hash = a == null || a.get("passwordHash") == null
+                ? dummyHash : String.valueOf(a.get("passwordHash"));
+        boolean passwordMatches = encoder.matches(b.password(), hash);
+        if (a == null || !passwordMatches) {
             throw ApiException.unauthorized("Email or password is incorrect");
         }
         if (!Boolean.TRUE.equals(a.get("isActive"))) throw ApiException.forbidden("ACCOUNT_DISABLED", "This account is disabled");
-        db.update("UPDATE admin_users SET last_login_at = now() WHERE id = ?", a.get("id"));
-        String token = jwt.issueAdmin(a.get("id").toString(), String.valueOf(a.get("role")));
-        return Json.map("accessToken", token, "tokenType", "Bearer", "expiresIn", 8 * 3600,
+        Map<String, Object> loginState = db.one(
+                "UPDATE admin_users SET last_login_at = now() WHERE id = ? RETURNING updated_at", a.get("id"));
+        Date issuedAt = loginState == null ? new Date() : Timestamp.from(
+                OffsetDateTime.parse(String.valueOf(loginState.get("updatedAt"))).toInstant());
+        String token = jwt.issueAdmin(a.get("id").toString(), String.valueOf(a.get("role")), issuedAt);
+        return Json.map("accessToken", token, "tokenType", "Bearer", "expiresIn", jwt.adminTtlSeconds(),
                 "admin", Json.map("id", a.get("id"), "email", a.get("email"), "fullName", a.get("fullName"), "role", a.get("role")));
     }
 
@@ -92,7 +111,7 @@ public class AdminService {
         if (a == null || !encoder.matches(b.currentPassword(), String.valueOf(a.get("passwordHash")))) {
             throw ApiException.badRequest("WRONG_PASSWORD", "Current password is incorrect");
         }
-        if (b.newPassword().length() < 10) throw ApiException.badRequest("WEAK_PASSWORD", "Use at least 10 characters");
+        validateAdminPassword(b.newPassword());
         db.update("UPDATE admin_users SET password_hash = ? WHERE id = ?", encoder.encode(b.newPassword()), p.id());
         return Json.map("ok", true);
     }
@@ -133,7 +152,7 @@ public class AdminService {
         if (limit < 1 || limit > 200) limit = 50;
         return db.query(
                 "SELECT p.id, p.partner_code, p.full_name, p.phone, p.status, p.kyc_status, p.is_online, p.rating, p.created_at, " +
-                        "c.name AS city_name, h.name AS hub_name FROM partners p JOIN cities c ON c.id = p.city_id " +
+                        "c.name AS city_name, h.name AS hub_name FROM partners p LEFT JOIN cities c ON c.id = p.city_id " +
                         "LEFT JOIN hubs h ON h.id = p.hub_id WHERE " +
                         "(?::text IS NULL OR p.full_name ILIKE '%' || ? || '%' OR p.phone LIKE '%' || ? || '%' OR p.partner_code ILIKE '%' || ? || '%') " +
                         "AND (?::text IS NULL OR p.status = ?::partner_status) " +
@@ -148,7 +167,7 @@ public class AdminService {
                 "SELECT p.id, p.partner_code, p.full_name, p.phone, p.email, p.status, p.kyc_status, p.is_online, p.last_online_at, " +
                         "p.vehicle_type, p.delivery_radius_km, p.language, p.date_of_birth, p.blood_group, p.address, p.rating, " +
                         "p.referral_code, p.created_at, c.id AS city_id, c.name AS city_name, h.id AS hub_id, h.name AS hub_name " +
-                        "FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?", pid);
+                        "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?", pid);
         if (p == null) throw ApiException.notFound("Partner");
         return Json.map(
                 "partner", p,
@@ -180,7 +199,17 @@ public class AdminService {
         if (b.deliveryRadiusKm() != null) { sets.add("delivery_radius_km = ?"); args.add(b.deliveryRadiusKm()); }
         if (sets.isEmpty()) throw ApiException.badRequest("NOTHING_TO_UPDATE", "Send at least one field to change");
         args.add(pid);
-        db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+        db.inTx(() -> {
+            db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+            String resultingStatus = b.status() == null ? String.valueOf(p.get("status")) : b.status();
+            String resultingKyc = b.kycStatus() == null ? String.valueOf(p.get("kycStatus")) : b.kycStatus();
+            if (!"active".equals(resultingStatus) || !"verified".equals(resultingKyc)) {
+                db.update("UPDATE partners SET is_online = false WHERE id = ?", pid);
+            }
+            if ("suspended".equals(b.status()) || "deactivated".equals(b.status())) {
+                db.update("UPDATE sessions SET revoked_at = now() WHERE partner_id = ? AND revoked_at IS NULL", pid);
+            }
+        });
         audit("partner.update", "partner", pid, Json.map(
                 "status", b.status(), "kycStatus", b.kycStatus(), "hubId", b.hubId(),
                 "deliveryRadiusKm", b.deliveryRadiusKm(), "reason", b.reason()));
@@ -341,14 +370,18 @@ public class AdminService {
             if (!Set.of("created", "assigned").contains(String.valueOf(o.get("status")))) {
                 throw ApiException.conflict("BAD_ORDER_STATE", "Only unaccepted orders can be (re)assigned");
             }
-            Map<String, Object> p = db.one("SELECT id, status, hub_id FROM partners WHERE id = ?", partnerId);
+            Map<String, Object> p = db.one("SELECT id, status::text AS status, kyc_status::text AS kyc_status, hub_id " +
+                    "FROM partners WHERE id = ?", partnerId);
             if (p == null) throw ApiException.notFound("Partner");
-            if (!"active".equals(String.valueOf(p.get("status")))) {
-                throw ApiException.badRequest("PARTNER_INACTIVE", "That partner is not active");
+            if (!"active".equals(String.valueOf(p.get("status")))
+                    || !"verified".equals(String.valueOf(p.get("kycStatus")))) {
+                throw ApiException.badRequest("PARTNER_INELIGIBLE", "That partner is not active and fully verified");
             }
             db.update("UPDATE orders SET partner_id = ?, status = 'assigned', assigned_at = now() WHERE id = ?", partnerId, oid);
             db.update("INSERT INTO order_events (order_id, status, actor, note) VALUES (?, 'assigned', ?, 'Assigned in ops console')",
                     oid, "admin:" + current.admin().id());
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'order', ?, ?, ?)",
+                    partnerId, "New order assigned", "A new order was assigned to you.", "/orders/" + oid);
             audit("order.assign", "order", oid, Json.map("partnerId", partnerId));
             return Json.map("id", oid, "status", "assigned", "partnerId", partnerId);
         });
@@ -537,7 +570,7 @@ public class AdminService {
 
     public Map<String, Object> createStaff(Dtos.StaffCreate b) {
         if (!ROLES.contains(b.role())) throw ApiException.badRequest("INVALID_ROLE", "Choose owner, ops or support");
-        if (b.password().length() < 10) throw ApiException.badRequest("WEAK_PASSWORD", "Use at least 10 characters");
+        validateAdminPassword(b.password());
         String email = b.email().trim().toLowerCase();
         if (db.one("SELECT id FROM admin_users WHERE email = ?", email) != null) {
             throw ApiException.conflict("EMAIL_IN_USE", "An account with this email already exists");
@@ -562,5 +595,14 @@ public class AdminService {
         if (a == null) throw ApiException.notFound("Staff account");
         audit("staff.update", "admin_user", uid, Json.map("role", b.role(), "isActive", b.isActive()));
         return a;
+    }
+
+    private static void validateAdminPassword(String password) {
+        if (password == null || password.length() < 12 || password.length() > 72
+                || !password.matches(".*[A-Z].*") || !password.matches(".*[a-z].*")
+                || !password.matches(".*\\d.*") || !password.matches(".*[^A-Za-z0-9].*")) {
+            throw ApiException.badRequest("WEAK_PASSWORD",
+                    "Use 12–72 characters with uppercase and lowercase letters, a number and a symbol");
+        }
     }
 }

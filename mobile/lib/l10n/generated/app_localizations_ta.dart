@@ -311,6 +311,19 @@ class AppLocalizationsTa extends AppLocalizations {
   String get noOrders => 'இப்போது ஆர்டர்கள் இல்லை';
 
   @override
+  String get ordersUnavailablePill => 'Couldn\'t load orders';
+
+  @override
+  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
+
+  @override
+  String get ordersUnavailableBody =>
+      'Check your connection and tap below to try again.';
+
+  @override
+  String get retry => 'Tap to retry';
+
+  @override
   String get stayOnline =>
       'உங்கள் மண்டலத்திற்குள் ஆன்லைனில் இருங்கள். ஹப் ஒதுக்கியதும் புதிய ஆர்டர்கள் இங்கே தோன்றும்.';
 
@@ -372,13 +385,4 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get errDemo => 'டெமோ ஆர்டரை உருவாக்க முடியவில்லை';
-
-  @override
-  String get apiBaseUrlTitle => 'API server address';
-
-  @override
-  String get cancel => 'CANCEL';
-
-  @override
-  String get save => 'SAVE';
 }

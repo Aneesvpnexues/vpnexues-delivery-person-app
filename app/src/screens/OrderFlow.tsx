@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useRef, useState, type CSSProperties } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, CornerUpRight, Flashlight, Keyboard, MessageCircle, Navigation, Package, Phone, ScanLine, TriangleAlert } from 'lucide-react'
@@ -150,13 +151,12 @@ export function PickupQR() {
       await reload()
     } catch (e) { showError(e) } finally { setBusy(false) }
   }
-  // Tap the scan frame to verify the next crate immediately — no manual entry.
+  // No camera plugin yet: in trial mode the server shares each crate's QR, so a tap simulates the scan.
   const tapScan = () => {
     const next = o.crates.find((c) => !c.scanned)
     if (!next) return toast('All crates are scanned')
-    const code = next.trialQr ?? next.qrCode
-    if (code) void scan(code)
-    else toast('Could not read the crate QR code')
+    if (trial && next.trialQr) void scan(next.trialQr)
+    else setManual('')
   }
   const confirm = async () => {
     if (!all) return toast(`Scan all ${o.crates.length} crates first`)

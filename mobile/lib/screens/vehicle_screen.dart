@@ -1,12 +1,14 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
 import 'docs_screen.dart';
+import '../i18n/tr_text.dart';
 
 class VehicleScreen extends StatefulWidget {
   const VehicleScreen({super.key, required this.state});
@@ -24,6 +26,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
   Map<String, dynamic>? _vehicle;
   Map<String, dynamic>? _docs;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _edit = false;
   bool _saving = false;
   String _type = 'motorbike';
@@ -57,18 +60,39 @@ class _VehicleScreenState extends State<VehicleScreen> {
       setState(() {
         _vehicle = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
         _docs = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
+        _loadFailed = false;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      // A failed lookup is not "no vehicle saved": flag it so the UI does
+      // not prompt the partner to add a vehicle that may already exist.
+      setState(() {
+        _loadFailed = true;
+        _loading = false;
+      });
       showToast(context, e is ApiException ? e.message : 'Could not load your vehicle');
     }
   }
 
+  Future<void> _retryLoad() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
+    await _load();
+  }
+
   Map<String, dynamic>? _doc(String type) {
+    final local = widget.state.getLocalDocument(type);
     for (final d in mapList(_docs?['documents'])) {
-      if (asString(d['type']) == type) return d;
+      if (asString(d['type']) == type) {
+        if (local != null && local['bytes'] != null && d['bytes'] == null) {
+          return {...d, 'bytes': local['bytes']};
+        }
+        return d;
+      }
     }
     return null;
   }
@@ -85,15 +109,20 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _save() async {
-    if (_reg.text.trim().isEmpty) {
-      showToast(context, 'Enter the registration number');
+    final bad = Validators.vehicleReg(_reg.text) ??
+        Validators.year(_year.text) ??
+        (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
+            ? 'Enter a valid make & model'
+            : null);
+    if (bad != null) {
+      showToast(context, bad);
       return;
     }
     setState(() => _saving = true);
     try {
       await widget.state.api.put('/v1/vehicle', body: {
         'type': _type,
-        'registrationNumber': _reg.text.trim().toUpperCase(),
+        'registrationNumber': _reg.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' '),
         if (_model.text.trim().isNotEmpty) 'makeModel': _model.text.trim(),
         if (_year.text.trim().isNotEmpty) 'year': int.tryParse(_year.text.trim()),
         if (_colour.text.trim().isNotEmpty) 'colour': _colour.text.trim(),
@@ -114,14 +143,16 @@ class _VehicleScreenState extends State<VehicleScreen> {
     final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => DocumentUploadScreen(state: widget.state, type: type, existing: _doc(type)),
     ));
-    if (ok == true) _load();
+    if (ok == true && mounted) {
+      await _load();
+    }
   }
 
   static String _label(List<(String, String)> list, String? v) {
     for (final e in list) {
       if (e.$2 == v) return e.$1;
     }
-    return '–';
+    return '—';
   }
 
   @override
@@ -129,21 +160,34 @@ class _VehicleScreenState extends State<VehicleScreen> {
     final v = _vehicle;
     final me = widget.state.partner ?? {};
     final specs = [
-      ('MAKE & MODEL', asString(v?['makeModel'], '–')),
-      ('YEAR', v?['year'] == null ? '–' : asString(v!['year'])),
-      ('COLOUR', asString(v?['colour'], '–')),
+      ('MAKE & MODEL', asString(v?['makeModel'], '—')),
+      ('YEAR', v?['year'] == null ? '—' : asString(v!['year'])),
+      ('COLOUR', asString(v?['colour'], '—')),
       ('FUEL', _label(_fuels, asString(v?['fuel']))),
       ('OWNER', widget.state.name),
       ('TYPE', _label(_vtypes, asString(v?['type']))),
     ];
     final insurance = _doc('vehicle_insurance');
+    final canEdit = !_loading && !_loadFailed;
+    final regText = v != null
+        ? asString(v['registrationNumber'])
+        : _loadFailed
+            ? 'Unavailable · Retry'
+            : _loading
+                ? 'Loading…'
+                : 'Tap to add';
 
     return DesignCanvas(
       child: Stack(
         children: [
           const Backdrop(),
           const BackBar(title: 'My vehicle'),
-          RoundBtn(icon: LucideIcons.pencil, x: 344, y: 41, onTap: _openEdit),
+          RoundBtn(
+            icon: LucideIcons.pencil,
+            x: 344,
+            y: 41,
+            onTap: _loadFailed ? _retryLoad : (canEdit ? _openEdit : null),
+          ),
           DBox(x: 20, y: 102, w: 372, h: 253, r: 28, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
           DImg('assets/art/rider.png', x: 100, y: 118, w: 215, h: 135),
           DBox(
@@ -154,7 +198,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
             r: 6,
             bg: Colors.white,
             border: Border.all(color: const Color(0xFF222222), width: 2),
-            onTap: _openEdit,
+            onTap: _loadFailed ? _retryLoad : (canEdit ? _openEdit : null),
             child: Stack(
               children: [
                 Positioned(
@@ -183,7 +227,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                     height: 38,
                     child: Center(
                       child: Text(
-                        v == null ? (_loading ? '…' : 'Tap to add') : asString(v['registrationNumber']),
+                        regText,
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: v == null ? 13 : 20,
@@ -199,36 +243,43 @@ class _VehicleScreenState extends State<VehicleScreen> {
             ),
           ),
           DTxt(
-            v == null
-                ? 'Add your vehicle to start delivering'
-                : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : 'Pending approval'}',
+            v != null
+                ? '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : statusLabel(asString(me['status'], 'onboarding'))}'
+                : _loadFailed
+                    ? "Couldn't load vehicle · Tap to retry"
+                    : _loading
+                        ? 'Loading vehicle…'
+                        : 'Add your vehicle to start delivering',
             x: 20,
             y: 317,
             w: 372,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
-            c: const Color(0xFF224A36),
+            c: _loadFailed ? C.danger : const Color(0xFF224A36),
             align: TextAlign.center,
+            onTap: _loadFailed ? _retryLoad : null,
           ),
 
-          DBox(x: 20, y: 370, w: 372, h: 165, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DBox(x: 20, y: 370, w: 372, h: 180, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           for (var i = 0; i < specs.length; i++) ...[
-            DTxt(specs[i].$1, x: 37 + (i % 2) * 175, y: 384 + (i ~/ 2) * 50, s: 10.5, wt: FontWeight.w700, lh: 14.7, c: C.muted),
-            DTxt(specs[i].$2, x: 37 + (i % 2) * 175, y: 400 + (i ~/ 2) * 50, w: 165, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
+            DTxt(specs[i].$1, x: 37 + (i % 2) * 175, y: 388 + (i ~/ 2) * 54, s: 10.5, wt: FontWeight.w700, lh: 14.7, c: C.muted),
+            DTxt(specs[i].$2, x: 37 + (i % 2) * 175, y: 405 + (i ~/ 2) * 54, w: 165, s: 15, wt: FontWeight.w700, lh: 21, maxLines: 1),
           ],
 
-          DBox(x: 20, y: 545, w: 372, h: 195, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DBox(x: 20, y: 565, w: 372, h: 222, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           for (var i = 0; i < 3; i++) ...[
-            if (i > 0) DBox(x: 36, y: 545 + i * 65, w: 340, h: 1, bg: C.tint5),
+            if (i > 0) DBox(x: 36, y: 565 + i * 73, w: 340, h: 1, bg: C.tint5),
             Positioned(
               left: 36,
-              top: 545 + i * 65,
+              top: 565 + i * 73,
               width: 340,
-              height: 65,
+              height: 73,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _upload(['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
+                onTap: _loadFailed
+                    ? _retryLoad
+                    : () => _upload(['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
                 child: Row(
                   children: [
                     Tile(
@@ -241,16 +292,21 @@ class _VehicleScreenState extends State<VehicleScreen> {
                     const SizedBox(width: 15),
                     Expanded(
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             docLabel(['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            DocsScreen.subFor(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
+                            _loadFailed
+                                ? 'Status unavailable · Tap to retry'
+                                : DocsScreen.subFor(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
@@ -258,28 +314,39 @@ class _VehicleScreenState extends State<VehicleScreen> {
                         ],
                       ),
                     ),
-                    _pill(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
+                    _loadFailed
+                        ? const Pill(label: 'Unavailable', bg: Color(0xFFFDE0DD), fg: Color(0xFFB3261E))
+                        : _pill(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
                   ],
                 ),
               ),
             ),
           ],
-          // Bottom actions are kept inside the visible design area so both buttons show fully.
           Btn(
-            x: 20,
-            y: 755,
-            w: 372,
-            h: 52,
-            label: insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
-            onTap: () => _upload('vehicle_insurance'),
+            y: 782,
+            label: _loadFailed
+                ? 'RETRY'
+                : insurance == null
+                    ? 'UPLOAD INSURANCE'
+                    : 'RENEW INSURANCE',
+            onTap: _loadFailed
+                ? _retryLoad
+                : () => _upload('vehicle_insurance'),
           ),
-          Btn(
+          DTxt(
+            _loadFailed
+                ? "Couldn't load vehicle · Retry"
+                : v == null
+                    ? 'Add vehicle details'
+                    : 'Edit vehicle details',
             x: 20,
-            y: 815,
+            y: 861,
             w: 372,
-            h: 52,
-            label: v == null ? 'ADD VEHICLE DETAILS' : 'EDIT VEHICLE DETAILS',
-            onTap: _openEdit,
+            s: 14,
+            wt: FontWeight.w600,
+            c: C.green,
+            align: TextAlign.center,
+            onTap: _loadFailed ? _retryLoad : (canEdit ? _openEdit : null),
           ),
 
           if (_edit)

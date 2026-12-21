@@ -19,7 +19,7 @@ import java.util.Set;
 public class MoneyService {
     private static final String METHOD_COLS = "id, type, account_holder_name, account_last4, ifsc, bank_name, branch, account_type, " +
             "upi_vpa, is_primary, is_backup, verification, verified_name, created_at";
-    private static final Set<String> RANGES = Set.of("today", "yesterday", "week", "month", "year");
+    private static final Set<String> RANGES = Set.of("today", "week", "month", "year");
     private static final Set<String> FILTERS = Set.of("all", "earnings", "payouts", "bonuses", "deductions");
 
     private final Db db;
@@ -62,8 +62,14 @@ public class MoneyService {
                 if (!Set.of("savings", "current").contains(accountType)) {
                     throw ApiException.badRequest("INVALID_ACCOUNT_TYPE", "Choose savings or current");
                 }
+                // Explicit contract (matches the Node API and the app):
+                // makePrimary defaults to true, and when a bank account becomes
+                // primary any stale backup flags are cleared.
                 boolean primary = b.makePrimary() == null || b.makePrimary();
-                if (primary) db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
+                if (primary) {
+                    db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
+                    db.update("UPDATE payout_methods SET is_backup = false WHERE partner_id = ? AND is_backup", pid);
+                }
                 return db.one("INSERT INTO payout_methods (partner_id, type, account_holder_name, account_number_enc, account_last4, ifsc, " +
                                 "bank_name, branch, account_type, is_primary) VALUES (?, 'bank_account', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " + METHOD_COLS,
                         pid, b.accountHolderName().trim(), crypto.encrypt(b.accountNumber()), b.accountNumber().substring(b.accountNumber().length() - 4),
@@ -74,13 +80,16 @@ public class MoneyService {
                 if (vpa == null || !vpa.matches("^[\\w.-]{2,256}@[a-z]{2,64}$")) {
                     throw ApiException.badRequest("INVALID_UPI", "Enter a valid UPI ID");
                 }
-                boolean primary = Boolean.TRUE.equals(b.makePrimary());
-                boolean keepBank = b.keepBankAsBackup() == null || b.keepBankAsBackup();
+                // Same defaults as the Node API: primary unless explicitly
+                // false, and the bank is not kept as backup unless requested.
+                boolean primary = b.makePrimary() == null || b.makePrimary();
+                boolean keepBank = Boolean.TRUE.equals(b.keepBankAsBackup());
                 if (primary) {
                     db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
-                    if (keepBank) {
-                        db.update("UPDATE payout_methods SET is_backup = true WHERE partner_id = ? AND type = 'bank_account' AND deleted_at IS NULL", pid);
-                    }
+                    // Always write the requested state so unchecking "keep bank
+                    // as backup" (or omitting it) clears an earlier backup flag.
+                    db.update("UPDATE payout_methods SET is_backup = ? WHERE partner_id = ? AND type = 'bank_account' AND deleted_at IS NULL",
+                            keepBank, pid);
                 }
                 return db.one("INSERT INTO payout_methods (partner_id, type, upi_vpa, is_primary) VALUES (?, 'upi', ?, ?) RETURNING " + METHOD_COLS,
                         pid, vpa, primary);
@@ -95,7 +104,8 @@ public class MoneyService {
                     id, current.partnerId());
             if (m == null) throw ApiException.notFound("Payout method");
             db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", current.partnerId());
-            return db.one("UPDATE payout_methods SET is_primary = true WHERE id = ? RETURNING " + METHOD_COLS, id);
+            // A primary method is never a backup, regardless of its earlier flag.
+            return db.one("UPDATE payout_methods SET is_primary = true, is_backup = false WHERE id = ? RETURNING " + METHOD_COLS, id);
         });
     }
 
@@ -110,45 +120,27 @@ public class MoneyService {
 
     public Map<String, Object> earnings(String range) {
         String r = range == null ? "today" : range;
-        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, yesterday, week, month or year");
-        String pid = current.partnerId();
-        boolean isYesterday = "yesterday".equals(r);
+        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, week, month or year");
         String trunc = switch (r) {
             case "week" -> "week";
             case "month" -> "month";
             case "year" -> "year";
             default -> "day";
         };
-        String rangeClause = isYesterday
-                ? "created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata' " +
-                  "AND created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
-                : "created_at >= date_trunc(?, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'";
-        Map<String, Object> totals = isYesterday
-                ? db.one(
-                        "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0) AS base_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
-                                "count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries " +
-                                "FROM wallet_ledger WHERE partner_id = ? AND " + rangeClause,
-                        pid)
-                : db.one(
-                        "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0) AS base_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
-                                "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
-                                "count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries " +
-                                "FROM wallet_ledger WHERE partner_id = ? AND " + rangeClause,
-                        pid, trunc);
-        List<Map<String, Object>> byHour = isYesterday
-                ? db.query(
-                        "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
-                                "FROM wallet_ledger WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip') " +
-                                "AND " + rangeClause + " GROUP BY 1 ORDER BY 1", pid)
-                : db.query(
-                        "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
-                                "FROM wallet_ledger WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip') " +
-                                "AND " + rangeClause + " GROUP BY 1 ORDER BY 1", pid, trunc);
+        String pid = current.partnerId();
+        Map<String, Object> totals = db.one(
+                "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
+                        "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0) AS base_paise, " +
+                        "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
+                        "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
+                        "count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries " +
+                        "FROM wallet_ledger WHERE partner_id = ? AND created_at >= date_trunc(?, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'",
+                pid, trunc);
+        List<Map<String, Object>> byHour = db.query(
+                "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
+                        "FROM wallet_ledger WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip') " +
+                        "AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' " +
+                        "GROUP BY 1 ORDER BY 1", pid);
         Map<String, Object> balance = db.one("SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = ?", pid);
         Map<String, Object> nextPayout = db.one("SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at");
         Map<String, Object> out = new LinkedHashMap<>();
@@ -206,7 +198,13 @@ public class MoneyService {
         if (existing != null) return existing;
 
         return db.inTx(() -> {
-            db.query("SELECT 1 FROM partners WHERE id = ? FOR UPDATE", pid);
+            Map<String, Object> partner = db.one("SELECT status::text AS status, kyc_status::text AS kyc_status " +
+                    "FROM partners WHERE id = ? FOR UPDATE", pid);
+            if (partner == null) throw ApiException.unauthorized("Partner account is unavailable");
+            if (!"active".equals(String.valueOf(partner.get("status")))
+                    || !"verified".equals(String.valueOf(partner.get("kycStatus")))) {
+                throw ApiException.forbidden("PARTNER_NOT_ELIGIBLE", "Complete account and identity verification before requesting a payout");
+            }
             Map<String, Object> method = b.payoutMethodId() != null
                     ? db.one("SELECT id FROM payout_methods WHERE id = ? AND partner_id = ? AND deleted_at IS NULL AND verification = 'verified'",
                     b.payoutMethodId(), pid)

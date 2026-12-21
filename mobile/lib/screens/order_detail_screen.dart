@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,16 +10,23 @@ import 'handover_screen.dart';
 import 'pickup_qr_screen.dart';
 import 'trip_screen.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({
     super.key,
     required this.state,
     required this.orderId,
+    this.demoOrder,
   });
 
   final AppState state;
   final String orderId;
+
+  /// When supplied, the screen uses this local order and makes no order API calls.
+  final Map<String, dynamic>? demoOrder;
+
+  bool get isDemo => demoOrder != null;
 
   @override
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
@@ -31,7 +38,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     ('accepted', 'Accepted', 'Head to the hub'),
     ('picked_up', 'Picked up', 'Scan every crate’s QR at the hub'),
     ('arrived', 'At doorstep', 'Swipe when you arrive'),
-    ('delivered', 'Delivered', 'Seller confirms with the handover code'),
+    ('delivered', 'Delivered', 'Customer shares a 4-digit code'),
   ];
 
   Map<String, dynamic>? _order;
@@ -42,18 +49,43 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+
+    if (widget.demoOrder != null) {
+      _order = Map<String, dynamic>.from(widget.demoOrder!);
+      _loading = false;
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {
-    try {
-      final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
+    if (widget.demoOrder != null) {
       if (!mounted) return;
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = Map<String, dynamic>.from(widget.demoOrder!);
         _loading = false;
         _error = null;
       });
+      return;
+    }
+
+    try {
+      final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
+      if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      setState(() {
+        _order = order;
+        _loading = false;
+        _error = null;
+      });
+
+      if (order != null &&
+          asString(order['id']) == widget.orderId &&
+          widget.state.demoOrders.any(
+            (item) => asString(item['id']) == widget.orderId,
+          )) {
+        widget.state.upsertDemoOrder(order);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -76,6 +108,40 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<void> _primary(Map<String, dynamic> o) async {
     final status = asString(o['status']);
+
+    if (widget.isDemo) {
+      if (status == 'assigned') {
+        final updatedOrder = Map<String, dynamic>.from(o);
+        final updatedTimeline = List<Map<String, dynamic>>.from(
+          mapList(o['timeline']).map((event) => Map<String, dynamic>.from(event)),
+        );
+
+        updatedTimeline.add({
+          'status': 'accepted',
+          'at': DateTime.now().toIso8601String(),
+        });
+
+        updatedOrder['status'] = 'accepted';
+        updatedOrder['timeline'] = updatedTimeline;
+        widget.state.upsertDemoOrder(updatedOrder);
+        if (!mounted) return;
+        setState(() {
+          _order = updatedOrder;
+        });
+        showToast(context, 'Demo order accepted.');
+      } else if (status == 'accepted' || status == 'at_pickup') {
+        await _open(
+          PickupQrScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: _order ?? o,
+          ),
+        );
+      } else {
+        showToast(context, 'This action is not available for demo orders.');
+      }
+      return;
+    }
 
     if (status == 'assigned') {
       setState(() => _busy = true);
@@ -106,6 +172,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _navigate(Map<String, dynamic> o, bool toPickup) async {
+    if (widget.isDemo) {
+      showToast(context, 'Navigation is unavailable for demo orders.');
+      return;
+    }
+
     final lat = toPickup
         ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lat'] : null)
         : asDouble(o['dropLat']);
@@ -169,7 +240,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         asInt(o['payDistancePaise']) +
         asInt(o['tipPaise']);
     final delivered = status == 'delivered' || status == 'cancelled';
-    final handoverCode = asString(o['handoverCode']);
     final label = switch (status) {
       'assigned' => _busy ? 'ACCEPTING…' : 'ACCEPT ORDER',
       'accepted' || 'at_pickup' => 'SCAN PICKUP QR',
@@ -219,44 +289,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             bg: C.green,
             fg: const Color(0xFFD6EE75),
           ),
-          if (handoverCode.isNotEmpty)
-            DBox(
-              x: 20,
-              y: 120,
-              w: 228,
-              h: 48,
-              r: 24,
-              bg: Colors.white,
-              border: Border.all(color: C.line),
-              shadow: sh(4, 12, .05),
-              child: Row(
-                children: [
-                  const SizedBox(width: 14),
-                  const Icon(LucideIcons.lock, size: 16, color: C.green),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'Handover OTP',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: C.muted,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    handoverCode,
-                    style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      color: C.ink,
-                      letterSpacing: 3,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           Pill(
             x: 20,
             y: 190,

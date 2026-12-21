@@ -311,6 +311,19 @@ class AppLocalizationsSi extends AppLocalizations {
   String get noOrders => 'දැනට ඇණවුම් නැත';
 
   @override
+  String get ordersUnavailablePill => 'Couldn\'t load orders';
+
+  @override
+  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
+
+  @override
+  String get ordersUnavailableBody =>
+      'Check your connection and tap below to try again.';
+
+  @override
+  String get retry => 'Tap to retry';
+
+  @override
   String get stayOnline =>
       'ඔබේ කලාපය තුළ සබැඳිව සිටින්න. හබ් එකෙන් වෙන් කළ විට නව ඇණවුම් මෙහි දිස්වේ.';
 
@@ -371,13 +384,4 @@ class AppLocalizationsSi extends AppLocalizations {
 
   @override
   String get errDemo => 'උදාහරණ ඇණවුමක් සෑදිය නොහැක';
-
-  @override
-  String get apiBaseUrlTitle => 'API server address';
-
-  @override
-  String get cancel => 'CANCEL';
-
-  @override
-  String get save => 'SAVE';
 }

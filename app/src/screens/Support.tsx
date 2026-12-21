@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, File, Landmark, Leaf, Lock, Map, MessageCircle, Navigation, Package, Phone as PhoneIcon, Plus, Search, Shield, ShieldCheck, Star, TriangleAlert, Wallet, Zap, type LucideIcon } from 'lucide-react'
 import Phone from '../components/Phone'
-import { Box, Btn, C, Field, Header, Ic, Logo, Modal, P, Pill, RoundBtn, Screen, T, Tile, card, pill, toast } from '../components/kit'
+import { Box, Btn, C, Field, Header, Ic, Logo, Modal, P, Pill, RoundBtn, Screen, T, Tile, card, pill, toast, useGoBack } from '../components/kit'
+import { mobileError, nameError } from '../lib/validate'
 import { api, showError } from '../api/client'
 import { firstName, initials, maskPhone, time, date, useApi, useSession } from '../api/session'
 import type { Notification, OrderListItem } from '../api/types'
@@ -261,17 +262,10 @@ export function SOS() {
   useEffect(() => stop, [])
   const saveContact = async () => {
     if (!add) return
-    const name = add.name.trim()
-    // Full name must be a real name: letters, spaces and basic name
-    // punctuation only — no numbers or unsupported special characters.
-    if (name.length < 2) return toast('Enter a valid full name')
-    if (!/^[\p{L}\p{M} .'-]+$/u.test(name) || !/\p{L}/u.test(name)) {
-      return toast('Full name cannot contain numbers or special characters')
-    }
-    const digits = add.phone.replace(/\D/g, '')
-    if (digits.length < 10 || digits.length > 15) return toast('Enter a valid mobile number (10–15 digits)')
+    const bad = nameError(add.name, 'the contact’s name') || (add.relationship.trim().length < 2 ? 'Enter your relationship, like Father or Friend' : '') || mobileError(add.phone)
+    if (bad) return toast(bad)
     try {
-      await api('/v1/emergency-contacts', { body: { ...add, name, phone: add.phone } })
+      await api('/v1/emergency-contacts', { body: { ...add, name: add.name.trim(), relationship: add.relationship.trim(), phone: add.phone.replace(/\D/g, '').slice(-10) } })
       toast('Emergency contact saved')
       setAdd(null)
       await contacts.reload()
@@ -349,7 +343,6 @@ export function SOS() {
 
 /* ---------------- About ---------------- */
 export function About() {
-  const nav = useNavigate()
   const [rate, setRate] = useState(false)
   const [stars, setStars] = useState(5)
   const values: { icon: LucideIcon; bg: string; ic?: string; a: string; b: string }[] = [
@@ -358,6 +351,7 @@ export function About() {
     { icon: Shield, bg: '#e0eff3', ic: '#145b73', a: 'Safety on every ride', b: 'One-tap SOS and accident cover while on duty.' },
   ]
   const links = [['Partner terms of service'], ['Privacy policy'], ['Grievance officer', 'Response within 15 days'], ['Open-source licences']]
+  const goBack = useGoBack(P('1:2301'))
   const submit = async () => {
     setRate(false)
     try { await api('/v1/app-rating', { body: { stars, appVersion: '0.1.0' } }); toast(`Thanks for the ${stars}-star rating!`) } catch (e) { showError(e) }
@@ -365,7 +359,7 @@ export function About() {
   return (
     <Screen ol="b">
       <Box x={0} y={0} w={412} h={220} bg="linear-gradient(180deg,#f1f6e3 0%,#f1f6e3 62%,#e4eed0 62%,#e4eed0 100%)" />
-      <RoundBtn icon={ArrowLeft} x={20} y={52} onClick={() => nav(-1)} />
+      <RoundBtn icon={ArrowLeft} x={20} y={52} onClick={goBack} />
       <T x={80} y={51} s={20} wt={700} lh={28}>About</T>
       <Logo x={168} y={93} s={76} />
       <T x={20} y={176} w={372} s={24} wt={700} lh={34} c="#0f5132" align="center">VP NEXUES</T>

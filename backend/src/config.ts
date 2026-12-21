@@ -34,7 +34,7 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().default(30),
   OTP_TTL_SECONDS: z.coerce.number().int().default(300),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().default(5),
-  OTP_DEV_ECHO: bool.default(true),       // return the OTP in the API response (never in production)
+  OTP_DEV_ECHO: bool.default(false),      // return the OTP in the API response (never in production)
   TRIAL_MODE: bool.default(false),        // hosted trial (Render/Supabase): allows OTP_DEV_ECHO with NODE_ENV=production
 
   // 32-byte key, base64. Encrypts bank account numbers at rest.
@@ -55,24 +55,47 @@ const schema = z.object({
   // Business rules
   INSTANT_PAYOUT_FEE_PAISE: z.coerce.number().int().default(1000),
   INSTANT_PAYOUT_MIN_PAISE: z.coerce.number().int().default(10000),
-
-  // Seller → partner order ingestion. The key is a server-to-server secret
-  // shared with the Seller backend; it is never shipped as a partner JWT.
-  SELLER_INGEST_API_KEY: z.string().min(16).optional(),
-  SELLER_DEFAULT_HUB_ID: z.uuid().optional(),
-  SELLER_BASE_PAY_PAISE: z.coerce.number().int().min(0).default(5000),
-  SELLER_DISTANCE_PAISE_PER_KM: z.coerce.number().int().min(0).default(500),
-  // Broadcast an ingested order to every active partner in the hub whose
-  // delivery radius covers the drop, so the first to accept claims it.
-  // Also the fallback radius when a partner has no saved preference.
-  SELLER_BROADCAST_RADIUS_KM: z.coerce.number().min(0).max(50).default(7),
-  // Temporary sample OTP shown in the partner app and entered by the seller
-  // to confirm the package handover. Replace with a per-order secret before
-  // production; the partner API never returns the customer delivery code.
-  SELLER_SAMPLE_HANDOVER_CODE: z.string().regex(/^\d{4}$/).default('1321'),
 })
 
-const parsed = schema.safeParse(process.env)
+function resolveEnv(rawEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...rawEnv }
+
+  if (!env.DATABASE_URL && env.SUPABASE_DB_URL) {
+    try {
+      const normalized = env.SUPABASE_DB_URL.replace(/^jdbc:/i, '')
+      const url = new URL(normalized)
+      if (env.SUPABASE_DB_USER && !url.username) url.username = env.SUPABASE_DB_USER
+      if (env.SUPABASE_DB_PASSWORD && !url.password) url.password = env.SUPABASE_DB_PASSWORD
+      const sslMode = url.searchParams.get('sslmode')
+      if (
+        !env.DB_SSL &&
+        !env.DB_SSL_CA &&
+        (url.hostname.endsWith('.supabase.co') ||
+          url.hostname.endsWith('.supabase.com') ||
+          sslMode === 'require')
+      ) {
+        env.DB_SSL = 'no-verify'
+      }
+      if (env.DB_SSL === 'no-verify' && sslMode) {
+        url.searchParams.delete('sslmode')
+      }
+      env.DATABASE_URL = url.toString()
+    } catch {
+      // Let zod schema report any invalid URL if DATABASE_URL was needed.
+    }
+  }
+
+  if (!env.JWT_SECRET && env.APP_JWT_SECRET && env.APP_JWT_SECRET.length >= 32) {
+    env.JWT_SECRET = env.APP_JWT_SECRET
+  }
+  if (!env.CORS_ORIGINS && env.APP_CORS_ORIGINS) {
+    env.CORS_ORIGINS = env.APP_CORS_ORIGINS
+  }
+
+  return env
+}
+
+const parsed = schema.safeParse(resolveEnv(process.env))
 if (!parsed.success) {
   console.error('Invalid environment configuration:\n' + parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n'))
   process.exit(1)
@@ -95,10 +118,4 @@ if (isProd) {
 
 if (isProd && config.TRIAL_MODE) {
   console.warn('TRIAL_MODE is on: OTP codes are returned in API responses. Do not use with real partners.')
-}
-
-if (isProd && !config.SELLER_INGEST_API_KEY) {
-  console.warn(
-    'SELLER_INGEST_API_KEY is not set: POST /v1/seller/orders will answer 503, so accepted seller orders will not reach delivery partners.',
-  )
 }
