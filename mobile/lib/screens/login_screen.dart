@@ -320,7 +320,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         SizedBox(width: 8),
                                         Flexible(
                                           child: Text(
-                                            'Log in with fingerprint',
+                                            'Login with fingerprint',
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
                                               fontFamily: 'Inter',
