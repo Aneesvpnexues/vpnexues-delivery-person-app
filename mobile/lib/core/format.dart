@@ -11,8 +11,16 @@ double asDouble(dynamic v, [double fallback = 0]) {
   return double.tryParse('$v') ?? fallback;
 }
 
-String asString(dynamic v, [String fallback = '']) =>
-    v == null ? fallback : '$v';
+String asString(dynamic v, [String fallback = '']) {
+  if (v == null) return fallback;
+  if (v is String) return v;
+  if (v is Map) {
+    // Some backends/drivers serialize DB values (e.g. citext) as {type, value}.
+    final value = v['value'] ?? v['vpa'] ?? v['upiVpa'] ?? v['name'];
+    if (value != null && value is! Map && value is! List) return '$value';
+  }
+  return '$v';
+}
 
 bool asBool(dynamic v) => v == true;
 

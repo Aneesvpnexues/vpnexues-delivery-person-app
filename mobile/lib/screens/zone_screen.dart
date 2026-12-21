@@ -43,12 +43,41 @@ class _ZoneScreenState extends State<ZoneScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      showToast(
-        context,
-        e is ApiException ? e.message : 'Could not load your zone',
-      );
+      // Fall back to partner profile data so the screen still works when the
+      // zone endpoint is unavailable or returns an auth/permission error.
+      final fallback = _zoneFromPartner();
+      setState(() {
+        _zone = fallback;
+        _km = asInt(
+          fallback?['deliveryRadiusKm'],
+          asInt(widget.state.partner?['deliveryRadiusKm'], 5),
+        );
+        _loading = false;
+      });
+      // Avoid surfacing a noisy error when we already have usable zone info.
+      if (fallback == null) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not load your zone',
+        );
+      }
     }
+  }
+
+  Map<String, dynamic>? _zoneFromPartner() {
+    final p = widget.state.partner;
+    if (p == null) return null;
+    final hub = p['hub'] is Map ? Map<String, dynamic>.from(p['hub'] as Map) : null;
+    final city = p['city'] is Map ? Map<String, dynamic>.from(p['city'] as Map) : null;
+    return <String, dynamic>{
+      'deliveryRadiusKm': asInt(p['deliveryRadiusKm'], 5),
+      'hubId': asString(hub?['id']),
+      'hubName': asString(hub?['name']),
+      'city': asString(city?['name']),
+      'allowedRadiiKm': const [3, 5, 7],
+      'recommendedRadiusKm': asInt(p['deliveryRadiusKm'], 5),
+      'areasByRadius': const <String, dynamic>{},
+    };
   }
 
   List<int> get _opts {
