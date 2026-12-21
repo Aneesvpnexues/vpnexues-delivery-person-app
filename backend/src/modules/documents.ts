@@ -76,6 +76,18 @@ export default async function documentRoutes(app: FastifyInstance) {
     return doc
   })
 
+  /** Delete an uploaded document so the partner can re-upload. */
+  app.delete('/documents/:type', async (req) => {
+    const { type } = parse(z.object({ type: z.enum(docTypes) }), req.params)
+    const pid = partnerId(req)
+    await tx(async (db) => {
+      await query(`DELETE FROM document_events WHERE document_id IN (SELECT id FROM partner_documents WHERE partner_id = $1 AND type = $2)`, [pid, type], db)
+      await query(`DELETE FROM partner_documents WHERE partner_id = $1 AND type = $2`, [pid, type], db)
+      await query(`UPDATE partners SET kyc_status = 'not_started' WHERE id = $1 AND kyc_status = 'in_review' AND NOT EXISTS (SELECT 1 FROM partner_documents WHERE partner_id = $1 AND status IN ('in_review','verified'))`, [pid], db)
+    })
+    return { ok: true }
+  })
+
   /** My vehicle screen. */
   app.get('/vehicle', async (req) => (await one(`SELECT * FROM vehicles WHERE partner_id = $1`, [partnerId(req)])) ?? null)
 
@@ -97,3 +109,4 @@ export default async function documentRoutes(app: FastifyInstance) {
     )
   })
 }
+

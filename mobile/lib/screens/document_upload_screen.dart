@@ -63,12 +63,20 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   bool get _canUseCamera => !kIsWeb;
 
   String? get _existingFileUrl {
-    final raw = asString(widget.existing?['fileUrl']);
-    if (raw.isNotEmpty) return raw;
-    final alt = asString(widget.existing?['file_url']);
-    if (alt.isNotEmpty) return alt;
-    final url = asString(widget.existing?['url']);
-    return url.isEmpty ? null : url;
+    for (final key in const [
+      'fileUrl',
+      'file_url',
+      'url',
+      'viewUrl',
+      'downloadUrl',
+      's3Key',
+      'fileS3Key',
+      'file_s3_key',
+    ]) {
+      final raw = asString(widget.existing?[key]);
+      if (raw.isNotEmpty) return raw;
+    }
+    return null;
   }
 
   bool get _hasExistingUpload {
@@ -254,10 +262,54 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     if (picked != null && mounted) setState(() => _validUntil = picked);
   }
 
+  Future<void> _delete() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete document?'),
+        content: const Text('This will remove the uploaded document. You can upload a new one later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _stage = DocumentUploadStage.uploading;
+      _error = null;
+    });
+    try {
+      await widget.state.api.delete('/v1/documents/${widget.type}');
+      if (!mounted) return;
+      setState(() {
+        _bytes = null;
+        _fileName = null;
+        _contentType = null;
+        _stage = DocumentUploadStage.notSelected;
+        _error = null;
+      });
+      showToast(context, 'Document deleted');
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = e is ApiException ? e.message : 'Could not delete the document. Please try again.';
+      });
+    }
+  }
+
   Future<void> _openPreview() async {
     final bytes = _bytes;
     final url = _resolvedExistingUrl;
-    if (bytes == null && url == null) return;
+    if (bytes == null && url == null) {
+      if (_hasExistingUpload) {
+        showToast(context, 'Document uploaded. Preview is not available right now.');
+      }
+      return;
+    }
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black87,
@@ -369,10 +421,12 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       final map = presign is Map ? Map<String, dynamic>.from(presign) : null;
       final uploadUrl = asString(map?['url']);
       final uploadKey = asString(map?['key']);
-      if (uploadUrl.isEmpty || uploadKey.isEmpty) {
+      if (uploadKey.isEmpty) {
         throw ApiException(500, 'UPLOAD', 'Upload failed. Please try again.');
       }
-      await widget.state.api.upload(uploadUrl, bytes, contentType);
+      if (uploadUrl.isNotEmpty) {
+        await widget.state.api.upload(uploadUrl, bytes, contentType);
+      }
       await widget.state.api.post(
         '/v1/documents/${widget.type}/submit',
         body: {
@@ -419,7 +473,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     final existing = widget.existing;
     final hasLocalFile = _bytes != null;
     final existingUrl = _resolvedExistingUrl;
-    final hasUploadedImage = !hasLocalFile && existingUrl != null;
+    final hasUploadedImage = !hasLocalFile && (existingUrl != null || _hasExistingUpload);
     final hasAnyImage = hasLocalFile || hasUploadedImage;
     return DesignCanvas(
       child: Stack(
@@ -557,6 +611,41 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 10,
+                          left: 10,
+                          child: GestureDetector(
+                            onTap: _busy ? null : _delete,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: C.line),
+                                boxShadow: sh(0, 4, .08),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(LucideIcons.trash2, size: 13, color: C.danger),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Delete',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.danger,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
