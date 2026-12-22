@@ -27,30 +27,67 @@ http.Response partnerPayload() => jsonResponse(200, {
 });
 
 void main() {
-  test(
-    'refresh sends only the refresh token and accepts a rotated pair',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final vault = MemoryVault();
-      var refreshAttempts = 0;
-      Map<String, dynamic>? refreshBody;
-      String? refreshAuthHeader;
-      final client = ApiClient(
-        prefs,
-        vault: vault,
-        httpClient: MockClient((request) async {
-          final path = request.url.path;
-          if (path.endsWith('/v1/me')) {
-            if (refreshAttempts == 0) {
-              return jsonResponse(401, {
-                'error': {
-                  'code': 'UNAUTHENTICATED',
-                  'message': 'Sign in again',
-                },
-              });
-            }
-            return partnerPayload();
+  test('login sends the backend login body and consumes its token response', () async {
+    final seen = <String, dynamic>{};
+    final authHeaders = <String?>[];
+    final state = await buildState(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/v1/auth/login')) {
+          seen['path'] = path;
+          seen['method'] = request.method;
+          seen['body'] = jsonDecode(request.body);
+          seen['authHeader'] = request.headers['Authorization'];
+          return jsonResponse(200, backendTokenResponse('access-login', 'refresh-login'));
+        }
+        if (path.endsWith('/v1/me')) {
+          authHeaders.add(request.headers['Authorization']);
+          return partnerPayload();
+        }
+        if (path.endsWith('/v1/me/settings')) return jsonResponse(200, {});
+        if (path.endsWith('/v1/notifications')) {
+          return jsonResponse(200, {'unreadCount': 0});
+        }
+        return jsonResponse(500, {'error': {'code': 'ERROR', 'message': 'Unexpected'}});
+      }),
+    );
+
+    await state.login('9000000000', 'Passw0rd!');
+
+    expect(seen['path'], '/api/v1/auth/login');
+    expect(seen['method'], 'POST');
+    expect(seen['body'], {'phone': '9000000000', 'password': 'Passw0rd!'});
+    expect(seen['authHeader'], isNull);
+    expect(state.api.accessToken, 'access-login');
+    expect(state.api.refreshToken, 'refresh-login');
+    expect(state.api.expiresAt, isNotNull);
+    expect(
+      state.api.expiresAt!.difference(DateTime.now().toUtc()).inMinutes,
+      inInclusiveRange(14, 15),
+    );
+    expect(authHeaders, contains('Bearer access-login'));
+    expect(state.name, 'Contract Partner');
+  });
+
+  test('refresh sends only the refresh token and accepts a rotated pair', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final vault = MemoryVault();
+    var refreshAttempts = 0;
+    Map<String, dynamic>? refreshBody;
+    String? refreshAuthHeader;
+    final client = ApiClient(
+      prefs,
+      vault: vault,
+      httpClient: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/v1/me')) {
+          if (refreshAttempts == 0) {
+            return jsonResponse(401, {
+              'error': {'code': 'UNAUTHENTICATED', 'message': 'Sign in again'},
+            });
+          }
+          return partnerPayload();
           }
           if (path.endsWith('/v1/auth/refresh')) {
             refreshAttempts++;
@@ -82,22 +119,20 @@ void main() {
     },
   );
 
-  test(
-    'logout sends the backend logout body without an access token',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final client = ApiClient(
-        prefs,
-        vault: MemoryVault(),
-        httpClient: MockClient((request) async {
-          expect(request.method, 'POST');
-          expect(request.url.path, '/api/v1/auth/logout');
-          expect(jsonDecode(request.body), {'refreshToken': 'refresh-login'});
-          expect(request.headers['Authorization'], isNull);
-          return jsonResponse(200, {'ok': true});
-        }),
-      );
+  test('logout sends the backend logout body without an access token', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final client = ApiClient(
+      prefs,
+      vault: MemoryVault(),
+      httpClient: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/v1/auth/logout');
+        expect(jsonDecode(request.body), {'refreshToken': 'refresh-login'});
+        expect(request.headers['Authorization'], isNull);
+        return jsonResponse(200, {'ok': true});
+      }),
+    );
 
       await client.setTokens(
         backendTokenResponse('access-login', 'refresh-login'),
@@ -135,8 +170,11 @@ void main() {
       }),
     );
 
-    await state.loginWithFirebaseIdToken('id-token');
-    expect(calls['/api/v1/auth/login/firebase'], {'idToken': 'id-token'});
+    await state.firebaseLogin(idToken: 'id-token', phone: '+919000000000');
+    expect(calls['/api/v1/auth/login/firebase'], {
+      'idToken': 'id-token',
+      'phone': '+919000000000',
+    });
     expect(state.api.refreshToken, 'refresh-fb');
   });
 }

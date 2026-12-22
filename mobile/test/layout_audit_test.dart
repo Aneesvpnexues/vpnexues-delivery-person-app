@@ -274,10 +274,10 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
   // Responsive screens use real constraints; svg decorations add their own
   // FittedBox and must not be mistaken for the design-canvas origin.
   Offset origin = Offset.zero;
-  final canvas = find.byType(DesignCanvas);
-  if (canvas.evaluate().isNotEmpty) {
+  final canvases = find.byType(DesignCanvas);
+  if (canvases.evaluate().isNotEmpty) {
     final fitted = find.descendant(
-      of: canvas.first,
+      of: canvases.first,
       matching: find.byType(FittedBox),
     );
     if (fitted.evaluate().isNotEmpty) {

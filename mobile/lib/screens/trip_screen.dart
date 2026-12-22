@@ -39,6 +39,11 @@ class _TripScreenState extends State<TripScreen> {
   @override
   void initState() {
     super.initState();
+    // A toast from the pickup screen must not cover the swipe-to-arrive
+    // control at the bottom of this page.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    });
     if (widget.demoOrder != null) {
       _order = Map<String, dynamic>.from(widget.demoOrder!);
       _loading = false;
@@ -72,7 +77,9 @@ class _TripScreenState extends State<TripScreen> {
   }
 
   Future<void> _arrive() async {
+    if (_busy) return;
     if (widget.isDemo) {
+      setState(() => _busy = true);
       final demoHandoverOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
       demoHandoverOrder['status'] = 'arrived';
       final updatedTimeline = mapList(demoHandoverOrder['timeline'])
@@ -83,6 +90,7 @@ class _TripScreenState extends State<TripScreen> {
         'at': DateTime.now().toIso8601String(),
       });
       demoHandoverOrder['timeline'] = updatedTimeline;
+      widget.state.upsertDemoOrder(demoHandoverOrder);
 
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
@@ -226,7 +234,7 @@ class _TripScreenState extends State<TripScreen> {
           DBox(
             x: 20,
             y: 514,
-            w: 165,
+            w: 130,
             h: 54,
             r: 27,
             bg: const Color(0xFFE0EFF3),
@@ -239,12 +247,14 @@ class _TripScreenState extends State<TripScreen> {
                   height: 7,
                   child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
                 ),
-                SizedBox(width: 7),
+                SizedBox(width: 6),
                 Flexible(
-                  child: Text('Out for delivery',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
+                  child: Text(
+                    'Out for delivery',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)),
+                  ),
                 ),
               ],
             ),

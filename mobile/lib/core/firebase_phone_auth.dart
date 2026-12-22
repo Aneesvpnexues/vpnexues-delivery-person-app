@@ -7,26 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'firebase_web_options.dart';
 
-/// Ensures the default Firebase app exists before FirebaseAuth is used.
-///
-/// On Flutter Web, `Firebase.initializeApp()` must always receive
-/// [FirebaseOptions]; calling it without options throws
-/// "FirebaseOptions cannot be null when creating the default app."
-Future<void> ensureFirebaseInitialized() async {
-  if (Firebase.apps.isNotEmpty) return;
-  if (kIsWeb) {
-    final options = FirebaseWebOptions.current;
-    if (options == null) {
-      throw const FirebasePhoneOtpSendException(
-        'Firebase Web settings are missing. Add the registered Web app API key, app ID and auth domain, then restart Flutter Web.',
-      );
-    }
-    await Firebase.initializeApp(options: options);
-  } else {
-    await Firebase.initializeApp();
-  }
-}
-
 /// Result of a real Firebase Phone Authentication sign-in.
 ///
 /// The ID token lives only in this short-lived in-memory value and is passed
@@ -72,6 +52,11 @@ class LegacyPhoneOtpService {
   final FirebaseAuth? _authOverride;
   bool _autoSignInStarted = false;
   int _requestGeneration = 0;
+
+  // Shared across LegacyPhoneOtpService instances: on Web the login/signup
+  // screen sends the code, then a fresh OtpScreen verifies it with its own
+  // service instance. A per-instance confirmation would be null there and
+  // every valid code would be rejected as "invalid or expired".
   static ConfirmationResult? _webConfirmation;
 
   FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
@@ -81,8 +66,9 @@ class LegacyPhoneOtpService {
       (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
 
   Future<void> _ensureFirebaseReady() async {
-    if (_authOverride != null) return;
-    await ensureFirebaseInitialized();
+    if (Firebase.apps.isEmpty) {
+      await ensureFirebaseAppInitialized();
+    }
   }
 
   Future<FirebasePhoneSendResult> sendCode({
@@ -94,6 +80,15 @@ class LegacyPhoneOtpService {
     final requestGeneration = ++_requestGeneration;
     _autoSignInStarted = false;
     final completer = Completer<FirebasePhoneSendResult>();
+    String? sentVerificationId;
+
+    void completeIfPending() {
+      if (completer.isCompleted) return;
+      completer.complete(FirebasePhoneSendResult(
+        verificationId: sentVerificationId ?? '',
+        resendToken: resendToken,
+      ));
+    }
 
     if (kIsWeb) {
       try {
@@ -133,6 +128,11 @@ class LegacyPhoneOtpService {
             onAutoVerified?.call(result);
           } catch (_) {
             // Manual code entry remains available.
+          } finally {
+            // Automatic verification can arrive before (or instead of)
+            // codeSent. Complete the send future so the caller never waits
+            // for the 60s timeout after the OTP was already verified.
+            completeIfPending();
           }
         }());
       },
@@ -140,6 +140,7 @@ class LegacyPhoneOtpService {
         if (!completer.isCompleted) completer.completeError(error);
       },
       codeSent: (verificationId, token) {
+        sentVerificationId = verificationId;
         if (!completer.isCompleted) {
           completer.complete(
             FirebasePhoneSendResult(
@@ -150,14 +151,8 @@ class LegacyPhoneOtpService {
         }
       },
       codeAutoRetrievalTimeout: (verificationId) {
-        if (!completer.isCompleted) {
-          completer.complete(
-            FirebasePhoneSendResult(
-              verificationId: verificationId,
-              resendToken: resendToken,
-            ),
-          );
-        }
+        sentVerificationId ??= verificationId;
+        completeIfPending();
       },
     );
 
@@ -266,18 +261,24 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   FirebasePhoneOtpService({FirebaseAuth? auth}) : _authOverride = auth;
 
   final FirebaseAuth? _authOverride;
+
   FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
+
   bool _autoSignInStarted = false;
   int _requestGeneration = 0;
   ConfirmationResult? _webConfirmation;
 
   Future<void> _ensureFirebaseReady() async {
     if (_authOverride != null) return;
-    await ensureFirebaseInitialized();
+    if (Firebase.apps.isEmpty) {
+      await ensureFirebaseAppInitialized();
+    }
   }
 
   @override
-  bool get isSignedIn => _auth.currentUser != null;
+  bool get isSignedIn =>
+      _authOverride?.currentUser != null ||
+      (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
 
   @override
   Future<void> sendCode({
@@ -288,15 +289,17 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
     void Function(String verificationId)? onTimeout,
   }) async {
+    final requestGeneration = ++_requestGeneration;
+    _autoSignInStarted = false;
     try {
       await _ensureFirebaseReady();
     } catch (error) {
-      logFirebasePhoneAuthFailure(error, stage: 'send-code');
-      onError(firebasePhoneOtpMessage(error));
+      logFirebasePhoneAuthFailure(error, stage: 'firebase-init');
+      if (requestGeneration == _requestGeneration) {
+        onError(firebasePhoneOtpMessage(error));
+      }
       return;
     }
-    final requestGeneration = ++_requestGeneration;
-    _autoSignInStarted = false;
     if (kIsWeb) {
       try {
         final confirmation = await _auth.signInWithPhoneNumber(
@@ -434,24 +437,55 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   }
 }
 
-/// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
-/// leaving already-prefixed numbers unchanged.
+/// Normalizes a user-entered phone number to Firebase E.164 format.
+///
+/// The caller supplies the country calling code explicitly; this function
+/// never guesses a country code from a bare national number.
 String normalizeFirebasePhoneNumber(String input) {
-  var raw = input.trim().replaceAll(RegExp(r'[\s\-().]'), '');
-  if (raw.isEmpty) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('Enter a mobile number.');
+  }
+
+  // Reject malformed input instead of silently stripping letters/symbols.
+  final compact = trimmed.replaceAll(RegExp(r'[\s()\-]'), '');
+  final hasPlus = compact.startsWith('+');
+  final hasIntlPrefix = compact.startsWith('00');
+  final body = hasPlus
+      ? compact.substring(1)
+      : hasIntlPrefix
+          ? compact.substring(2)
+          : compact;
+  if (body.isEmpty || !RegExp(r'^\d+$').hasMatch(body)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  if (raw.startsWith('00')) raw = '+${raw.substring(2)}';
-  if (raw.startsWith('+')) {
-    raw = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
-  } else {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    raw = digits.length == 10 ? '+91$digits' : '+$digits';
+
+  // Preserve explicit country code/selection; never guess a country (e.g. +91).
+  if (!hasPlus && !hasIntlPrefix) {
+    throw const FormatException(
+      'Phone number must include the selected country calling code.',
+    );
   }
-  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(raw)) {
+
+  final phone = '+$body';
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  return raw;
+  return phone;
+}
+
+/// Logs a sanitized, development-only diagnostic for Firebase phone auth failures.
+/// Never logs phone numbers, SMS codes, verification IDs, or tokens.
+void debugLogFirebasePhoneAuthError(Object error, {required String stage}) {
+  if (!kDebugMode) return;
+  if (error is FirebaseAuthException) {
+    debugPrint(
+      '[FirebasePhoneAuth] stage=$stage code=${error.code} '
+      'hasMessage=${(error.message ?? '').isNotEmpty}',
+    );
+    return;
+  }
+  debugPrint('[FirebasePhoneAuth] stage=$stage type=${error.runtimeType}');
 }
 
 /// Maps Firebase Auth error codes to safe, user-facing messages.
@@ -473,6 +507,9 @@ String firebasePhoneOtpMessage(
         .replaceFirst('Bad state: ', '')
         .replaceFirst('Invalid argument(s): ', '')
         .trim();
+    // Messages produced by this app's own OTP validation are already
+    // user-facing sentences. Anything else (short internal codes/state
+    // messages) is treated as an unexpected verification failure.
     if (msg.split(RegExp(r'\s+')).length >= 3 &&
         RegExp(r'[A-Za-z]').hasMatch(msg)) {
       return msg;
@@ -491,10 +528,7 @@ String firebasePhoneOtpMessage(
             diagnostic.contains('play integrity'))) {
       return 'Google Play could not verify this app installation. For a sideloaded build, test from a Play internal-testing track; also check Google Play services and Firebase reCAPTCHA fallback setup.';
     }
-    if (!web &&
-        (diagnostic.contains('17499') ||
-            diagnostic.contains('error code: 39') ||
-            diagnostic.contains('error code:39'))) {
+    if (!web && diagnostic.contains('17499')) {
       return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
     }
     switch (error.code) {
@@ -555,10 +589,21 @@ String firebasePhoneOtpMessage(
       case 'user-disabled':
         return 'This Firebase account is disabled. Contact support.';
       case 'id-token-unavailable':
-        return 'Firebase verification did not return a usable token. Try again.';
+        return 'Could not obtain a Firebase verification token. Please try again.';
+      case 'internal-error':
+        return 'Phone verification is temporarily unavailable. Please try again in a moment.';
+      default:
+        final message = (error.message ?? '').toLowerCase();
+        if (message.contains('sha') ||
+            message.contains('cert') ||
+            message.contains('app verification')) {
+          final pkg = packageName ?? 'com.vpnexues.vpnexues_partner';
+          final proj = firebaseProjectId ?? 'vpnexues-otp-and-img-s';
+          return 'Firebase app verification failed for this build (SHA/app certificate mismatch). Add the app SHA-1 and SHA-256 for $pkg in Firebase project $proj, then reinstall the app.';
+        }
+        return 'Phone verification failed. Please try again.';
     }
-  return 'Firebase phone verification failed. Please try again.';
-}
+  }
 
 /// Logs only non-sensitive Firebase diagnostic metadata in debug builds.
 /// Never include request data, credentials, tokens, or Firebase's raw message.

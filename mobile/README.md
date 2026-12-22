@@ -5,30 +5,26 @@ A new Flutter project.
 ## Firebase on Flutter Web
 
 Android reads its Firebase settings from `android/app/google-services.json`.
-Web uses the settings for the registered **VPNexues Web** app
-(`1:850952355071:web:eeb2e4d588a2093290e0ca`), which are built into
-`lib/core/firebase_web_options.dart`, so a plain run works without extra flags:
+Web requires the settings for a registered Web app in the Firebase Console.
+Copy that app's `apiKey`, `appId`, and `authDomain`, then provide them at run
+time:
 
 ```powershell
-flutter run -d chrome
+flutter run -d chrome `
+  --dart-define=FIREBASE_WEB_API_KEY=<web-api-key> `
+  --dart-define=FIREBASE_WEB_APP_ID=<web-app-id> `
+  --dart-define=FIREBASE_WEB_AUTH_DOMAIN=<web-auth-domain> `
+  --dart-define=API_BASE_URL=http://localhost:8080
 ```
 
-To point the app at a local backend instead of the deployed one:
-
-```powershell
-flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:8080/api
-```
-
-The built-in Web config can be overridden with
-`--dart-define=FIREBASE_WEB_API_KEY=...`, `FIREBASE_WEB_APP_ID=...` and
-`FIREBASE_WEB_AUTH_DOMAIN=...`. Do not use an Android app ID for
-`FIREBASE_WEB_APP_ID`. The backend must also have Firebase Admin credentials to
-exchange verified phone sign-ins for partner sessions. In Firebase Console,
-enable **Phone** under Authentication > Sign-in method and add the local host
-(`localhost`, `127.0.0.1`) under Authentication > Settings > Authorized domains.
-Web phone authentication uses Firebase's browser reCAPTCHA verifier; allow the
-verifier and browser storage to run. Test numbers configured in Firebase
-Console (for example `+91 30055 51234` / code `123456`) do not consume SMS quota.
+For a release build, pass the same defines to `flutter build web`. Do not use an
+Android app ID for `FIREBASE_WEB_APP_ID`. The backend must also have Firebase
+Admin credentials and `APP_FIREBASE_ENABLED=true` to exchange verified phone
+sign-ins for partner sessions. In Firebase Console, enable **Phone** under
+Authentication > Sign-in method and add the local host (`localhost`) under
+Authentication > Settings > Authorized domains. Web phone authentication uses
+Firebase's browser reCAPTCHA verifier; allow the verifier and browser storage
+to run. Production must use the deployed HTTPS domain added to the same list.
 
 ## Getting Started
 

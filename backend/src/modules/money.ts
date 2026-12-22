@@ -42,19 +42,10 @@ export default async function moneyRoutes(app: FastifyInstance) {
     const b = parse(z.discriminatedUnion('type', [bankSchema as any, upiSchema]), req.body) as z.infer<typeof bankSchema> | z.infer<typeof upiSchema>
     const pid = partnerId(req)
     const m = await tx(async (db) => {
-      if (b.makePrimary) {
-        await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
-        const keepBackup = b.type === 'upi' && (b.keepBankAsBackup || b.makeBackup === true)
-        if (b.type === 'upi') {
-          // Always write the requested backup state so clearing the option
-          // also clears an earlier is_backup flag on bank accounts.
-          await query(
-            `UPDATE payout_methods SET is_backup = $2 WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`,
-            [pid, keepBackup], db,
-          )
-        } else {
-          await query(`UPDATE payout_methods SET is_backup = false WHERE partner_id = $1 AND is_backup`, [pid], db)
-        }
+      if (b.makePrimary) await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
+      const keepBackup = b.type === 'upi' && (b.keepBankAsBackup || b.makeBackup === true)
+      if (keepBackup && b.makePrimary) {
+        await query(`UPDATE payout_methods SET is_backup = true WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`, [pid], db)
       }
       return b.type === 'bank_account'
         ? one(
@@ -76,7 +67,7 @@ export default async function moneyRoutes(app: FastifyInstance) {
       const m = await one(`SELECT id FROM payout_methods WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, partnerId(req)], db)
       if (!m) throw notFound('Payout method')
       await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [partnerId(req)], db)
-      return one(`UPDATE payout_methods SET is_primary = true, is_backup = false WHERE id = $1 RETURNING ${METHOD_COLS}`, [id], db)
+      return one(`UPDATE payout_methods SET is_primary = true WHERE id = $1 RETURNING ${METHOD_COLS}`, [id], db)
     })
   })
 

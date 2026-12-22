@@ -21,15 +21,13 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final state = AppState(ApiClient(prefs, httpClient: MockClient((request) async {
         expect(request.method, 'GET');
-        return http.Response('{"availableBalancePaise":0}', 200, headers: {'Content-Type': 'application/json'});
+        return http.Response('{"availableBalancePaise":0}', 200);
       })));
-      state.partner = {'id': 'payout-partner', 'status': 'active'};
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: const [AppLocalizations.delegate],
         supportedLocales: AppLocalizations.supportedLocales,
         home: MoneyTab(state: state, onOpenTab: (_) {}),
       ));
-      await tester.pump();
       await tester.pump();
       await tester.ensureVisible(find.textContaining('Withdraw now'));
       await tester.tap(find.textContaining('Withdraw now'));

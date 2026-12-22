@@ -155,6 +155,30 @@ public class EngagementService {
         return Json.map("ok", true);
     }
 
+    public Map<String, Object> updateContact(String id, Dtos.ContactUpdateBody b) {
+        String name = b.name().trim();
+        if (name.length() > 60 || !name.matches("[\\p{L}\\p{M} .’'\\-]+") || !name.matches(".*\\p{L}.*")) {
+            throw ApiException.badRequest("INVALID_NAME", "Enter a valid contact name");
+        }
+        if (!RELATIONSHIPS.contains(b.relationship())) {
+            throw ApiException.badRequest("INVALID_RELATIONSHIP", "Choose a valid relationship");
+        }
+        String phone = b.phone().trim().replaceAll("[\\s\\-()]", "");
+        if (phone.startsWith("00")) phone = "+" + phone.substring(2);
+        if (phone.matches("[6-9]\\d{9}")) phone = "+91" + phone;
+        if (phone.matches("0[6-9]\\d{9}")) phone = "+91" + phone.substring(1);
+        if (phone.matches("91[6-9]\\d{9}")) phone = "+" + phone;
+        if (!phone.matches("\\+[1-9]\\d{7,14}")) {
+            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid phone number with country code");
+        }
+        Map<String, Object> row = db.one(
+                "UPDATE emergency_contacts SET name = ?, relationship = ?, phone = ? WHERE id = ? AND partner_id = ? " +
+                        "RETURNING id, name, relationship, phone, is_primary, created_at",
+                name, b.relationship(), phone, uuid(id), current.partnerId());
+        if (row == null) throw ApiException.notFound("Contact");
+        return row;
+    }
+
     // ---------------- app rating ----------------
 
     public Map<String, Object> myRating() {

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
 import '../core/delivery_order_listener.dart';
+import '../core/document_status.dart';
 import '../core/firebase_startup.dart';
 import '../core/format.dart';
 import '../core/token_vault.dart';
@@ -15,6 +16,110 @@ class AppState extends ChangeNotifier {
   }
 
   final ApiClient api;
+  Future<DocumentStatus>? _documentStatusRequest;
+  int _documentRevision = 0;
+
+  String get _documentCacheScope {
+    final phone = api.getLoginPhone()?.trim() ?? '';
+    if (phone.isNotEmpty) return phone;
+    final id = asString(partner?['id']).trim();
+    if (id.isNotEmpty) return id;
+    return 'default';
+  }
+
+  Future<void> _cacheDocuments(List<Map<String, dynamic>> docs) async {
+    try {
+      await api.saveCachedDocuments(_documentCacheScope, docs);
+    } catch (_) {
+      // Local cache is best-effort; the server remains authoritative.
+    }
+  }
+
+  DocumentStatus? _cachedDocumentStatus() {
+    final cached = api.getCachedDocuments(_documentCacheScope);
+    if (cached.isEmpty) return null;
+    return DocumentStatus.fromLocalCache(cached);
+  }
+
+  Future<DocumentStatus> loadDocumentStatus() {
+    final existing = _documentStatusRequest;
+    if (existing != null) return existing;
+    final epoch = _sessionEpoch;
+    final revision = _documentRevision;
+    late final Future<DocumentStatus> request;
+    request =
+        (() async {
+          dynamic response;
+          try {
+            response = await api.get('/v1/documents');
+          } on ApiException catch (e) {
+            final category = e.code == 'TIMEOUT'
+                ? 'timeout'
+                : e.status == 0
+                ? 'network'
+                : 'http';
+            debugPrint(
+              'Document status GET failed: status=${e.status} category=$category exception=ApiException',
+            );
+            if (e.status != 401 && epoch == _sessionEpoch) {
+              final cached = _cachedDocumentStatus();
+              if (cached != null) {
+                debugPrint(
+                  'Document status GET using local submissions fallback.',
+                );
+                return cached;
+              }
+            }
+            rethrow;
+          }
+          if (epoch != _sessionEpoch) {
+            throw ApiException(
+              0,
+              'SESSION_CHANGED',
+              'Your session changed. Sign in again.',
+            );
+          }
+          if (revision != _documentRevision) {
+            throw ApiException(
+              0,
+              'DOCUMENTS_CHANGED',
+              'Refresh document status.',
+            );
+          }
+          try {
+            final status = DocumentStatus.parse(response);
+            unawaited(_cacheDocuments(status.documents));
+            return status;
+          } on FormatException {
+            // Log only contract field types. Never log response values or records.
+            final shape = response is Map
+                ? 'map documentsList=${response['documents'] is List} missingList=${response['missing'] is List} '
+                      'verifiedCountPresent=${response.containsKey('verifiedCount')} requiredCountPresent=${response.containsKey('requiredCount')}'
+                : 'non-map';
+            debugPrint(
+              'Document status GET invalid response: shape=$shape exception=FormatException',
+            );
+            final cached = _cachedDocumentStatus();
+            if (cached != null) {
+              debugPrint(
+                'Document status GET using local submissions fallback.',
+              );
+              return cached;
+            }
+            throw ApiException(
+              200,
+              'INVALID_DOCUMENT_RESPONSE',
+              'Invalid document status response.',
+            );
+          }
+        })().whenComplete(() {
+          if (identical(_documentStatusRequest, request)) {
+            _documentStatusRequest = null;
+          }
+        });
+    _documentStatusRequest = request;
+    return request;
+  }
 
   bool booting = true;
   bool offline = false;
@@ -25,9 +130,27 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic>? partner;
   CachedPartnerProfile? cachedPartner;
   Map<String, dynamic> settings = {};
+  int _profileGeneration = 0;
+  int _settingsRevision = 0;
+  int _settingsLoadGeneration = 0;
+  Future<void> _settingsCacheWrite = Future<void>.value();
+  int get settingsRevision => _settingsRevision;
+  int? _confirmedDeliveryRadiusKm;
+
+  void updateConfirmedRadius(int km) {
+    _profileGeneration++;
+    _confirmedDeliveryRadiusKm = km;
+    if (partner != null) partner = {...partner!, 'deliveryRadiusKm': km};
+    if (!_disposed) notifyListeners();
+  }
+
+  int? get confirmedDeliveryRadiusKm => _confirmedDeliveryRadiusKm;
 
   // Frontend-only document selections shared by signup and My Documents.
   final Map<String, Map<String, dynamic>> localDocuments = {};
+  final Map<String, Uint8List> documentPreviews = {};
+  bool payoutDraftPrimary = true;
+  bool payoutDraftBackup = true;
 
   static String documentTypeKey(String type) {
     switch (type) {
@@ -56,7 +179,7 @@ class AppState extends ChangeNotifier {
     final key = documentTypeKey(type);
     localDocuments[key] = {
       'type': key,
-      'status': 'in_review',
+      'status': 'uploaded',
       'bytes': bytes,
       'fileName': fileName,
       'numberMasked': number == null || number.trim().isEmpty
@@ -70,8 +193,125 @@ class AppState extends ChangeNotifier {
   }
 
   void clearLocalDocument(String type) {
-    localDocuments.remove(documentTypeKey(type));
+    final key = documentTypeKey(type);
+    localDocuments.remove(key);
+    documentPreviews.remove(key);
     notifyListeners();
+  }
+
+  static const int maxDocumentBytes = 10 * 1024 * 1024;
+
+  static String documentContentType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    return 'image/jpeg';
+  }
+
+  /// Uploads one document through the backend contract and submits it for
+  /// review: POST upload-url → PUT the bytes → POST submit.
+  Future<Map<String, dynamic>> uploadDocument({
+    required String type,
+    required Uint8List bytes,
+    required String fileName,
+    String? number,
+    DateTime? validUntil,
+    bool consent = true,
+    String side = 'single',
+  }) async {
+    if (bytes.isEmpty) {
+      throw ApiException(400, 'EMPTY_FILE', 'The selected file is empty.');
+    }
+    if (bytes.length > maxDocumentBytes) {
+      throw ApiException(
+        400,
+        'FILE_TOO_LARGE',
+        'Choose a file smaller than 10 MB.',
+      );
+    }
+    final typeKey = documentTypeKey(type);
+    final epoch = _sessionEpoch;
+    void checkSession() {
+      if (epoch != _sessionEpoch) {
+        throw ApiException(
+          0,
+          'SESSION_CHANGED',
+          'Your session changed. Sign in again.',
+        );
+      }
+    }
+
+    final contentType = documentContentType(fileName);
+    final upload = await api.post(
+      '/v1/documents/$typeKey/upload-url',
+      body: {'contentType': contentType, 'side': side},
+    );
+    checkSession();
+    final uploadMap = upload is Map
+        ? Map<String, dynamic>.from(upload)
+        : <String, dynamic>{};
+    // Accept either field name; some backend versions return only uploadUrl.
+    final url = asString(uploadMap['url']).trim().isNotEmpty
+        ? asString(uploadMap['url']).trim()
+        : asString(uploadMap['uploadUrl']).trim();
+    final key = asString(uploadMap['key']).trim();
+    final uploadUnsupported = uploadMap['unsupported'] == true;
+    if (key.isEmpty || (url.isEmpty && !uploadUnsupported)) {
+      throw ApiException(
+        502,
+        'INVALID_UPLOAD_URL',
+        'The server did not return an upload URL.',
+      );
+    }
+    // Older central-backend builds expose a submit-only fallback: they return
+    // `unsupported: true`, an empty URL and a storage key. There is no byte
+    // upload endpoint in that build, so submit the key directly for review.
+    if (url.isNotEmpty && !uploadUnsupported) {
+      await api.upload(url, bytes, contentType);
+      checkSession();
+    }
+    final submitted = await api.post(
+      '/v1/documents/$typeKey/submit',
+      body: {
+        's3Keys': [key],
+        if (number != null && number.trim().isNotEmpty) 'number': number.trim(),
+        if (validUntil != null)
+          'validUntil': validUntil.toIso8601String().split('T').first,
+        'consent': consent,
+      },
+    );
+    checkSession();
+    if (submitted is! Map ||
+        !['in_review', 'uploaded', 'verified'].contains(submitted['status'])) {
+      throw ApiException(
+        502,
+        'UNCONFIRMED_DOCUMENT',
+        'The server did not confirm the document submission. Refresh documents before retrying.',
+      );
+    }
+    localDocuments.remove(typeKey);
+    documentPreviews[typeKey] = Uint8List.fromList(bytes);
+    final saved = Map<String, dynamic>.from(submitted);
+    final trimmedNumber = number?.trim() ?? '';
+    final entry = <String, dynamic>{
+      ...saved,
+      'type': typeKey,
+      if (saved['submittedAt'] == null)
+        'submittedAt': DateTime.now().toUtc().toIso8601String(),
+      if (saved['numberMasked'] == null && trimmedNumber.isNotEmpty)
+        'numberMasked':
+            '**** ${trimmedNumber.length > 4 ? trimmedNumber.substring(trimmedNumber.length - 4) : trimmedNumber}',
+      if (saved['validUntil'] == null && validUntil != null)
+        'validUntil': validUntil.toIso8601String().split('T').first,
+    };
+    final cached = api.getCachedDocuments(_documentCacheScope)
+      ..removeWhere((d) => asString(d['type']) == typeKey)
+      ..insert(0, entry);
+    await _cacheDocuments(cached);
+    _documentRevision++;
+    _documentStatusRequest = null;
+    if (!_disposed) notifyListeners();
+    return saved;
   }
 
   List<Map<String, dynamic>> cities = [];
@@ -81,24 +321,6 @@ class AppState extends ChangeNotifier {
   int unread = 0;
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
-
-  /// Ranges whose most recent refresh request failed. A range can have both
-  /// cached data (`earningsByRange`) and a failed refresh (stale/cached), or
-  /// no data at all (unavailable) — these are distinct from a confirmed zero.
-  final Map<String, bool> _earningsFailed = {};
-
-  // Online-status request sequencing (AUD-006).
-  int _onlineRequestSeq = 0;
-  int _onlineAppliedSeq = 0;
-  int _onlinePending = 0;
-
-  /// True while an online-status request is in flight.
-  bool get onlinePending => _onlinePending > 0;
-
-  // Bumped whenever locally stored demo orders change so OrdersTab can reload
-  // only for relevant state changes instead of every notification.
-  int _ordersRevision = 0;
-  int get ordersRevision => _ordersRevision;
 
   // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
   final List<Map<String, dynamic>> demoOrders = [];
@@ -114,8 +336,63 @@ class AppState extends ChangeNotifier {
     } else {
       demoOrders.insert(0, copy);
     }
-    _ordersRevision++;
     _notify();
+  }
+
+  /// Creates a trial order entirely on the device. The deployed backend's
+  /// /v1/demo-order endpoint currently returns only a stub message, so the
+  /// client falls back to this local order to keep the trial flow working.
+  Map<String, dynamic> createLocalDemoOrder() {
+    final now = DateTime.now().toUtc();
+    final stamp = now.microsecondsSinceEpoch;
+    final id = 'demo-$stamp';
+    final code = 'TRIAL-${stamp.toString().substring(stamp.toString().length - 5)}';
+    final order = <String, dynamic>{
+      'id': id,
+      'orderCode': code,
+      'status': 'assigned',
+      'isDemo': true,
+      'customerName': 'Priya Sharma',
+      'customerPhone': '+919876543210',
+      'customerPhoneMasked': '+91 ••••• 43210',
+      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
+      'dropLat': 13.0905,
+      'dropLng': 80.2152,
+      'dropInstructions': 'Ring the bell twice. This is a trial order.',
+      'distanceKm': 3.2,
+      'etaMinutes': 18,
+      'payBasePaise': 6000,
+      'payDistancePaise': 2500,
+      'tipPaise': 0,
+      'earningPaise': 8500,
+      'crateCount': 2,
+      'hubName': 'Demo Hub',
+      'pickup': {'name': 'Demo Hub', 'lat': 13.0827, 'lng': 80.2707},
+      'crates': [
+        {
+          'position': 1,
+          'label': 'Vegetables',
+          'weightGrams': 4000,
+          'qrCode': 'DEMO-VEG-001',
+          'trialQr': 'DEMO-VEG-001',
+          'scanned': false,
+        },
+        {
+          'position': 2,
+          'label': 'Fruits & greens',
+          'weightGrams': 2500,
+          'qrCode': 'DEMO-FRUITS-002',
+          'trialQr': 'DEMO-FRUITS-002',
+          'scanned': false,
+        },
+      ],
+      'timeline': [
+        {'status': 'assigned', 'at': now.toIso8601String()},
+      ],
+      'createdAt': now.toIso8601String(),
+    };
+    upsertDemoOrder(order);
+    return order;
   }
 
   void setHomeTabIndex(int index) {
@@ -194,21 +471,7 @@ class AppState extends ChangeNotifier {
   int get todayEarningsPaise => asInt(earningsByRange['today']?['netPaise']);
   int get todayDeliveries => asInt(earningsByRange['today']?['deliveries']);
 
-  /// Whether a summary has ever been loaded for [range]. Combined with
-  /// [isEarningsUnavailableFor] this separates confirmed zero from missing data.
-  bool hasEarningsFor(String range) => earningsByRange.containsKey(range);
-
-  /// The last refresh for [range] failed. If [hasEarningsFor] is also true the
-  /// shown values are cached (stale); otherwise earnings are unavailable.
-  bool isEarningsFailedFor(String range) => _earningsFailed[range] == true;
-
-  bool isEarningsUnavailableFor(String range) =>
-      isEarningsFailedFor(range) && !hasEarningsFor(range);
-
-  bool isEarningsCachedFor(String range) =>
-      isEarningsFailedFor(range) && hasEarningsFor(range);
-
-  int? get availableBalancePaiseOrNull {
+  int get availableBalancePaise {
     final today = earningsByRange['today'];
     if (today != null && today.containsKey('availableBalancePaise')) {
       return asInt(today['availableBalancePaise']);
@@ -218,43 +481,45 @@ class AppState extends ChangeNotifier {
         return asInt(entry['availableBalancePaise']);
       }
     }
-    return null;
+    return 0;
   }
-
-  int get availableBalancePaise => availableBalancePaiseOrNull ?? 0;
 
   void setEarningsSummary(String range, Map<String, dynamic> summary) {
     earningsByRange[range] = Map<String, dynamic>.from(summary);
-    _earningsFailed.remove(range);
     _notify();
   }
 
-  Future<Map<String, dynamic>?> refreshEarnings({
-    String range = 'today',
-  }) async {
+  final Map<String, Future<Map<String, dynamic>?>> _earningsRequests = {};
+
+  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) {
+    final existing = _earningsRequests[range];
+    if (existing != null) return existing;
+    late final Future<Map<String, dynamic>?> request;
+    request = _fetchEarnings(range).whenComplete(() {
+      if (identical(_earningsRequests[range], request)) {
+        _earningsRequests.remove(range);
+      }
+    });
+    _earningsRequests[range] = request;
+    return request;
+  }
+
+  Future<Map<String, dynamic>?> _fetchEarnings(String range) async {
     if (!loggedIn) return earningsByRange[range];
-    final epoch = api.sessionGeneration;
+    final epoch = _sessionEpoch;
     try {
       final res = await api.get(
         '/v1/earnings/summary',
         query: {'range': range},
       );
-      // Discard responses that arrive after the account/session changed.
-      if (epoch != api.sessionGeneration) return null;
+      if (epoch != _sessionEpoch) return null;
       if (res is Map) {
         final map = Map<String, dynamic>.from(res);
         earningsByRange[range] = map;
-        _earningsFailed.remove(range);
         _notify();
         return map;
       }
-      _earningsFailed[range] = true;
-      _notify();
-    } catch (_) {
-      if (epoch != api.sessionGeneration) return null;
-      _earningsFailed[range] = true;
-      _notify();
-    }
+    } catch (_) {}
     return earningsByRange[range];
   }
 
@@ -267,6 +532,11 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _bootFuture;
   int _authGeneration = 0;
+  // Incremented whenever the signed-in account is cleared, so in-flight
+  // requests cannot repopulate state after logout or session expiry.
+  int _sessionEpoch = 0;
+  int get sessionRevision => _sessionEpoch;
+  int _unreadGeneration = 0;
 
   static String displayNameFrom(
     String? raw, {
@@ -306,8 +576,6 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
   Future<void> saveSignupDraft(Map<String, dynamic> draft) =>
       api.saveSignupDraft(draft);
-  bool payoutDraftPrimary = true;
-  bool payoutDraftBackup = true;
   Future<void> saveLoginPhone(String phone) => api.saveLoginPhone(phone);
 
   bool get isDarkMode => asBool(settings['darkModeAtNight']);
@@ -342,27 +610,53 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void updateLocalSettings(Map<String, dynamic> patch) {
+  Future<void> updateLocalSettings(Map<String, dynamic> patch) async {
+    _settingsRevision++;
     settings = {...settings, ...patch};
-    api.saveLocalSettings(settings);
     _notify();
+    await _cacheSettings();
+  }
+
+  Future<void> _cacheSettings() {
+    final epoch = _sessionEpoch;
+    final snapshot = Map<String, dynamic>.from(settings);
+    // Serialize cache writes, and discard snapshots from a cleared account.
+    // The server remains authoritative if local storage is unavailable.
+    _settingsCacheWrite = _settingsCacheWrite.then((_) async {
+      if (epoch != _sessionEpoch) return;
+      try {
+        await api.saveLocalSettings(snapshot);
+      } catch (_) {
+        debugPrint('Settings cache write failed.');
+      }
+    });
+    return _settingsCacheWrite;
   }
 
   Future<void> saveLanguage(String code) async {
-    applyLocalLanguage(code);
-    try {
-      await api.patch('/v1/me', body: {'language': code});
-      await loadMe();
-    } on ApiException catch (e) {
-      if (e.status != 0) rethrow;
+    final epoch = _sessionEpoch;
+    final result = await api.patch('/v1/me', body: {'language': code});
+    if (epoch != _sessionEpoch) {
+      throw ApiException(0, 'SESSION_CHANGED', 'Your session changed.');
     }
+    if (result is! Map ||
+        (result['ok'] != true && result['language'] != code)) {
+      throw ApiException(
+        200,
+        'SETTINGS_NOT_CONFIRMED',
+        'Language save could not be confirmed.',
+      );
+    }
+    await applyLocalLanguage(code);
   }
 
-  void applyLocalLanguage(String code) {
+  Future<void> applyLocalLanguage(String code) async {
+    _profileGeneration++;
+    _settingsRevision++;
     if (partner != null) partner = {...partner!, 'language': code};
     settings = {...settings, 'language': code, 'appLanguage': code};
-    api.saveLocalSettings(settings);
     _notify();
+    unawaited(_cacheSettings());
   }
 
   void _handleSessionExpired() {
@@ -378,7 +672,6 @@ class AppState extends ChangeNotifier {
     earningsByRange.clear();
     localDocuments.clear();
     demoOrders.clear();
-    offline = false;
     _notify();
   }
 
@@ -391,18 +684,26 @@ class AppState extends ChangeNotifier {
       e.code == 'SESSION_IDENTITY_MISMATCH';
 
   void _clearSessionState() {
+    _sessionEpoch++;
+    _documentStatusRequest = null;
+    _documentRevision++;
     partner = null;
     cachedPartner = null;
+    _confirmedDeliveryRadiusKm = null;
     final lang = settings['appLanguage'];
     settings = {'appLanguage': ?lang};
-    api.saveLocalSettings(settings);
+    unawaited(_cacheSettings());
     cities = [];
     citiesFailed = false;
     unread = 0;
-    _earningsFailed.clear();
-    _onlineRequestSeq = 0;
-    _onlineAppliedSeq = 0;
-    _onlinePending = 0;
+    homeTabIndex = 0;
+    localDocuments.clear();
+    documentPreviews.clear();
+    payoutDraftPrimary = true;
+    payoutDraftBackup = true;
+    demoOrders.clear();
+    earningsByRange.clear();
+    _earningsRequests.clear();
   }
 
   Future<void> _handleAuthBootstrapFailure(
@@ -411,9 +712,6 @@ class AppState extends ChangeNotifier {
     required int sessionEpoch,
   }) async {
     if (attempt != _authGeneration) return;
-    // An error raised for an earlier session must not clear a newer session's
-    // state. A negative epoch means no session was established by this attempt.
-    if (sessionEpoch >= 0 && sessionEpoch != api.sessionGeneration) return;
     _clearSessionState();
     final definitive =
         error is ApiException &&
@@ -462,9 +760,9 @@ class AppState extends ChangeNotifier {
     } on ApiException catch (e) {
       if (epoch != api.sessionGeneration) return;
       if (_invalidSession(e)) {
-        // expireSession() only clears the generation it was called for and
-        // notifies the session-expired handler to reset in-memory state.
         await api.expireSession();
+        _clearSessionState();
+        offline = false;
       } else {
         offline = true;
       }
@@ -481,23 +779,42 @@ class AppState extends ChangeNotifier {
     return _bootFuture ??= _runBoot();
   }
 
+  void startLocalDemo() {
+    if (!api.isLocalSession) return;
+    partner = api.localDemoPartner;
+    settings = api.getLocalSettings();
+    booting = false;
+    offline = false;
+    _notify();
+    unawaited(loadCities());
+    unawaited(refreshUnread());
+  }
+
   Future<void> _runBoot() async {
-    final epoch = api.sessionGeneration;
     booting = true;
+    if (api.isLocalSession) {
+      startLocalDemo();
+      return;
+    }
+    final epoch = _sessionEpoch;
     try {
       await api.restore();
       settings = api.getLocalSettings();
-      await api.flushPendingLogout();
-      if (epoch != api.sessionGeneration) return;
       cachedPartner = await api.readCachedPartnerProfile();
-      if (epoch != api.sessionGeneration) return;
-      await loadCities();
-      if (epoch != api.sessionGeneration) return;
+
+      // Non-blocking: these are not required to decide the initial route.
+      unawaited(
+        api.flushPendingLogout().catchError((Object e) {
+          debugPrint('Pending logout flush failed: $e');
+        }),
+      );
+      unawaited(loadCities());
+
       if (api.hasSession) {
         await api.ensureFreshToken();
-        if (epoch != api.sessionGeneration) return;
+        if (epoch != _sessionEpoch) return;
         await loadMe();
-        if (epoch != api.sessionGeneration) return;
+        if (epoch != _sessionEpoch) return;
         try {
           await DeliveryOrderListener.instance.setOnline(
             online,
@@ -509,23 +826,18 @@ class AppState extends ChangeNotifier {
       }
       offline = citiesFailed ? true : false;
     } on ApiException catch (e) {
-      // Errors from an earlier session must not touch the current session.
-      if (epoch != api.sessionGeneration) return;
       if (_invalidSession(e)) {
         await api.expireSession();
+        _clearSessionState();
       } else {
-        // Network/server errors must not destroy a valid stored session.
-        // Cached profile data stays display-only; `partner` is only set from a
-        // profile the server has just validated for the current session.
+        // Network/server errors must not destroy a valid stored session, but
+        // the cached profile stays display-only and never authorizes access.
         offline = true;
-        if (api.hasSession && partner == null) {
-          cachedPartner = await api.readCachedPartnerProfile();
-          if (epoch != api.sessionGeneration) return;
-        }
+        cachedPartner = await api.readCachedPartnerProfile();
       }
     } catch (_) {
-      if (epoch != api.sessionGeneration) return;
       offline = true;
+      cachedPartner = await api.readCachedPartnerProfile();
     } finally {
       booting = false;
       _notify();
@@ -535,29 +847,36 @@ class AppState extends ChangeNotifier {
   /// Called when the app returns to the foreground. Shares the single-flight
   /// refresh with boot so startup and resume cannot double-spend a token.
   Future<void> resumeSession() {
+    if (api.isLocalSession) return Future.value();
     if (booting || !api.hasSession) return Future.value();
     return _resuming ??= _doResume().whenComplete(() => _resuming = null);
   }
 
   Future<void> _doResume() async {
     final epoch = api.sessionGeneration;
+    final stateEpoch = _sessionEpoch;
     try {
-      await api.flushPendingLogout();
-      if (epoch != api.sessionGeneration) return;
+      // Non-blocking: don't delay session refresh/user load on logout cleanup.
+      unawaited(
+        api.flushPendingLogout().catchError((Object e) {
+          debugPrint('Pending logout flush failed: $e');
+        }),
+      );
       await api.ensureFreshToken();
-      if (epoch != api.sessionGeneration) return;
+      if (epoch != api.sessionGeneration || stateEpoch != _sessionEpoch) return;
       await loadMe();
-      if (epoch != api.sessionGeneration) return;
+      if (epoch != api.sessionGeneration || stateEpoch != _sessionEpoch) return;
       offline = false;
     } on ApiException catch (e) {
-      if (epoch != api.sessionGeneration) return;
+      if (epoch != api.sessionGeneration || stateEpoch != _sessionEpoch) return;
       if (_invalidSession(e)) {
         await api.expireSession();
+        _clearSessionState();
       } else {
         offline = true;
       }
     } catch (_) {
-      if (epoch != api.sessionGeneration) return;
+      if (epoch != api.sessionGeneration || stateEpoch != _sessionEpoch) return;
       offline = true;
     }
     _notify();
@@ -581,9 +900,28 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadMe() async {
-    final epoch = api.sessionGeneration;
-    final res = await api.get('/v1/me');
-    if (epoch != api.sessionGeneration) return;
+    final epoch = _sessionEpoch;
+    final apiEpoch = api.sessionGeneration;
+    final generation = ++_profileGeneration;
+    dynamic res;
+    try {
+      res = await api.get('/v1/me');
+    } on ApiException catch (e) {
+      // Logout/session expiry while the profile request was in flight is not an
+      // error for the caller: the request is simply discarded.
+      if (e.code == 'SESSION_CHANGED' ||
+          e.code == 'SESSION_EXPIRED' ||
+          epoch != _sessionEpoch ||
+          apiEpoch != api.sessionGeneration) {
+        return;
+      }
+      rethrow;
+    }
+    if (epoch != _sessionEpoch ||
+        apiEpoch != api.sessionGeneration ||
+        generation != _profileGeneration) {
+      return;
+    }
     final profile = Map<String, dynamic>.from(res as Map);
     final id = profile['id']?.toString();
     if (id == null || id.isEmpty) {
@@ -593,6 +931,23 @@ class AppState extends ChangeNotifier {
         'The server returned an invalid partner profile',
       );
     }
+    if (api.partnerId != null && api.partnerId != id) {
+      throw ApiException(
+        401,
+        'SESSION_IDENTITY_MISMATCH',
+        'Sign in again to continue.',
+      );
+    }
+    final confirmedRadius = _confirmedDeliveryRadiusKm;
+    if (confirmedRadius != null) {
+      final serverRadius =
+          profile['deliveryRadiusKm'] ?? profile['delivery_radius_km'];
+      if (serverRadius != null && asInt(serverRadius) == confirmedRadius) {
+        _confirmedDeliveryRadiusKm = null;
+      } else {
+        profile['deliveryRadiusKm'] = confirmedRadius;
+      }
+    }
     // Drop all user-scoped state before applying another identity. This keeps
     // settings and notification counts from a previous account out of view.
     if (partnerId != id) {
@@ -600,29 +955,64 @@ class AppState extends ChangeNotifier {
       unread = 0;
     }
     partner = profile;
-    await api.saveValidatedPartnerProfile(profile);
+    // Persisting the validated identity binds the secure token to this
+    // partner. Tests that exercise loadMe with an access token only do not
+    // rewrite the vault, but the in-memory identity checks still apply.
+    if ((api.accessToken ?? '').isNotEmpty &&
+        (api.refreshToken ?? '').isNotEmpty) {
+      await api.saveValidatedPartnerProfile(profile);
+    }
     await api.saveLocalPartner(profile);
-    if (epoch != api.sessionGeneration) return;
+    if (epoch != _sessionEpoch ||
+        apiEpoch != api.sessionGeneration ||
+        generation != _profileGeneration) {
+      return;
+    }
     cachedPartner = CachedPartnerProfile(
       partnerId: id,
       fullName: asString(profile['fullName'], 'Partner'),
       partnerCode: profile['partnerCode']?.toString(),
     );
-    await _loadSettings();
-    if (epoch != api.sessionGeneration) return;
-    await refreshUnread();
+    final serverLanguage = asString(profile['language']);
+    if (const {'en', 'ta', 'hi', 'ml', 'te', 'kn'}.contains(serverLanguage) &&
+        settings['appLanguage'] != serverLanguage) {
+      settings = {
+        ...settings,
+        'appLanguage': serverLanguage,
+        'language': serverLanguage,
+      };
+      _settingsRevision++;
+      unawaited(_cacheSettings());
+    }
+    _notify();
+    // Persist secondary data in parallel to reduce latency.
+    await Future.wait([_loadSettings(), refreshUnread()]);
     _notify();
   }
 
   Future<void> _loadSettings() async {
+    final epoch = _sessionEpoch;
+    final revision = _settingsRevision;
+    final generation = ++_settingsLoadGeneration;
     try {
       final result = await api.get('/v1/me/settings');
+      if (epoch != _sessionEpoch ||
+          revision != _settingsRevision ||
+          generation != _settingsLoadGeneration) {
+        return;
+      }
       final local = api.getLocalSettings();
       final remote = result is Map
           ? Map<String, dynamic>.from(result)
           : <String, dynamic>{};
       settings = {...local, ...remote};
-      await api.saveLocalSettings(settings);
+      // An absent server value is unknown. A previous account's cached
+      // voice preference must never stand in for the current account's value.
+      if (!remote.containsKey('voiceNavigation')) {
+        settings.remove('voiceNavigation');
+        settings.remove('voice_navigation');
+      }
+      await _cacheSettings();
       _notify();
     } catch (e) {
       debugPrint('Settings loading failed: $e');
@@ -630,17 +1020,22 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshUnread() async {
+    final epoch = _sessionEpoch;
+    final generation = ++_unreadGeneration;
     try {
-      final n = await api.get('/v1/notifications', query: {'limit': '1'});
-      unread = n is Map ? asInt(n['unreadCount']) : 0;
+      final result = await api.get('/v1/notifications', query: {'limit': '1'});
+      if (epoch != _sessionEpoch || generation != _unreadGeneration) return;
+      unread = result is Map ? asInt(result['unreadCount']) : 0;
       _notify();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Notification loading failed: $e');
+    }
   }
 
   /// Exchanges a server-verified Firebase ID token for the existing backend
   /// session. The phone identity comes only from the token; the client sends
   /// no phone number and stores no Firebase credential.
-  Future<void> loginWithFirebaseIdToken(String idToken) async {
+  Future<void> loginWithFirebaseIdToken(String idToken, {String? phone}) async {
     final attempt = ++_authGeneration;
     var epoch = -1;
     if (idToken.trim().isEmpty) {
@@ -653,7 +1048,10 @@ class AppState extends ChangeNotifier {
     try {
       final res = await api.post(
         '/v1/auth/login/firebase',
-        body: {'idToken': idToken},
+        body: {
+          'idToken': idToken,
+          if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+        },
         auth: false,
       );
       if (attempt != _authGeneration) return;
@@ -663,9 +1061,6 @@ class AppState extends ChangeNotifier {
         return;
       }
       _clearSessionState();
-      earningsByRange.clear();
-      localDocuments.clear();
-      demoOrders.clear();
       offline = false;
       await loadMe();
     } catch (error) {
@@ -721,9 +1116,6 @@ class AppState extends ChangeNotifier {
         return;
       }
       _clearSessionState();
-      earningsByRange.clear();
-      localDocuments.clear();
-      demoOrders.clear();
       offline = false;
       await loadMe();
     } catch (error) {
@@ -760,7 +1152,7 @@ class AppState extends ChangeNotifier {
     required String idToken,
     required String phone,
   }) async {
-    await loginWithFirebaseIdToken(idToken);
+    await loginWithFirebaseIdToken(idToken, phone: phone);
     await api.saveLoginPhone(phone);
   }
 
@@ -825,74 +1217,54 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Changes the partner's online status. Each request is sequenced so that
-  /// responses arriving out of order cannot overwrite a newer confirmed
-  /// selection: only a response at least as new as the last applied one wins.
-  Future<bool> toggleOnline(bool value) async {
-    final seq = ++_onlineRequestSeq;
-    final epoch = api.sessionGeneration;
-    _onlinePending++;
-    _notify();
-    try {
-      final res = await api.put('/v1/me/online', body: {'online': value});
-      final confirmed = res is Map && res['online'] is bool
-          ? res['online'] as bool
-          : value;
-      // Ignore results belonging to a previous session/account.
-      if (epoch != api.sessionGeneration || partner == null) return confirmed;
-      if (seq >= _onlineAppliedSeq) {
-        _onlineAppliedSeq = seq;
-        partner?['isOnline'] = confirmed;
-        try {
-          await DeliveryOrderListener.instance.setOnline(
-            confirmed,
-            partnerId: asString(partner?['id']),
-          );
-        } catch (e) {
-          debugPrint('Delivery order listener update failed: $e');
-        }
-        if (epoch == api.sessionGeneration) _notify();
-      }
-      return confirmed;
-    } finally {
-      if (epoch == api.sessionGeneration) {
-        if (_onlinePending > 0) _onlinePending--;
-        _notify();
+  Future<void> toggleOnline(bool value) async {
+    final res = await api.put('/v1/me/online', body: {'online': value});
+    partner?['isOnline'] = res is Map ? res['online'] : value;
+    if (!api.isLocalSession) {
+      try {
+        await DeliveryOrderListener.instance.setOnline(
+          asBool(partner?['isOnline']),
+          partnerId: asString(partner?['id']),
+        );
+      } catch (e) {
+        debugPrint('Delivery order listener update failed: $e');
       }
     }
+    _notify();
   }
 
   Future<void> saveSettings(Map<String, dynamic> patch) async {
+    final epoch = _sessionEpoch;
     final res = await api.patch('/v1/me/settings', body: patch);
-    settings = {
-      ...settings,
-      ...patch,
-      if (res is Map) ...Map<String, dynamic>.from(res),
-    };
-    await api.saveLocalSettings(settings);
-    _notify();
+    if (epoch != _sessionEpoch) {
+      throw ApiException(0, 'SESSION_CHANGED', 'Your session changed.');
+    }
+    if (res is! Map ||
+        patch.entries.any(
+          (e) => !res.containsKey(e.key) || res[e.key] != e.value,
+        )) {
+      throw ApiException(
+        200,
+        'SETTINGS_NOT_CONFIRMED',
+        'The server could not confirm the saved setting. Retry or contact support.',
+      );
+    }
+    // Merge only the fields in this request. A concurrent partial response
+    // may contain older values for unrelated settings.
+    await updateLocalSettings(patch);
   }
 
-  /// Saves profile fields. The PATCH is authoritative: once it succeeds the
-  /// local profile is updated immediately, and a later refresh failure (e.g.
-  /// flaky network on the follow-up /v1/me) must not report the save as failed.
   Future<void> saveProfile(Map<String, dynamic> patch) async {
     await api.patch('/v1/me', body: patch);
-    final epoch = api.sessionGeneration;
-    if (partner != null) {
-      partner = {...partner!, ...patch};
-      _notify();
-    }
-    try {
-      await loadMe();
-    } catch (e) {
-      if (epoch == api.sessionGeneration) {
-        debugPrint('Profile refresh after save failed: $e');
-      }
-    }
+    await loadMe();
   }
 
   Future<void> logout() async {
+    if (api.isLocalSession) {
+      _clearSessionState();
+      _notify();
+      return;
+    }
     final token = api.refreshToken;
     _authGeneration++;
     final clearing = api.clear(retainForRevocation: token != null);

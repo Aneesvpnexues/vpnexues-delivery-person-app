@@ -6,22 +6,15 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
+import 'notifications_screen.dart';
 import 'zone_screen.dart';
 import '../i18n/tr_text.dart';
 
 class OrdersTab extends StatefulWidget {
-  const OrdersTab({
-    super.key,
-    required this.state,
-    required this.onOpenTab,
-    this.active = true,
-  });
+  const OrdersTab({super.key, required this.state, required this.onOpenTab});
 
   final AppState state;
   final ValueChanged<int> onOpenTab;
-
-  /// Whether this tab is currently visible.
-  final bool active;
 
   @override
   State<OrdersTab> createState() => _OrdersTabState();
@@ -35,9 +28,6 @@ class _OrdersTabState extends State<OrdersTab> {
   bool _creatingDemo = false;
   bool _searchOpen = false;
   bool _loadingInFlight = false;
-  bool _togglingOnline = false;
-  late int _lastOrdersRevision;
-  late bool _lastLoggedIn;
   final _search = TextEditingController();
 
   static const _ranges = [
@@ -57,42 +47,14 @@ class _OrdersTabState extends State<OrdersTab> {
   @override
   void initState() {
     super.initState();
-    _lastOrdersRevision = widget.state.ordersRevision;
-    _lastLoggedIn = widget.state.loggedIn;
     widget.state.addListener(_onAppStateChanged);
     _load();
   }
 
   void _onAppStateChanged() {
-    if (!mounted) return;
-    // Reload only when something relevant to orders changed (stored demo
-    // orders or the signed-in account), not on every unrelated notification.
-    final revision = widget.state.ordersRevision;
-    final loggedIn = widget.state.loggedIn;
-    final ordersChanged =
-        revision != _lastOrdersRevision || loggedIn != _lastLoggedIn;
-    _lastOrdersRevision = revision;
-    _lastLoggedIn = loggedIn;
-    if (ordersChanged && widget.active && !_loadingInFlight) {
-      _load();
-    } else if (widget.active) {
-      // Keep cheap UI bits (online badge, profile name) in sync.
-      setState(() {});
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant OrdersTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_onAppStateChanged);
-      widget.state.addListener(_onAppStateChanged);
-      _lastOrdersRevision = widget.state.ordersRevision;
-      _lastLoggedIn = widget.state.loggedIn;
-    }
-    if (!oldWidget.active && widget.active && !_loadingInFlight) {
-      _load();
-    }
+    // Refresh when app state changes (e.g. demo order stored), but avoid
+    // overlapping requests.
+    if (mounted && !_loading) _load();
   }
 
   @override
@@ -136,14 +98,22 @@ class _OrdersTabState extends State<OrdersTab> {
       setState(() {
         _items
           ..clear()
-          ..addAll(list);
+          ..addAll(_withDemoOrders(list, requestedTab, requestedRange));
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       if (requestedTab != _tab || requestedRange != _range) return;
-      setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      final local = _withDemoOrders(const [], requestedTab, requestedRange);
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(local);
+        _loading = false;
+      });
+      if (local.isEmpty) {
+        showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      }
     } finally {
       _loadingInFlight = false;
       // If filters changed while a request was in flight, reload latest.
@@ -154,12 +124,9 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   Future<void> _setOnline() async {
-    // Ignore taps while a status change is already pending.
-    if (_togglingOnline || widget.state.onlinePending) return;
-    setState(() => _togglingOnline = true);
     try {
-      final confirmed = await widget.state.toggleOnline(true);
-      if (confirmed) await _load();
+      await widget.state.toggleOnline(true);
+      await _load();
     } catch (e) {
       if (mounted) {
         showToast(
@@ -167,23 +134,76 @@ class _OrdersTabState extends State<OrdersTab> {
           e is ApiException ? e.message : 'Could not go online',
         );
       }
-    } finally {
-      if (mounted) setState(() => _togglingOnline = false);
     }
+  }
+
+  List<Map<String, dynamic>> _withDemoOrders(
+    List<Map<String, dynamic>> server,
+    String tab,
+    String range,
+  ) {
+    final List<Map<String, dynamic>> local;
+    if (tab == 'completed') {
+      local = widget.state.demoDeliveredOrdersFor(range);
+    } else if (tab == 'active') {
+      local = widget.state.demoOrders.where((o) {
+        final status = asString(o['status']).toLowerCase();
+        return status != 'delivered' && status != 'cancelled';
+      }).toList();
+    } else {
+      local = const [];
+    }
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final order in [
+      ...local.map((e) => Map<String, dynamic>.from(e)),
+      ...server,
+    ]) {
+      final id = asString(order['id']);
+      if (id.isNotEmpty && !seen.add(id)) continue;
+      out.add(order);
+    }
+    return out;
+  }
+
+  Future<void> _openLocalDemo() async {
+    final demo = widget.state.createLocalDemoOrder();
+    final id = asString(demo['id']);
+    if (!mounted) return;
+    showToast(
+      context,
+      'Demo order created. Use delivery code 7391 to complete it.',
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: id,
+          demoOrder: demo,
+        ),
+      ),
+    );
+    await _load();
   }
 
   Future<void> _demo() async {
     if (_creatingDemo) return;
     setState(() => _creatingDemo = true);
     try {
-      final res = await widget.state.api.post('/v1/demo-order');
-      final map = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
-      final orderId = asString(map['orderId'], asString(map['id'])).trim();
+      var orderId = '';
+      try {
+        final res = await widget.state.api.post('/v1/demo-order');
+        final map = res is Map
+            ? Map<String, dynamic>.from(res)
+            : <String, dynamic>{};
+        orderId = asString(map['orderId'], asString(map['id'])).trim();
+      } catch (e) {
+        if (e is ApiException && e.status == 401) rethrow;
+        // Older/stub deployments return no order, 404, 501 or are unreachable.
+        // Fall through to the device-local trial order.
+      }
       if (orderId.isEmpty) {
-        if (mounted) {
-          showToast(context, 'Demo order was created but no order ID was returned. Pull to refresh orders.');
-          await _load();
-        }
+        await _openLocalDemo();
         return;
       }
 
@@ -243,8 +263,19 @@ class _OrdersTabState extends State<OrdersTab> {
       showToast(context, 'This order is missing an ID and cannot be opened.');
       return;
     }
+    Map<String, dynamic>? demo;
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == id) {
+        demo = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: id),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: id,
+        demoOrder: demo,
+      ),
     ));
     await _load();
   }
@@ -281,10 +312,16 @@ class _OrdersTabState extends State<OrdersTab> {
           RoundBtn(
             icon: _tab == 'completed' ? LucideIcons.search : LucideIcons.bell,
             dot: false,
-            onTap: () => setState(() {
-              _searchOpen = !_searchOpen;
-              if (!_searchOpen) _search.clear();
-            }),
+            onTap: _tab == 'completed'
+                ? () => setState(() {
+                      _searchOpen = !_searchOpen;
+                      if (!_searchOpen) _search.clear();
+                    })
+                : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => NotificationsScreen(state: widget.state),
+                      ),
+                    ),
           ),
           _segmented(y: _tab == 'completed' ? 102 : 104),
 
@@ -401,9 +438,7 @@ class _OrdersTabState extends State<OrdersTab> {
               x: 328,
               y: 197,
               on: false,
-              onChanged: (_togglingOnline || widget.state.onlinePending)
-                  ? (_) {}
-                  : (_) => _setOnline(),
+              onChanged: (_) => _setOnline(),
             ),
             _empty(
               y: 264,

@@ -5,24 +5,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/payout_attempt.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'transactions_screen.dart';
 import '../i18n/tr_text.dart';
 
 class MoneyTab extends StatefulWidget {
-  const MoneyTab({
-    super.key,
-    required this.state,
-    required this.onOpenTab,
-    this.active = true,
-  });
+  const MoneyTab({super.key, required this.state, required this.onOpenTab});
 
   final AppState state;
   final ValueChanged<int> onOpenTab;
-
-  /// Whether this tab is currently visible. Polling pauses while hidden.
-  final bool active;
 
   @override
   State<MoneyTab> createState() => _MoneyTabState();
@@ -32,7 +25,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
-  bool _loadingInFlight = false;
+  final Set<String> _loadingRanges = {};
   Timer? _poll;
 
   static const _periods = [
@@ -50,12 +43,7 @@ class _MoneyTabState extends State<MoneyTab> {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
     _load();
-    // Only refresh while visible, and skip ranges the backend does not serve
-    // (the "yesterday" view is not a backend-supported summary range).
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (!widget.active || _range == 'yesterday') return;
-      _load();
-    });
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
   }
 
   @override
@@ -64,9 +52,6 @@ class _MoneyTabState extends State<MoneyTab> {
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_onAppStateChanged);
       widget.state.addListener(_onAppStateChanged);
-    }
-    if (!oldWidget.active && widget.active) {
-      _load();
     }
   }
 
@@ -82,13 +67,13 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   Future<void> _load() async {
-    if (_loadingInFlight) return;
-    _loadingInFlight = true;
+    final range = _range;
+    if (!_loadingRanges.add(range)) return;
     try {
-      await widget.state.refreshEarnings(range: _range);
-      if (mounted) setState(() => _loading = false);
+      await widget.state.refreshEarnings(range: range);
     } finally {
-      _loadingInFlight = false;
+      _loadingRanges.remove(range);
+      if (mounted && range == _range) setState(() => _loading = false);
     }
   }
 
@@ -120,11 +105,6 @@ class _MoneyTabState extends State<MoneyTab> {
   @override
   Widget build(BuildContext context) {
     final d = _summary;
-    final hasData = d != null;
-    final unavailable =
-        !hasData && widget.state.isEarningsUnavailableFor(_range);
-    final stale = hasData && widget.state.isEarningsCachedFor(_range);
-    final balanceAvailable = d?['availableBalancePaise'] != null;
     final base = asInt(d?['basePaise']);
     final dist = asInt(d?['distancePaise']);
     final extras = asInt(d?['extrasPaise']);
@@ -200,7 +180,11 @@ class _MoneyTabState extends State<MoneyTab> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
-                  setState(() => _range = _periods[i].$2);
+                  setState(() {
+                    _range = _periods[i].$2;
+                    _loading = _loadingRanges.contains(_range) ||
+                        widget.state.earningsFor(_range) == null;
+                  });
                   _load();
                 },
                 child: Center(
@@ -234,44 +218,10 @@ class _MoneyTabState extends State<MoneyTab> {
           ),
           DTxt(_tag, x: 40, y: 199, s: 11, wt: FontWeight.w700, lh: 15.4, c: const Color(0xFFB6DC45)),
           if (_loading)
-            const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91))
-          else if (unavailable || stale)
-            DTxt(
-              'Tap to retry',
-              x: 258,
-              y: 198,
-              w: 112,
-              s: 11.5,
-              wt: FontWeight.w700,
-              lh: 16,
-              c: const Color(0xFFDFEE91),
-              align: TextAlign.right,
-              onTap: _load,
-            ),
-          // Missing data must never be rendered as a confirmed ₹0.
-          DTxt(
-            hasData ? money(asInt(d['netPaise'])) : '—',
-            x: 40,
-            y: 222,
-            s: 34,
-            wt: FontWeight.w700,
-            lh: 46,
-            c: Colors.white,
-          ),
-          DTxt(
-            !hasData
-                ? (unavailable
-                    ? "Couldn't load earnings · Check your connection"
-                    : 'Loading earnings…')
-                : '$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions${stale ? ' · cached' : ''}',
-            x: 40,
-            y: 273,
-            w: 326,
-            s: 13,
-            wt: FontWeight.w500,
-            lh: 18.2,
-            c: const Color(0xFFCFE3D0),
-          ),
+            const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91)),
+          DTxt(money(asInt(d?['netPaise'])), x: 40, y: 222, s: 34, wt: FontWeight.w700, lh: 46, c: Colors.white),
+          DTxt('$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
+              x: 40, y: 273, s: 13, wt: FontWeight.w500, lh: 18.2, c: const Color(0xFFCFE3D0)),
           for (var i = 0; i < 3; i++)
             DBox(
               x: 40 + i * 113.5,
@@ -284,11 +234,7 @@ class _MoneyTabState extends State<MoneyTab> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    [
-                      hasData ? deliveries.toString() : '—',
-                      hasData ? money(avg) : '—',
-                      balanceAvailable ? money(withdrawable) : '—',
-                    ][i],
+                    [deliveries.toString(), money(avg), money(withdrawable)][i],
                     style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
                   ),
                   const SizedBox(height: 5),
@@ -344,17 +290,7 @@ class _MoneyTabState extends State<MoneyTab> {
             if (i > 0) DBox(x: 37, y: 626 + i * 24, w: 338, h: 1, bg: C.tint5),
             DBox(x: 37, y: 634 + i * 24, w: 10, h: 10, r: 3, bg: [C.green, const Color(0xFF9CC42C), const Color(0xFFE0B021)][i]),
             DTxt(['Delivery pay', 'Distance pay', 'Tips & bonuses'][i], x: 59, y: 630 + i * 24, s: 13, lh: 18.2, c: const Color(0xFF333333)),
-            DTxt(
-              hasData ? money([base, dist, extras][i]) : '—',
-              x: 235,
-              y: 629 + i * 24,
-              w: 140,
-              s: 14,
-              wt: FontWeight.w700,
-              lh: 20,
-              c: const Color(0xFF222222),
-              align: TextAlign.right,
-            ),
+            DTxt(money([base, dist, extras][i]), x: 235, y: 629 + i * 24, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
           ],
 
           DBox(
@@ -364,17 +300,13 @@ class _MoneyTabState extends State<MoneyTab> {
             h: 42,
             r: 21,
             bg: const Color(0xFFEEF5DB),
-            onTap: balanceAvailable
-                ? () => setState(() => _withdraw = true)
-                : _load,
+            onTap: () => setState(() => _withdraw = true),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 17),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  balanceAvailable
-                      ? 'Next weekly payout · ${d!['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d['nextWeeklyPayoutAt'])} · Withdraw now'
-                      : 'Withdraw balance unavailable · Tap to retry',
+                  'Next weekly payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])} · Withdraw now',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A4A40)),
@@ -420,21 +352,44 @@ class _PayoutForm extends StatefulWidget {
 
 class _PayoutFormState extends State<_PayoutForm> {
   late final TextEditingController _amount = TextEditingController(text: rupeesInput(widget.balance));
+  final _attempt = PayoutAttemptTracker();
   bool _busy = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _amount.addListener(_onAmountChanged);
+  }
+
+  void _onAmountChanged() {
+    final rupees = int.tryParse(_amount.text.trim());
+    if (_attempt.hasPending && rupees != null && rupees * 100 != _attempt.pendingAmountPaise) {
+      _attempt.reset();
+      if (mounted) setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    _amount.removeListener(_onAmountChanged);
     _amount.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final rupees = int.tryParse(_amount.text.trim());
     if (rupees == null || rupees < 100) {
       setState(() => _error = 'Minimum withdrawal is ₹100');
       return;
     }
+    if (rupees * 100 > widget.balance) {
+      setState(() => _error = 'Amount cannot be higher than your available balance');
+      return;
+    }
+    final amountPaise = rupees * 100;
+    final idempotencyKey = _attempt.keyFor(amountPaise);
     setState(() {
       _busy = true;
       _error = null;
@@ -442,13 +397,26 @@ class _PayoutFormState extends State<_PayoutForm> {
     try {
       await widget.state.api.post(
         '/v1/payouts/instant',
-        body: {'amountPaise': rupees * 100},
-        headers: {'Idempotency-Key': DateTime.now().microsecondsSinceEpoch.toString()},
+        body: {'amountPaise': amountPaise},
+        headers: {'Idempotency-Key': idempotencyKey},
       );
+      _attempt.reset();
       if (mounted) widget.onDone();
-    } catch (e) {
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.status == 0 || e.status >= 500) {
+        // The request may have succeeded. Keep the key so a retry checks the
+        // same operation instead of creating a second payout.
+        setState(() => _error =
+            'We could not confirm the payout. Tap withdraw again to retry the same request; do not start a new payout.');
+      } else {
+        _attempt.reset();
+        setState(() => _error = e.message);
+      }
+    } catch (_) {
       if (mounted) {
-        setState(() => _error = e is ApiException ? e.message : 'Could not start the payout');
+        setState(() => _error =
+            'We could not confirm the payout. Tap withdraw again to retry the same request.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -481,7 +449,7 @@ class _PayoutFormState extends State<_PayoutForm> {
           Text(_error!, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600, color: C.danger)),
         ],
         const SizedBox(height: 16),
-        Btn(w: 324, label: _busy ? 'WITHDRAWING…' : 'WITHDRAW', onTap: _busy ? null : _submit),
+        Btn(w: 324, label: _busy ? 'WITHDRAWING…' : (_attempt.hasPending ? 'RETRY WITHDRAWAL' : 'WITHDRAW'), onTap: _busy ? null : _submit),
         const SizedBox(height: 8),
         Btn(w: 324, kind: BtnKind.outline, h: 48, label: 'CANCEL', onTap: _busy ? null : widget.onCancel),
       ],

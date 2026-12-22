@@ -22,16 +22,6 @@ public class DocumentController {
         return service.list();
     }
 
-    @GetMapping("/documents/{id}")
-    public Map<String, Object> get(@PathVariable String id) {
-        return service.get(id);
-    }
-
-    @DeleteMapping("/documents/{id}")
-    public Map<String, Object> delete(@PathVariable String id) {
-        return service.delete(id);
-    }
-
     @PostMapping("/documents/{type}/upload-url")
     public Map<String, Object> uploadUrl(@PathVariable String type, @Valid @RequestBody Dtos.UploadUrlBody body) {
         return service.uploadUrl(type, body);

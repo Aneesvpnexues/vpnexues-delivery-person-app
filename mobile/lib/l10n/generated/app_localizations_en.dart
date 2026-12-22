@@ -312,19 +312,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noOrders => 'No orders right now';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'Stay online inside your zone. New orders appear here the moment the hub assigns them.';
 

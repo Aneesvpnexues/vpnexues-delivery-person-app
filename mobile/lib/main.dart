@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -17,6 +18,20 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  const localDemoEnabled = bool.fromEnvironment(
+    'DELIVERY_LOCAL_DEMO',
+    // Demo settings live only in memory. Normal debug builds should exercise
+    // authenticated persistence unless the developer explicitly opts in.
+    defaultValue: false,
+  );
+  if (kDebugMode && localDemoEnabled) {
+    final prefs = await SharedPreferences.getInstance();
+    final state = AppState(ApiClient.localDemo(prefs));
+    runApp(PartnerApp(state: state));
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.boot());
+    return;
+  }
+
   // Firebase is optional at startup. A missing or invalid client configuration
   // must never stop the app from restoring a stored partner session.
   final firebase = await initializeFirebaseSafely();
@@ -58,7 +73,7 @@ Future<void> main() async {
   }();
 }
 
-class PartnerApp extends StatefulWidget {
+class PartnerApp extends StatelessWidget {
   const PartnerApp({super.key, required this.state});
 
   /// Canonical app title used by the localized build (HEAD).
@@ -70,70 +85,38 @@ class PartnerApp extends StatefulWidget {
   final AppState state;
 
   @override
-  State<PartnerApp> createState() => _PartnerAppState();
-}
-
-class _PartnerAppState extends State<PartnerApp> {
-  Locale? _locale;
-
-  @override
-  void initState() {
-    super.initState();
-    _locale = widget.state.locale;
-    widget.state.addListener(_onStateChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant PartnerApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_onStateChanged);
-      widget.state.addListener(_onStateChanged);
-      _locale = widget.state.locale;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.state.removeListener(_onStateChanged);
-    super.dispose();
-  }
-
-  /// Only rebuild the app shell when the language actually changes; every
-  /// other AppState notification is handled by the screens that care.
-  void _onStateChanged() {
-    final next = widget.state.locale;
-    if (next != _locale && mounted) {
-      setState(() => _locale = next);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    // Rebuilds the whole app when AppState notifies (e.g. after the user
+    // applies a new language and loadMe() refreshes the settings).
     // The title is the canonical 'VP Nexues Partner' from both sides; the
     // shorter 'VPNEXUES Partner' label remains available as legacyTitle.
-    return MaterialApp(
-      title: PartnerApp.title,
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      // Screens use a fixed 412x915 design canvas, so very large phone
-      // font sizes push text out of its boxes. Cap the text scale at 1.0.
-      builder: (context, child) => MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.0,
-        child: child!,
-      ),
-      locale: _locale,
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      home: SessionLifecycle(
-        state: widget.state,
-        child: RootGate(state: widget.state),
-      ),
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        return MaterialApp(
+          title: title,
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(),
+          // Screens use a fixed 412x915 design canvas, so very large phone
+          // font sizes push text out of its boxes. Cap the text scale at 1.0.
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.0,
+            child: child!,
+          ),
+          locale: state.locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: SessionLifecycle(
+            state: state,
+            child: RootGate(state: state),
+          ),
+        );
+      },
     );
   }
 }

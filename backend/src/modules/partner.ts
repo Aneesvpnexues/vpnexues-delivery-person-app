@@ -14,7 +14,7 @@ export default async function partnerRoutes(app: FastifyInstance) {
   /** Profile screen header + Personal info. */
   app.get('/', async (req) => {
     const p = await one(
-      `SELECT p.id, p.partner_code, p.full_name, p.phone, p.phone_verified_at, (p.phone_verified_at IS NOT NULL) AS phone_verified, p.email, p.status, p.kyc_status, p.is_online, p.language,
+      `SELECT p.id, p.partner_code, p.full_name, p.phone, p.email, p.status, p.kyc_status, p.is_online, p.language,
               p.date_of_birth, p.blood_group, p.address, p.rating, p.referral_code, p.vehicle_type, p.delivery_radius_km,
               p.created_at AS partner_since,
               json_build_object('id', c.id, 'name', c.name) AS city,
@@ -31,10 +31,10 @@ export default async function partnerRoutes(app: FastifyInstance) {
   /** Personal info → Save changes. Phone changes go through OTP (not here). */
   app.patch('/', async (req) => {
     const b = parse(z.object({
-      email: z.email().nullable().optional(),
+      email: z.string().trim().pipe(z.union([z.email(), z.literal('')])).transform((v) => v || null).nullable().optional(),
       dateOfBirth: z.iso.date().nullable().optional(),
       bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']).nullable().optional(),
-      address: z.string().trim().max(300).nullable().optional(),
+      address: z.string().trim().max(300).transform((v) => v || null).nullable().optional(),
       language: z.enum(languages).optional(),
     }), req.body)
     const map: Record<string, string> = { email: 'email', dateOfBirth: 'date_of_birth', bloodGroup: 'blood_group', address: 'address', language: 'language' }
@@ -56,7 +56,15 @@ export default async function partnerRoutes(app: FastifyInstance) {
   })
 
   /** Settings screen. */
-  app.get('/settings', async (req) => one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)]))
+  app.get('/settings', async (req) => {
+    const id = partnerId(req)
+    const row = await one('SELECT * FROM partner_settings WHERE partner_id = $1', [id])
+    if (row) return row
+    await query('INSERT INTO partner_settings (partner_id) VALUES ($1) ON CONFLICT (partner_id) DO NOTHING', [id])
+    const initialized = await one('SELECT * FROM partner_settings WHERE partner_id = $1', [id])
+    if (!initialized) throw new AppError(409, 'SETTINGS_NOT_SAVED', 'Account settings are unavailable')
+    return initialized
+  })
 
   app.patch('/settings', async (req) => {
     const b = parse(z.object({
@@ -66,11 +74,17 @@ export default async function partnerRoutes(app: FastifyInstance) {
     }).partial(), req.body)
     const snake = (k: string) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())
     const keys = Object.keys(b)
-    if (keys.length) {
-      await query(`UPDATE partner_settings SET ${keys.map((k, i) => `${snake(k)} = $${i + 2}`).join(', ')} WHERE partner_id = $1`,
-        [partnerId(req), ...keys.map((k) => (b as any)[k])])
-    }
-    return one(`SELECT * FROM partner_settings WHERE partner_id = $1`, [partnerId(req)])
+    const id = partnerId(req)
+    return tx(async (db) => {
+      await query('INSERT INTO partner_settings (partner_id) VALUES ($1) ON CONFLICT (partner_id) DO NOTHING', [id], db)
+      if (keys.length) {
+        await query(`UPDATE partner_settings SET ${keys.map((k, i) => `${snake(k)} = $${i + 2}`).join(', ')} WHERE partner_id = $1`,
+          [id, ...keys.map((k) => (b as any)[k])], db)
+      }
+      const row = await one('SELECT * FROM partner_settings WHERE partner_id = $1', [id], db)
+      if (!row) throw new AppError(409, 'SETTINGS_NOT_SAVED', 'Account settings could not be saved')
+      return row
+    })
   })
 
   /** My zone screen: hub, radius options, areas covered. */

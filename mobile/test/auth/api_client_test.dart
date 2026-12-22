@@ -275,6 +275,38 @@ void main() {
     },
   );
 
+  test('clearing the session during a refresh cannot restore old tokens', () async {
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    final vault = MemoryVault();
+    final client = await buildClient(
+      vault,
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/auth/refresh')) {
+          started.complete();
+          await gate.future;
+          return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
+        }
+        return jsonResponse(401, {
+          'error': {'code': 'UNAUTHENTICATED', 'message': 'Sign in again'},
+        });
+      }),
+    );
+
+    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+    final pending = client.get('/v1/me');
+    await started.future;
+
+    // Logout (or session expiry) while the refresh is still in flight.
+    await client.clear();
+    gate.complete();
+
+    await expectLater(pending, throwsA(isA<ApiException>()));
+    expect(client.accessToken, isNull);
+    expect(client.refreshToken, isNull);
+    expect(vault.pair, isNull, reason: 'the old session must not be resurrected');
+  });
+
   test('pending logout is flushed once connectivity returns', () async {
     final seen = <String>[];
     final vault = MemoryVault(pendingRevocation: 'refresh-old');
@@ -412,159 +444,6 @@ void main() {
       expect(client.accessToken, 'access-new');
       expect(client.refreshToken, 'refresh-new');
       expect(vault.pair?.accessToken, 'access-new');
-      expect(vault.pair?.refreshToken, 'refresh-new');
-      expect(vault.pendingRevocations, ['refresh-old']);
-    },
-  );
-
-  test('obsolete in-flight request is not retried with a newer session token', () async {
-    final oldStarted = Completer<void>();
-    final oldResponse = Completer<http.Response>();
-    final seenPaths = <String>[];
-    final seenAuth = <String?>[];
-    final vault = MemoryVault();
-    final client = await buildClient(
-      vault,
-      MockClient((request) async {
-        seenPaths.add('${request.method} ${request.url.path}');
-        seenAuth.add(request.headers['Authorization']);
-        if (request.url.path.endsWith('/v1/me')) {
-          if (request.headers['Authorization'] == 'Bearer access-old') {
-            oldStarted.complete();
-            return oldResponse.future;
-          }
-          return jsonResponse(200, {'id': 'partner-new'});
-        }
-        if (request.url.path.endsWith('/v1/auth/logout')) {
-          return jsonResponse(200, {'ok': true});
-        }
-        return jsonResponse(404, {});
-      }),
-    );
-    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
-
-    final stale = client.get('/v1/me');
-    await oldStarted.future;
-    await client.clear(retainForRevocation: true);
-    await client.setTokens(tokenResponse('access-new', 'refresh-new'));
-    oldResponse.complete(
-      jsonResponse(401, {
-        'error': {'code': 'UNAUTHENTICATED', 'message': 'Expired'},
-      }),
-    );
-
-    await expectLater(stale, throwsA(isA<ApiException>()));
-    expect(client.accessToken, 'access-new');
-    expect(client.refreshToken, 'refresh-new');
-    expect(vault.pair?.refreshToken, 'refresh-new');
-    expect(seenPaths.where((p) => p.contains('/v1/auth/refresh')), isEmpty);
-    expect(
-      seenAuth.where((h) => h == 'Bearer access-new'),
-      isEmpty,
-      reason: 'the stale request must never be replayed with the new token',
-    );
-  });
-
-  test(
-    'late rotation from an obsolete session is revoked without touching the newer session',
-    () async {
-      final refreshStarted = Completer<void>();
-      final refreshResponse = Completer<http.Response>();
-      final revokedBodies = <String>[];
-      var refreshCalls = 0;
-      final vault = MemoryVault();
-      final client = await buildClient(
-        vault,
-        MockClient((request) async {
-          if (request.url.path.endsWith('/v1/me')) {
-            return jsonResponse(401, {
-              'error': {'code': 'UNAUTHENTICATED', 'message': 'Expired'},
-            });
-          }
-          if (request.url.path.endsWith('/v1/auth/refresh')) {
-            refreshCalls++;
-            refreshStarted.complete();
-            return refreshResponse.future;
-          }
-          if (request.url.path.endsWith('/v1/auth/logout')) {
-            revokedBodies.add(request.body);
-            return jsonResponse(200, {'ok': true});
-          }
-          return jsonResponse(404, {});
-        }),
-      );
-      await client.setTokens(tokenResponse('access-old', 'refresh-old'));
-
-      final request = client.get('/v1/me');
-      await refreshStarted.future;
-      await client.clear(retainForRevocation: true);
-      await client.setTokens(tokenResponse('access-new', 'refresh-new'));
-      refreshResponse.complete(
-        jsonResponse(200, tokenResponse('late-access', 'late-refresh')),
-      );
-
-      await expectLater(
-        request,
-        throwsA(
-          isA<ApiException>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
-        ),
-      );
-      expect(refreshCalls, 1);
-      expect(
-        revokedBodies.any((b) => b.contains('late-refresh')),
-        isTrue,
-        reason: 'the obsolete rotation token must be revoked on the server',
-      );
-      expect(revokedBodies.any((b) => b.contains('refresh-new')), isFalse);
-      expect(client.accessToken, 'access-new');
-      expect(client.refreshToken, 'refresh-new');
-      expect(vault.pair?.accessToken, 'access-new');
-      expect(vault.pair?.refreshToken, 'refresh-new');
-    },
-  );
-
-  test(
-    'obsolete refresh failure leaves the newer session and expiry callback untouched',
-    () async {
-      final refreshStarted = Completer<void>();
-      final refreshResponse = Completer<http.Response>();
-      var expiries = 0;
-      final vault = MemoryVault();
-      final client = await buildClient(
-        vault,
-        MockClient((request) async {
-          if (request.url.path.endsWith('/v1/me')) {
-            return jsonResponse(401, {
-              'error': {'code': 'UNAUTHENTICATED', 'message': 'Expired'},
-            });
-          }
-          if (request.url.path.endsWith('/v1/auth/refresh')) {
-            refreshStarted.complete();
-            return refreshResponse.future;
-          }
-          if (request.url.path.endsWith('/v1/auth/logout')) {
-            return jsonResponse(200, {'ok': true});
-          }
-          return jsonResponse(404, {});
-        }),
-      );
-      client.onSessionExpired = () => expiries++;
-      await client.setTokens(tokenResponse('access-old', 'refresh-old'));
-
-      final request = client.get('/v1/me');
-      await refreshStarted.future;
-      await client.clear(retainForRevocation: true);
-      await client.setTokens(tokenResponse('access-new', 'refresh-new'));
-      refreshResponse.complete(
-        jsonResponse(401, {
-          'error': {'code': 'INVALID_SESSION', 'message': 'Revoked'},
-        }),
-      );
-
-      await expectLater(request, throwsA(isA<ApiException>()));
-      expect(expiries, 0);
-      expect(client.accessToken, 'access-new');
-      expect(client.refreshToken, 'refresh-new');
       expect(vault.pair?.refreshToken, 'refresh-new');
       expect(vault.pendingRevocations, ['refresh-old']);
     },

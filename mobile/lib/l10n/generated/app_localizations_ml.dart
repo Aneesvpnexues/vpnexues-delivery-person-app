@@ -312,19 +312,6 @@ class AppLocalizationsMl extends AppLocalizations {
   String get noOrders => 'ഇപ്പോൾ ഓർഡറുകളില്ല';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'നിങ്ങളുടെ മേഖലയ്ക്കുള്ളിൽ ഓൺലൈനായി തുടരുക. ഹബ് ഓർഡർ നൽകുമ്പോൾ അത് ഇവിടെ കാണിക്കും.';
 

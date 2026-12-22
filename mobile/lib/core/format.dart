@@ -1,4 +1,6 @@
 
+import 'dart:convert';
+
 import 'package:intl/intl.dart';
 
 int asInt(dynamic v, [int fallback = 0]) {
@@ -20,6 +22,44 @@ String asString(dynamic v, [String fallback = '']) {
     if (value != null && value is! Map && value is! List) return '$value';
   }
   return '$v';
+}
+
+/// PostgreSQL citext may arrive as a string or a serialized driver value.
+String scalarText(dynamic value) {
+  if (value is String) return value;
+  if (value is Map && value.containsKey('value')) {
+    return scalarText(value['value']);
+  }
+  return '';
+}
+
+/// Unwraps nested profile objects that may arrive as maps, JSON strings or
+/// JDBC-style `{type, value}` wrappers (for example `city` and `hub`).
+Map<String, dynamic> nestedMap(dynamic value) {
+  var current = value;
+  for (var depth = 0; depth < 3; depth++) {
+    if (current is Map) {
+      if (current.containsKey('value') &&
+          current['value'] != null &&
+          (current['type'] != null || current.containsKey('null'))) {
+        current = current['value'];
+        continue;
+      }
+      return Map<String, dynamic>.from(current);
+    }
+    if (current is String) {
+      final trimmed = current.trim();
+      if (!trimmed.startsWith('{')) return const {};
+      try {
+        current = jsonDecode(trimmed);
+        continue;
+      } catch (_) {
+        return const {};
+      }
+    }
+    return const {};
+  }
+  return const {};
 }
 
 bool asBool(dynamic v) => v == true;

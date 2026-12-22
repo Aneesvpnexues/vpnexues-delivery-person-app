@@ -311,19 +311,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get noOrders => 'अभी कोई ऑर्डर नहीं है';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'अपने क्षेत्र में ऑनलाइन रहें। हब द्वारा असाइन किए जाते ही नए ऑर्डर यहाँ दिखेंगे।';
 

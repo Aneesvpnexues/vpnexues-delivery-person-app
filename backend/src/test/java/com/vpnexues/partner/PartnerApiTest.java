@@ -159,6 +159,48 @@ class PartnerApiTest {
     }
 
     @Test
+    @Order(9)
+    void settingsRecoverMissingRowAndPreservePartialUpdates() {
+        String partnerId = (String) get("/v1/me", partnerToken).getBody().get("id");
+        jdbc.update("DELETE FROM partner_settings WHERE partner_id = ?::uuid", partnerId);
+        ResponseEntity<Map> off = patch("/v1/me/settings", Map.of("voiceNavigation", false), partnerToken);
+        ok(off, 200);
+        assertEquals(false, off.getBody().get("voiceNavigation"));
+        ok(patch("/v1/me/settings", Map.of("dataSaver", false), partnerToken), 200);
+        Map<?, ?> saved = get("/v1/me/settings", partnerToken).getBody();
+        assertEquals(false, saved.get("voiceNavigation"));
+        assertEquals(false, saved.get("dataSaver"));
+        ok(patch("/v1/me/settings", Map.of("voiceNavigation", true), partnerToken), 200);
+        assertEquals(true, get("/v1/me/settings", partnerToken).getBody().get("voiceNavigation"));
+        assertEquals(false, get("/v1/me/settings", partnerToken).getBody().get("dataSaver"));
+        ok(get("/v1/me/settings", null), 401);
+    }
+
+    @Test
+    @Order(10)
+    void contactUpdateKeepsIdentityAndValidates() {
+        ResponseEntity<Map> added = post("/v1/emergency-contacts",
+                Map.of("name", "Test Contact", "relationship", "friend", "phone", "+919876543210"), partnerToken, null);
+        ok(added, 201);
+        String id = (String) added.getBody().get("id");
+        String route = "/v1/emergency-contacts/" + id;
+        Map<String, String> update = Map.of("name", "Anne-Marie", "relationship", "sibling", "phone", "+442079460958");
+        ResponseEntity<Map> updated = patch(route, update, partnerToken);
+        ok(updated, 200);
+        assertEquals(id, updated.getBody().get("id"));
+        assertEquals("Anne-Marie", updated.getBody().get("name"));
+        ok(patch(route, Map.of("name", "123", "relationship", "sibling", "phone", "+442079460958"), partnerToken), 400);
+        ok(patch(route, Map.of("name", "Valid Name", "relationship", "sibling", "phone", "bad"), partnerToken), 400);
+        ok(patch("/v1/emergency-contacts/" + UUID.randomUUID(), update, partnerToken), 404);
+        ok(patch(route, update, null), 401);
+        List<?> contacts = getList("/v1/emergency-contacts", partnerToken).getBody();
+        assertTrue(contacts.stream().anyMatch(c -> c instanceof Map<?, ?> m && id.equals(m.get("id")) && "Anne-Marie".equals(m.get("name"))));
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(partnerToken);
+        ok(rest.exchange(route, HttpMethod.DELETE, new HttpEntity<>(headers), Map.class), 200);
+    }
+
+    @Test
     @Order(5)
     void demoOrderFullLifecycle() {
         ResponseEntity<Map> demo = post("/v1/demo-order", Map.of(), partnerToken, null);
@@ -304,6 +346,12 @@ class PartnerApiTest {
                 cityId, "REF-" + UUID.randomUUID());
         String otherToken = jwtService.issueAccess(otherId);
 
+        ResponseEntity<Map> contact = post("/v1/emergency-contacts",
+                Map.of("name", "Other Contact", "relationship", "friend", "phone", "+919876543210"), otherToken, null);
+        ok(contact, 201);
+        ok(patch("/v1/emergency-contacts/" + contact.getBody().get("id"),
+                Map.of("name", "Changed Contact", "relationship", "parent", "phone", "+919876543210"), partnerToken), 404);
+
         ResponseEntity<Map> detail = get("/v1/orders/" + orderId, otherToken);
         ok(detail, 404);
         assertEquals("NOT_FOUND", ((Map<?, ?>) detail.getBody().get("error")).get("code"));
@@ -325,6 +373,25 @@ class PartnerApiTest {
         ok(malformed, 400);
         assertEquals("INVALID_BODY", ((Map<?, ?>) malformed.getBody().get("error")).get("code"));
         assertFalse(String.valueOf(malformed.getBody()).contains("Exception"));
+    }
+
+    @Test
+    @Order(13)
+    void emailAndLanguagePersistWithoutChangingVoice() {
+        ok(patch("/v1/me/settings", Map.of("voiceNavigation", false), partnerToken), 200);
+        ok(patch("/v1/me", Map.of("email", " partner-test@example.com ", "language", "ta"), partnerToken), 200);
+        Map<?, ?> profile = get("/v1/me", partnerToken).getBody();
+        assertEquals("partner-test@example.com", profile.get("email"));
+        assertEquals("ta", profile.get("language"));
+        assertEquals(false, get("/v1/me/settings", partnerToken).getBody().get("voiceNavigation"));
+        String partnerId = (String) profile.get("id");
+        jdbc.update("UPDATE partners SET email = ? WHERE id = (SELECT id FROM partners WHERE id <> ?::uuid LIMIT 1)",
+                "other-test@example.com", partnerId);
+        ResponseEntity<Map> conflict = patch("/v1/me", Map.of("email", "other-test@example.com"), partnerToken);
+        ok(conflict, 409);
+        assertEquals("EMAIL_IN_USE", ((Map<?, ?>) conflict.getBody().get("error")).get("code"));
+        ok(patch("/v1/me", Map.of("email", ""), partnerToken), 200);
+        assertNull(get("/v1/me", partnerToken).getBody().get("email"));
     }
 
     @Test

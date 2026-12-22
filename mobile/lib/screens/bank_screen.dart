@@ -23,11 +23,19 @@ class _BankScreenState extends State<BankScreen> {
   List _methods = [];
   Map<String, dynamic>? _pan;
   bool _loading = true;
+  bool _methodsFailed = false;
+  bool _documentsFailed = false;
+  int _loadGeneration = 0;
+  late int _session;
+  // One payout-method mutation at a time so a double tap cannot fire two
+  // conflicting requests (e.g. make-primary then remove).
+  bool _actionBusy = false;
   Map<String, dynamic>? _pick;
 
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionRevision;
     widget.state.addListener(_onStateChanged);
     _load();
   }
@@ -40,10 +48,27 @@ class _BankScreenState extends State<BankScreen> {
 
   void _onStateChanged() {
     if (!mounted) return;
+    if (_session != widget.state.sessionRevision) {
+      _onSessionChanged();
+    }
     final localPan = widget.state.getLocalDocument('pan');
     if (localPan != null && !_samePan(_pan, localPan)) {
       setState(() => _pan = localPan);
     }
+  }
+
+  void _onSessionChanged() {
+    _session = widget.state.sessionRevision;
+    _loadGeneration++;
+    setState(() {
+      _methods = [];
+      _pan = null;
+      _pick = null;
+      _loading = false;
+      _methodsFailed = false;
+      _documentsFailed = false;
+    });
+    if (widget.state.loggedIn) _load();
   }
 
   static bool _samePan(Map<String, dynamic>? a, Map<String, dynamic>? b) {
@@ -68,57 +93,67 @@ class _BankScreenState extends State<BankScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
-    dynamic methodsRes;
-    Object? methodsErr;
-    dynamic docsRes;
-    try {
-      methodsRes = await widget.state.api.get('/v1/payout-methods');
-    } catch (e) {
-      methodsErr = e;
-    }
-    try {
-      docsRes = await widget.state.api.get('/v1/documents');
-    } catch (_) {}
     if (!mounted) return;
-    final docs = docsRes is Map
-        ? Map<String, dynamic>.from(docsRes)
-        : const <String, dynamic>{};
-    final panList = mapList(docs['documents'])
-        .where((d) => asString(d['type']) == 'pan')
-        .toList();
-    final backendPan = panList.isNotEmpty ? panList.first : null;
-    final localPan = widget.state.getLocalDocument('pan');
+    final generation = ++_loadGeneration;
+    final session = widget.state.sessionRevision;
     setState(() {
-      if (methodsErr == null) {
-        _methods = mapList(methodsRes);
-      }
-      _pan = localPan ?? backendPan ?? _pan;
-      _loading = false;
+      _loading = true;
+      _methodsFailed = false;
+      _documentsFailed = false;
     });
-    if (methodsErr != null) {
-      showToast(
-        context,
-        methodsErr is ApiException
-            ? methodsErr.message
-            : 'Could not load payout methods',
-      );
+    bool current() => mounted && generation == _loadGeneration &&
+        session == widget.state.sessionRevision;
+    Future<void> methods() async {
+      try {
+        final result = await widget.state.api.get('/v1/payout-methods');
+        if (current()) setState(() => _methods = mapList(result));
+      } catch (_) {
+        if (current()) setState(() => _methodsFailed = true);
+      }
     }
+    Future<void> documents() async {
+      try {
+        final result = await widget.state.loadDocumentStatus();
+        final pan = result.documents.where((d) => asString(d['type']) == 'pan');
+        // Local session/selected PAN overlays backend so uploaded PAN is reflected.
+        final localPan = widget.state.getLocalDocument('pan');
+        if (current()) {
+          setState(() {
+            _pan = localPan ?? (pan.isEmpty ? null : pan.first);
+          });
+        }
+      } catch (_) {
+        if (current()) {
+          // Fall back to any locally saved PAN so the screen still reflects uploads.
+          final localPan = widget.state.getLocalDocument('pan');
+          setState(() {
+            _pan = localPan ?? _pan;
+            _documentsFailed = true;
+          });
+        }
+      }
+    }
+    await Future.wait([methods(), documents()]);
+    if (current()) setState(() => _loading = false);
   }
 
   static String methodName(Map<String, dynamic> m) =>
       asString(m['type']) == 'upi'
-          ? asString(m['upiVpa'])
+          ? scalarText(m['upiVpa'])
           : '${asString(m['bankName'], 'Bank')} •• ${asString(m['accountLast4'])}';
 
   Future<void> _makePrimary(Map<String, dynamic> m) async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
     try {
       await widget.state.api
           .put('/v1/payout-methods/${asString(m['id'])}/primary');
       if (!mounted) return;
       setState(() => _pick = null);
-      showToast(context, '${methodName(m)} is now your primary account');
-      _load();
+      showToast(context, asString(m['type']) == 'upi'
+          ? 'Your primary UPI account has been updated successfully.'
+          : 'Your primary bank account has been updated successfully.');
+      await _load();
     } catch (e) {
       if (mounted) {
         showToast(
@@ -126,16 +161,20 @@ class _BankScreenState extends State<BankScreen> {
           e is ApiException ? e.message : 'Could not update the account',
         );
       }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
     }
   }
 
   Future<void> _remove(Map<String, dynamic> m) async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
     try {
       await widget.state.api.delete('/v1/payout-methods/${asString(m['id'])}');
       if (!mounted) return;
       setState(() => _pick = null);
       showToast(context, 'Payout method removed');
-      _load();
+      await _load();
     } catch (e) {
       if (mounted) {
         showToast(
@@ -143,16 +182,21 @@ class _BankScreenState extends State<BankScreen> {
           e is ApiException ? e.message : 'Could not remove the account',
         );
       }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
     }
   }
 
   Future<void> _add(String mode) async {
-    await Navigator.of(context).push(
+    final session = widget.state.sessionRevision;
+    final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => AddPayoutScreen(state: widget.state, mode: mode),
       ),
     );
-    _load();
+    if (mounted && session == widget.state.sessionRevision && saved == true) {
+      await _load();
+    }
   }
 
   @override
@@ -186,6 +230,13 @@ class _BankScreenState extends State<BankScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // Primary payout card
+                      if (_methodsFailed || _documentsFailed)
+                        TextButton(
+                          onPressed: _load,
+                          child: Text(_methodsFailed
+                              ? 'Could not load payout methods. Retry'
+                              : 'Could not load document status. Retry'),
+                        ),
                       _buildPrimaryCard(main),
                       const SizedBox(height: 18),
 
@@ -451,10 +502,11 @@ class _BankScreenState extends State<BankScreen> {
                     SizedBox(
                       height: 48,
                       child: ElevatedButton.icon(
-                        onPressed: () => _makePrimary(_pick!),
+                        onPressed:
+                            _actionBusy ? null : () => _makePrimary(_pick!),
                         icon: const Icon(LucideIcons.star, size: 17),
-                        label: const Text(
-                          'MAKE PRIMARY',
+                        label: Text(
+                          _actionBusy ? 'PLEASE WAIT…' : 'MAKE PRIMARY',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13.5,
@@ -476,17 +528,21 @@ class _BankScreenState extends State<BankScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton.icon(
-                      onPressed: asBool(_pick!['isPrimary'])
-                          ? () => showToast(
-                                context,
-                                'Choose another primary account first',
-                              )
-                          : () => _remove(_pick!),
+                      onPressed: _actionBusy
+                          ? null
+                          : asBool(_pick!['isPrimary'])
+                              ? () => showToast(
+                                    context,
+                                    'Choose another primary account first',
+                                  )
+                              : () => _remove(_pick!),
                       icon: const Icon(LucideIcons.trash2, size: 17),
                       label: Text(
-                        asBool(_pick!['isPrimary'])
-                            ? 'PRIMARY CAN’T BE REMOVED'
-                            : 'REMOVE',
+                        _actionBusy
+                            ? 'PLEASE WAIT…'
+                            : asBool(_pick!['isPrimary'])
+                                ? 'PRIMARY CAN’T BE REMOVED'
+                                : 'REMOVE',
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 13.5,
@@ -626,12 +682,13 @@ class _BankScreenState extends State<BankScreen> {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    Pill(
-                      label: 'Primary',
-                      bg: C.yellow,
-                      fg: const Color(0xFF3A3E34),
-                      dot: C.green,
-                    ),
+                    if (asBool(main['isPrimary']))
+                      Pill(
+                        label: 'Primary',
+                        bg: C.yellow,
+                        fg: const Color(0xFF3A3E34),
+                        dot: C.green,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 18),
@@ -650,7 +707,7 @@ class _BankScreenState extends State<BankScreen> {
                 const SizedBox(height: 14),
                 Text(
                   isUpi
-                      ? asString(main['upiVpa'])
+                      ? scalarText(main['upiVpa'])
                       : '••••  ••••  ${asString(main['accountLast4'])}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -670,7 +727,12 @@ class _BankScreenState extends State<BankScreen> {
                         isUpi
                             ? (asString(main['verification']) == 'verified'
                                 ? 'VERIFIED'
-                                : 'VERIFICATION PENDING')
+                                : asString(main['verification']) == 'failed' ||
+                                      asString(main['verification']) == 'rejected'
+                                    ? 'VERIFICATION FAILED'
+                                    : asString(main['verification']) == 'pending'
+                                        ? 'VERIFICATION PENDING'
+                                        : 'VERIFICATION STATUS UNAVAILABLE')
                             : '${asString(main['accountHolderName']).toUpperCase()} · ${asString(main['accountType']).toUpperCase()}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -702,7 +764,7 @@ class _BankScreenState extends State<BankScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _loading ? 'Loading…' : 'No payout account yet',
+                  _loading ? 'Loading…' : _methodsFailed ? 'Payout accounts unavailable' : 'No payout account yet',
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 20,
@@ -755,6 +817,7 @@ class _BankScreenState extends State<BankScreen> {
   Widget _buildMethodTile(Map<String, dynamic> m) {
     final verified = asString(m['verification']) == 'verified';
     final failed = asString(m['verification']) == 'failed';
+    final pending = asString(m['verification']) == 'pending';
 
     return Material(
       color: Colors.white,
@@ -819,7 +882,7 @@ class _BankScreenState extends State<BankScreen> {
               ),
               const SizedBox(width: 8),
               Pill(
-                label: verified ? 'Verified' : failed ? 'Failed' : 'Pending',
+                label: verified ? 'Verified' : failed ? 'Failed' : pending ? 'Pending' : 'Unknown',
                 bg: verified
                     ? pillOk.bg
                     : failed

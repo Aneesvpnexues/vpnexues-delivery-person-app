@@ -51,9 +51,8 @@ class HomeDashboardView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final partner = state.partner ?? const <String, dynamic>{};
-    final city = partner['city'] is Map
-        ? asString((partner['city'] as Map)['name'])
-        : '';
+    final city = asString(nestedMap(partner['city'])['name']);
+    final hub = nestedMap(partner['hub']);
     final hubName = asString(hub['name']).replaceAll(RegExp(r' Hub$'), '');
     final area = hubName.isNotEmpty
         ? hubName

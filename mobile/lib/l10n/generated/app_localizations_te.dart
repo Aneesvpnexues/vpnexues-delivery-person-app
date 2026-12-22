@@ -313,19 +313,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get noOrders => 'ప్రస్తుతం ఆర్డర్‌లు ఏవీ లేవు';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'మీ ప్రాంతంలో ఆన్‌లైన్‌లో ఉండండి. హబ్ ఆర్డర్‌లను కేటాయించినప్పుడు అవి ఇక్కడ కనిపిస్తాయి.';
 

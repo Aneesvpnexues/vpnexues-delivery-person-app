@@ -30,6 +30,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   Map<String, dynamic>? _today;
   bool _loading = true;
   String? _fb;
+  bool _fbBusy = false;
 
   @override
   void initState() {
@@ -63,17 +64,21 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     }
 
     try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/orders/${widget.orderId}'),
-        widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'}),
-        widget.state.api.get('/v1/orders', query: {'tab': 'active'}),
-      ]);
+      // The order detail remains usable when the summary is unavailable.
+      final order = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
       setState(() {
-        _order = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
-        _today = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
+        _order = order is Map ? Map<String, dynamic>.from(order) : null;
         _loading = false;
       });
+      try {
+        final summary = await widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'});
+        if (mounted && summary is Map) {
+          setState(() => _today = Map<String, dynamic>.from(summary));
+        }
+      } catch (_) {
+        // Summary is supplementary to the order detail.
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -82,16 +87,22 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   }
 
   Future<void> _feedback(String key) async {
-    setState(() => _fb = key);
-    if (widget.isDemo) {
-      showToast(context, 'Thanks for the demo feedback');
-      return;
-    }
+    if (_fbBusy) return;
+    setState(() {
+      _fb = key;
+      _fbBusy = true;
+    });
     try {
+      if (widget.isDemo) {
+        showToast(context, 'Thanks for the demo feedback');
+        return;
+      }
       await widget.state.api.post('/v1/orders/${widget.orderId}/feedback', body: {'dropOffEase': key});
       if (mounted) showToast(context, 'Thanks for the feedback');
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save feedback');
+    } finally {
+      if (mounted) setState(() => _fbBusy = false);
     }
   }
 

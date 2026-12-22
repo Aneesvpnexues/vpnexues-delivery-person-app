@@ -663,30 +663,6 @@ abstract class AppLocalizations {
   /// **'No orders right now'**
   String get noOrders;
 
-  /// No description provided for @ordersUnavailablePill.
-  ///
-  /// In en, this message translates to:
-  /// **'Couldn\'t load orders'**
-  String get ordersUnavailablePill;
-
-  /// No description provided for @ordersUnavailableTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Couldn\'t load your orders'**
-  String get ordersUnavailableTitle;
-
-  /// No description provided for @ordersUnavailableBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Check your connection and tap below to try again.'**
-  String get ordersUnavailableBody;
-
-  /// No description provided for @retry.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to retry'**
-  String get retry;
-
   /// No description provided for @stayOnline.
   ///
   /// In en, this message translates to:

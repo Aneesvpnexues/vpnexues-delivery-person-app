@@ -1,10 +1,11 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../i18n/tr_text.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -49,13 +50,13 @@ class DocumentUploadScreen extends StatefulWidget {
 
 class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   final _number = TextEditingController();
-  final ImagePicker _imagePicker = ImagePicker();
+  final _imagePicker = ImagePicker();
   DateTime? _validUntil;
   bool _consent = true;
   DocumentUploadStage _stage = DocumentUploadStage.notSelected;
   String? _error;
   Uint8List? _bytes;
-  String? _contentType;
+  String? _fileName;
 
   bool get _busy => _stage == DocumentUploadStage.uploading;
   bool get _needsConsent => widget.type == 'aadhaar' || widget.type == 'pan';
@@ -75,23 +76,16 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       final raw = asString(widget.existing?[key]);
       if (raw.isNotEmpty) return raw;
     }
-    final keys = widget.existing?['s3Keys'];
-    if (keys is List && keys.isNotEmpty) {
-      final first = asString(keys.first);
-      if (first.startsWith('http://') || first.startsWith('https://')) {
-        return first;
-      }
-      if (first.startsWith('partners/')) {
-        return '/v1/documents/file?key=${Uri.encodeQueryComponent(first)}';
-      }
-    }
     return null;
   }
 
   bool get _hasExistingUpload {
     final status = asString(widget.existing?['status']);
     return _existingFileUrl != null ||
-        (widget.existing != null && status.isNotEmpty && status != 'missing' && status != 'pending_upload');
+        (widget.existing != null &&
+            status.isNotEmpty &&
+            status != 'missing' &&
+            status != 'pending_upload');
   }
 
   String? get _resolvedExistingUrl {
@@ -109,12 +103,25 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   @override
   void initState() {
     super.initState();
-    _number.text = asString(widget.existing?['numberMasked']);
-    final cachedBytes = widget.existing?['bytes'] ??
-        widget.state.getLocalDocument(widget.type)?['bytes'];
-    if (cachedBytes is Uint8List && cachedBytes.isNotEmpty) {
-      _bytes = cachedBytes;
+    final saved = widget.state.getLocalDocument(widget.type) ?? widget.existing;
+    final savedBytes = saved?['bytes'];
+    if (savedBytes is Uint8List && savedBytes.isNotEmpty) {
+      _bytes = savedBytes;
+      _stage = DocumentUploadStage.selected;
     }
+    _fileName = asString(saved?['fileName']).isEmpty
+        ? null
+        : asString(saved?['fileName']);
+    final savedNumber = asString(saved?['numberMasked']);
+    // Never submit a server-masked value back as the document number.
+    if (savedNumber.isNotEmpty &&
+        !savedNumber.contains('X') &&
+        !savedNumber.contains('*')) {
+      _number.text = savedNumber;
+    }
+    final date = saved?['validUntil'];
+    if (date != null) _validUntil = DateTime.tryParse(asString(date));
+    if (saved?['consent'] is bool) _consent = saved!['consent'] as bool;
     _recoverLostImage();
   }
 
@@ -130,7 +137,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       final lost = await _imagePicker.retrieveLostData();
       final file = lost.file;
       if (file == null || lost.isEmpty) return;
-      await _setSelectedFile(file, source: ImageSource.gallery);
+      await _setSelectedFile(file);
     } catch (_) {
       // Lost-data recovery is best-effort; normal picking remains available.
     }
@@ -149,37 +156,47 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     );
   }
 
-  Future<void> _setSelectedFile(
-    XFile file, {
-    required ImageSource source,
-  }) async {
+  Future<void> _setSelectedFile(XFile file) async {
     final bytes = await file.readAsBytes();
+    if (!mounted) return;
+    if (bytes.isEmpty) {
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = 'The selected image is empty. Please try again.';
+      });
+      return;
+    }
     final sizeError = documentImageError(bytes.length);
     if (sizeError != null) {
-      if (!mounted) return;
       setState(() {
         _stage = DocumentUploadStage.failed;
         _error = sizeError;
       });
       return;
     }
-    final contentType =
-        documentContentTypeForName(file.name) ??
-        (file.mimeType?.toLowerCase().contains('png') == true
-            ? 'image/png'
-            : 'image/jpeg');
+    var contentType = documentContentTypeForName(file.name);
+    if (contentType == null) {
+      if (file.name.contains('.')) {
+        setState(() {
+          _stage = DocumentUploadStage.failed;
+          _error = 'Choose a JPG or PNG image';
+        });
+        return;
+      }
+      contentType = file.mimeType?.toLowerCase().contains('png') == true
+          ? 'image/png'
+          : 'image/jpeg';
+    }
     if (contentType != 'image/jpeg' && contentType != 'image/png') {
-      if (!mounted) return;
       setState(() {
         _stage = DocumentUploadStage.failed;
         _error = 'Choose a JPG or PNG image';
       });
       return;
     }
-    if (!mounted) return;
     setState(() {
       _bytes = bytes;
-      _contentType = contentType;
+      _fileName = file.name.isEmpty ? 'document-image' : file.name;
       _stage = DocumentUploadStage.selected;
       _error = null;
     });
@@ -189,7 +206,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     try {
       final file = await _pickFrom(source);
       if (!mounted || file == null) return; // cancellation preserves state
-      await _setSelectedFile(file, source: source);
+      await _setSelectedFile(file);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -275,148 +292,130 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     if (picked != null && mounted) setState(() => _validUntil = picked);
   }
 
-  Future<void> _delete() async {
-    if (_busy) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete document?'),
-        content: const Text('This will remove the uploaded document. You can upload a new one later.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+  void _removePhoto() {
     setState(() {
-      _stage = DocumentUploadStage.uploading;
+      _bytes = null;
+      _fileName = null;
+      _stage = DocumentUploadStage.notSelected;
       _error = null;
     });
-    try {
-      final docId = asString(widget.existing?['id']).trim();
-      final deleteTarget = docId.isNotEmpty ? docId : widget.type;
-      await widget.state.api.delete('/v1/documents/$deleteTarget');
-      widget.state.clearLocalDocument(widget.type);
-      if (!mounted) return;
-      setState(() {
-        _bytes = null;
-        _contentType = null;
-        _stage = DocumentUploadStage.notSelected;
-        _error = null;
-      });
-      showToast(context, 'Document deleted');
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _stage = DocumentUploadStage.failed;
-        _error = e is ApiException ? e.message : 'Could not delete the document. Please try again.';
-      });
-    }
   }
 
   Future<void> _openPreview() async {
-    final bytes = _bytes;
-    final url = _resolvedExistingUrl;
-    if (bytes == null && url == null) {
-      if (_hasExistingUpload) {
-        showToast(context, 'Document uploaded. Preview is not available right now.');
-      }
+    final bytes = _bytes ?? widget.state.documentPreviews[widget.type];
+    if (bytes != null && bytes.isNotEmpty) {
+      await _showPreview(
+        Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('Could not load the selected document.'),
+          ),
+        ),
+      );
       return;
     }
-    await showDialog<void>(
-      context: context,
-      barrierColor: Colors.black87,
-      builder: (ctx) => Dialog(
-        insetPadding: const EdgeInsets.all(16),
-        backgroundColor: Colors.black,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: SafeArea(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: InteractiveViewer(
-                  minScale: 0.8,
-                  maxScale: 4,
-                  child: Center(
-                    child: bytes != null
-                        ? Image.memory(
-                            bytes,
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, _, _) => const Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text(
-                                'Could not preview this image.',
-                                style: TextStyle(color: Colors.white),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          )
-                        : Image.network(
-                            url!,
-                            fit: BoxFit.contain,
-                            headers: {
-                              if (widget.state.api.accessToken != null)
-                                'Authorization':
-                                    'Bearer ${widget.state.api.accessToken}',
-                            },
-                            errorBuilder: (_, _, _) => const Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text(
-                                'Could not load the uploaded document.',
-                                style: TextStyle(color: Colors.white),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                            loadingBuilder: (context, child, progress) {
-                              if (progress == null) return child;
-                              return const Center(
-                                child: CircularProgressIndicator(color: Colors.white),
-                              );
-                            },
-                          ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: IconButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  icon: const Icon(Icons.close, color: Colors.white),
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black54,
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                child: Text(
-                  docLabel(widget.type),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+    final url = _resolvedExistingUrl;
+    if (url != null) {
+      final token = widget.state.api.accessToken;
+      await _showPreview(
+        Image.network(
+          url,
+          fit: BoxFit.contain,
+          headers: {if (token != null) 'Authorization': 'Bearer $token'},
+          errorBuilder: (_, _, _) => const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('Could not load the uploaded document.'),
           ),
+        ),
+      );
+      return;
+    }
+    if (widget.existing != null) {
+      showToast(context, 'The server does not provide a document preview.');
+    }
+  }
+
+  Future<void> _showPreview(Widget image) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: InteractiveViewer(child: image)),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close preview'),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _removeLocalDocument() async {
+    if (_busy ||
+        !widget.state.api.isLocalSession ||
+        widget.state.getLocalDocument(widget.type) == null) {
+      return;
+    }
+    final session = widget.state.sessionRevision;
+    setState(() => _stage = DocumentUploadStage.uploading);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove local selection?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      if (_stage == DocumentUploadStage.uploading) {
+        _stage = DocumentUploadStage.notSelected;
+      }
+    });
+    if (confirmed != true ||
+        session != widget.state.sessionRevision ||
+        !widget.state.api.isLocalSession) {
+      return;
+    }
+    widget.state.clearLocalDocument(widget.type);
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _explainRemoval() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Document removal unavailable'),
+        content: const Text(
+          'Submitted documents cannot be removed in the app. Contact support for help.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _save() async {
     if (_busy) return;
     final bytes = _bytes;
-    final contentType = _contentType;
-    if (bytes == null || contentType == null) {
+    if (bytes == null || bytes.isEmpty) {
       setState(() {
         _stage = DocumentUploadStage.notSelected;
         _error = 'Choose a photo of the document first';
@@ -435,52 +434,50 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       setState(() => _error = 'Consent is required for e-KYC');
       return;
     }
+
     setState(() {
       _stage = DocumentUploadStage.uploading;
       _error = null;
     });
     try {
-      final presign = await widget.state.api.post(
-        '/v1/documents/${widget.type}/upload-url',
-        body: {'contentType': contentType, 'side': 'single'},
-      );
-      final map = presign is Map ? Map<String, dynamic>.from(presign) : null;
-      final uploadUrl = asString(map?['url']);
-      final uploadKey = asString(map?['key']);
-      if (uploadKey.isEmpty) {
-        throw ApiException(500, 'UPLOAD', 'Upload failed. Please try again.');
+      if (widget.state.api.isLocalSession) {
+        widget.state.saveLocalDocument(
+          type: widget.type,
+          bytes: bytes,
+          fileName: _fileName ?? 'document.jpg',
+          number: _number.text.trim(),
+          validUntil: _validUntil,
+          consent: _consent,
+        );
+      } else {
+        await widget.state.uploadDocument(
+          type: widget.type,
+          bytes: bytes,
+          fileName: _fileName ?? 'document.jpg',
+          number: _number.text.trim(),
+          validUntil: _validUntil,
+          consent: _consent,
+        );
       }
-      if (uploadUrl.isNotEmpty) {
-        await widget.state.api.upload(uploadUrl, bytes, contentType);
-      }
-      await widget.state.api.post(
-        '/v1/documents/${widget.type}/submit',
-        body: {
-          's3Keys': [uploadKey],
-          'number': _number.text.trim().isEmpty ? null : _number.text.trim(),
-          'validUntil': _validUntil?.toIso8601String().substring(0, 10),
-          'consent': _consent,
-        },
-      );
-      widget.state.saveLocalDocument(
-        type: widget.type,
-        bytes: bytes,
-        fileName: '${widget.type}.${contentType == 'image/png' ? 'png' : 'jpg'}',
-        number: _number.text.trim(),
-        validUntil: _validUntil,
-        consent: _consent,
-      );
       if (!mounted) return;
       setState(() => _stage = DocumentUploadStage.uploaded);
       Navigator.of(context).pop(true);
-    } catch (e) {
+    } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _stage = DocumentUploadStage.failed;
-        _error = e is ApiException
-            ? e.message
-            : 'Could not submit this document. Please try again.';
+        _error = e.message;
       });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _stage = DocumentUploadStage.failed;
+        _error = 'Could not upload the document. Please try again.';
+      });
+    } finally {
+      if (mounted && _stage == DocumentUploadStage.uploading) {
+        setState(() => _stage = DocumentUploadStage.failed);
+      }
     }
   }
 
@@ -502,389 +499,378 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     DocumentUploadStage.failed => C.danger,
   };
 
-  Widget _uploadedPlaceholder() => Container(
-    color: const Color(0xFFF4F6EE),
-    alignment: Alignment.center,
-    child: const Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(LucideIcons.fileImage, size: 30, color: C.muted),
-        SizedBox(height: 8),
-        Text(
-          'Document uploaded',
-          style: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: C.ink,
-          ),
-        ),
-        SizedBox(height: 4),
-        Text(
-          'Tap to preview',
-          style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
-        ),
-      ],
+  Widget _statusPill() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: _statusColor.withValues(alpha: .12),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text(
+      _statusLabel,
+      style: TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: _statusColor,
+      ),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
-    final existing = widget.existing;
-    final hasLocalFile = _bytes != null;
-    final existingUrl = _resolvedExistingUrl;
-    final hasUploadedImage = !hasLocalFile && (existingUrl != null || _hasExistingUpload);
-    final hasAnyImage = hasLocalFile || hasUploadedImage;
-    return DesignCanvas(
-      child: Stack(
-        children: [
-          const Backdrop(),
-          BackBar(title: docLabel(widget.type)),
-          DTxt(
-            existing == null
-                ? 'Upload a clear photo of the original.'
-                : 'Status: ${statusLabel(asString(existing['status']))}.',
-            x: 20,
-            y: 104,
-            w: 372,
-            s: 13,
-            wt: FontWeight.w500,
-            lh: 19,
-            c: C.muted,
-          ),
-          DBox(
-            x: 20,
-            y: 148,
-            w: 372,
-            h: 172,
-            r: 22,
-            bg: hasAnyImage ? const Color(0xFFF7FAF2) : const Color(0xFFF4F6EE),
-            border: Border.all(
-              color: hasAnyImage
-                  ? const Color(0xFFDDEBC3)
-                  : const Color(0xFFCFD8CB),
-              width: 1.5,
+    final local = widget.state.api.isLocalSession
+        ? widget.state.getLocalDocument(widget.type)
+        : null;
+    final existing = local ?? widget.existing;
+    final hasImage = _bytes != null && _bytes!.isNotEmpty;
+    final preview = _bytes ?? widget.state.documentPreviews[widget.type];
+    final hasPreview = preview != null && preview.isNotEmpty;
+    final isLocalSave =
+        widget.state.api.isLocalSession ||
+        widget.state.getLocalDocument(widget.type) != null;
+
+    return KeyboardAwareScrollView(
+      child: DesignCanvas(
+        child: Stack(
+          children: [
+            const Backdrop(),
+            BackBar(title: docLabel(widget.type)),
+            DTxt(
+              existing == null
+                  ? 'Upload a clear photo of the original.'
+                  : 'Document selected. You can replace it with a new photo.',
+              x: 20,
+              y: 104,
+              w: 372,
+              s: 13,
+              wt: FontWeight.w500,
+              lh: 19,
+              c: C.muted,
             ),
-            onTap: _busy
-                ? null
-                : hasAnyImage
-                    ? _openPreview
-                    : _chooseSource,
-            child: hasAnyImage
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Stack(
-                      fit: StackFit.expand,
+            DBox(
+              x: 20,
+              y: 148,
+              w: 372,
+              h: 172,
+              r: 22,
+              bg: hasPreview
+                  ? const Color(0xFFEEF5DB)
+                  : const Color(0xFFF4F6EE),
+              border: Border.all(
+                color: hasPreview
+                    ? const Color(0xFFDDEBC3)
+                    : const Color(0xFFCFD8CB),
+                width: 1.5,
+              ),
+              onTap: _busy
+                  ? null
+                  : () {
+                      if (hasPreview || existing != null) {
+                        _openPreview();
+                      } else {
+                        _chooseSource();
+                      }
+                    },
+              child: hasPreview
+                  ? Stack(
                       children: [
-                        if (hasLocalFile)
-                          Image.memory(
-                            _bytes!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => _uploadedPlaceholder(),
-                          )
-                        else if (existingUrl != null)
-                          Image.network(
-                            existingUrl,
-                            fit: BoxFit.cover,
-                            headers: {
-                              if (widget.state.api.accessToken != null)
-                                'Authorization':
-                                    'Bearer ${widget.state.api.accessToken}',
-                            },
-                            errorBuilder: (_, _, _) => _uploadedPlaceholder(),
-                            loadingBuilder: (context, child, progress) {
-                              if (progress == null) return child;
-                              return const Center(
-                                child: CircularProgressIndicator(color: C.green),
-                              );
-                            },
-                          )
-                        else
-                          // Uploaded, but the server did not provide a file URL.
-                          _uploadedPlaceholder(),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(12, 28, 12, 10),
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.transparent, Color(0xAA000000)],
-                              ),
-                            ),
-                            child: Row(
+                        Positioned.fill(
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
                               children: [
-                                const Icon(LucideIcons.eye, size: 14, color: Colors.white),
-                                const SizedBox(width: 6),
-                                const Expanded(
-                                  child: Text(
-                                    'Tap to preview',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Image.memory(
+                                      preview,
+                                      width: double.infinity,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Icon(
+                                          LucideIcons.image,
+                                          size: 32,
+                                          color: C.muted,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: .2),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    _statusLabel,
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  _fileName ??
+                                      (existing == null
+                                          ? 'Selected document'
+                                          : 'Submitted · ${asString(existing['status'], 'pending')}'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: C.ink,
                                   ),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                        Positioned(
-                          top: 10,
-                          left: 10,
-                          child: GestureDetector(
-                            onTap: _busy ? null : _delete,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: C.line),
-                                boxShadow: sh(0, 4, .08),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(LucideIcons.trash2, size: 13, color: C.danger),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Delete',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.danger,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 10,
-                          right: 10,
-                          child: GestureDetector(
-                            onTap: _busy ? null : _chooseSource,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: C.line),
-                                boxShadow: sh(0, 4, .08),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(LucideIcons.refreshCw, size: 13, color: C.green),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Replace Photo',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.green,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+                        Positioned(top: 12, left: 12, child: _statusPill()),
                       ],
-                    ),
-                  )
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(LucideIcons.upload, size: 30, color: C.muted),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Choose photo',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: C.ink,
-                        ),
+                    )
+                  : existing != null
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Submitted · ${asString(existing['status'], 'pending')}',
+                          ),
+                          const SizedBox(height: 8),
+                          _statusPill(),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'JPG or PNG • up to 10 MB',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12,
-                          color: C.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _statusColor.withValues(alpha: .12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _statusLabel,
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(LucideIcons.camera, size: 30, color: C.muted),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Choose photo',
                           style: TextStyle(
                             fontFamily: 'Inter',
-                            fontSize: 11,
+                            fontSize: 14,
                             fontWeight: FontWeight.w700,
-                            color: _statusColor,
+                            color: C.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'JPG or PNG · up to 10 MB',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            color: C.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _statusPill(),
+                      ],
+                    ),
+            ),
+            Positioned(
+              left: 20,
+              top: 326,
+              width: 372,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _chooseSource,
+                      icon: const Icon(LucideIcons.image, size: 17),
+                      label: Text(
+                        hasImage || existing != null
+                            ? 'Replace photo'
+                            : 'Take photo / Gallery',
+                      ),
+                    ),
+                  ),
+                  if (local != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Remove local selection',
+                      onPressed: _busy ? null : _removeLocalDocument,
+                      icon: const Icon(LucideIcons.trash2, color: C.danger),
+                    ),
+                  ] else if (existing != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'About document removal',
+                      onPressed: _busy ? null : _explainRemoval,
+                      icon: const Icon(LucideIcons.info, color: C.muted),
+                    ),
+                  ] else if (hasImage) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Remove selected photo',
+                      onPressed: _busy ? null : _removePhoto,
+                      icon: const Icon(LucideIcons.trash2, color: C.danger),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Positioned(
+              left: 20,
+              top: 392,
+              width: 372,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Document number (optional)',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: C.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  TextField(
+                    controller: _number,
+                    textAlignVertical: TextAlignVertical.center,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      color: C.ink,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: tr(
+                        context,
+                        'Only the last 4 digits will be shown',
+                      ),
+                      hintStyle: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        color: C.muted,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 17,
+                      ),
+                      filled: true,
+                      fillColor: Colors.white,
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: C.line),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: C.green),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const DTxt(
+              'Expiry date (optional)',
+              x: 20,
+              y: 477,
+              s: 13,
+              wt: FontWeight.w600,
+              lh: 18.2,
+            ),
+            DBox(
+              x: 20,
+              y: 502,
+              w: 372,
+              h: 55,
+              r: 16,
+              bg: Colors.white,
+              border: Border.all(color: C.line),
+              onTap: _busy ? null : _pickDate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _validUntil == null
+                            ? 'Select date'
+                            : dateOnly(_validUntil),
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: _validUntil == null ? C.muted : C.ink,
+                        ),
+                      ),
+                    ),
+                    const Icon(LucideIcons.calendar, size: 16, color: C.muted),
+                  ],
+                ),
+              ),
+            ),
+            if (_needsConsent)
+              DBox(
+                x: 20,
+                y: 572,
+                w: 372,
+                h: 58,
+                r: 18,
+                bg: Colors.white,
+                border: Border.all(color: C.line),
+                onTap: () => setState(() => _consent = !_consent),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: _consent ? C.green : Colors.white,
+                          borderRadius: BorderRadius.circular(5),
+                          border: _consent
+                              ? null
+                              : Border.all(color: C.line, width: 1.5),
+                        ),
+                        child: _consent
+                            ? const Icon(
+                                LucideIcons.check,
+                                size: 15,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text(
+                          'I consent to e-KYC verification of this document',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: C.muted,
+                            height: 18 / 12.5,
                           ),
                         ),
                       ),
                     ],
                   ),
-          ),
-          Field(
-            y: 348,
-            label: 'Document number (optional)',
-            controller: _number,
-            placeholder: 'Only the last 4 digits will be shown',
-          ),
-          const DTxt(
-            'Expiry date (optional)',
-            x: 20,
-            y: 443,
-            s: 13,
-            wt: FontWeight.w600,
-            lh: 18.2,
-          ),
-          DBox(
-            x: 20,
-            y: 468,
-            w: 372,
-            h: 55,
-            r: 16,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            onTap: _busy ? null : _pickDate,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _validUntil == null
-                          ? 'Select date'
-                          : dateOnly(_validUntil),
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: _validUntil == null ? C.muted : C.ink,
-                      ),
-                    ),
-                  ),
-                  const Icon(LucideIcons.calendar, size: 16, color: C.muted),
-                ],
-              ),
-            ),
-          ),
-          if (_needsConsent)
-            DBox(
-              x: 20,
-              y: 542,
-              w: 372,
-              h: 76,
-              r: 20,
-              bg: Colors.white,
-              border: Border.all(color: C.line),
-              onTap: _busy ? null : () => setState(() => _consent = !_consent),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        color: _consent ? C.green : Colors.white,
-                        borderRadius: BorderRadius.circular(5),
-                        border: _consent
-                            ? null
-                            : Border.all(color: C.line, width: 1.5),
-                      ),
-                      child: _consent
-                          ? const Icon(
-                              LucideIcons.check,
-                              size: 15,
-                              color: Colors.white,
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Text(
-                        'I consent to e-KYC verification of this document',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: C.muted,
-                          height: 18 / 12.5,
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
+            if (_error != null)
+              Positioned(
+                left: 20,
+                top: _needsConsent ? 642 : 585,
+                width: 372,
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      height: 18 / 12.5,
+                      color: C.danger,
+                    ),
+                  ),
+                ),
+              ),
+            Btn(
+              y: 782,
+              label: _busy
+                  ? (isLocalSave ? 'SAVING…' : 'UPLOADING…')
+                  : (isLocalSave ? 'SAVE DOCUMENT' : 'SUBMIT FOR REVIEW'),
+              onTap: _busy || !hasImage ? null : _save,
             ),
-          if (_error != null)
-            DTxt(
-              _error!,
-              x: 20,
-              y: 636,
-              w: 372,
-              s: 12.5,
-              wt: FontWeight.w600,
-              lh: 18,
-              c: C.danger,
-            ),
-          Btn(
-            y: 782,
-            label: _busy ? 'UPLOADING?' : 'SUBMIT FOR REVIEW',
-            onTap: _busy ? null : _submit,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

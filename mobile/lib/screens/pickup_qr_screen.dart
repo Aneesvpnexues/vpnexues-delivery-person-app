@@ -31,6 +31,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
   Map<String, dynamic>? _order;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _busy = false;
   bool _torch = false;
   String? _manual;
@@ -49,27 +50,37 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
   Map<String, dynamic> _makeDemoPickupOrder(Map<String, dynamic> source) {
     final local = Map<String, dynamic>.from(source);
-    local['crates'] = [
-      {
-        'position': 1,
-        'label': 'Vegetables',
-        'weightGrams': 4000,
-        'scanned': false,
-        'trialQr': 'DEMO-VEG-001',
-      },
-      {
-        'position': 2,
-        'label': 'Fruits & greens',
-        'weightGrams': 2500,
-        'scanned': false,
-        'trialQr': 'DEMO-FRUITS-002',
-      },
-    ];
-    local['pickup'] = {
-      'name': 'Anna Nagar Hub',
-      'lat': 0,
-      'lng': 0,
-    };
+    final existing = mapList(source['crates']);
+    if (existing.isEmpty) {
+      local['crates'] = [
+        {
+          'position': 1,
+          'label': 'Vegetables',
+          'weightGrams': 4000,
+          'scanned': false,
+          'trialQr': 'DEMO-VEG-001',
+        },
+        {
+          'position': 2,
+          'label': 'Fruits & greens',
+          'weightGrams': 2500,
+          'scanned': false,
+          'trialQr': 'DEMO-FRUITS-002',
+        },
+      ];
+    } else {
+      local['crates'] = existing
+          .map((crate) => Map<String, dynamic>.from(crate))
+          .toList();
+    }
+    final pickup = source['pickup'];
+    if (pickup is! Map || asString(pickup['name']).isEmpty) {
+      local['pickup'] = {
+        'name': 'Demo Hub',
+        'lat': 13.0827,
+        'lng': 80.2707,
+      };
+    }
     return local;
   }
 
@@ -95,10 +106,14 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
       setState(() {
         _order = res is Map ? Map<String, dynamic>.from(res) : null;
         _loading = false;
+        _loadFailed = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
       showToast(context, e is ApiException ? e.message : 'Could not load crates');
     }
   }
@@ -122,11 +137,13 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
       crates[nextIndex]['scanned'] = true;
       if (!mounted) return;
+      final updated = {
+        ...?_order,
+        'crates': crates,
+      };
+      widget.state.upsertDemoOrder(updated);
       setState(() {
-        _order = {
-          ...?_order,
-          'crates': crates,
-        };
+        _order = updated;
         _manual = null;
       });
       _code.clear();
@@ -161,11 +178,13 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
         return;
       }
       crates[nextIndex]['scanned'] = true;
+      final updated = {
+        ...?_order,
+        'crates': crates,
+      };
+      widget.state.upsertDemoOrder(updated);
       setState(() {
-        _order = {
-          ...?_order,
-          'crates': crates,
-        };
+        _order = updated;
       });
       showToast(context, 'Crate ${nextIndex + 1} of ${crates.length} verified.');
       return;
@@ -187,7 +206,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
   Future<void> _confirm() async {
     if (widget.isDemo) {
-      final demoTripOrder = Map<String, dynamic>.from(_order!);
+      final demoTripOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
       demoTripOrder['status'] = 'picked_up';
       final timeline = mapList(demoTripOrder['timeline'])
           .map((event) => Map<String, dynamic>.from(event))
@@ -197,9 +216,9 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
         'at': DateTime.now().toIso8601String(),
       });
       demoTripOrder['timeline'] = timeline;
+      widget.state.upsertDemoOrder(demoTripOrder);
 
       if (!mounted) return;
-      showToast(context, 'Demo pickup confirmed. Trip started.');
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => TripScreen(
@@ -216,7 +235,6 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/pickup', body: const <String, dynamic>{});
       if (!mounted) return;
-      showToast(context, 'Pickup confirmed. Trip started.');
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => TripScreen(state: widget.state, orderId: widget.orderId),
       ));
@@ -232,6 +250,33 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(background: Color(0xFF142A1F), child: Center(child: CircularProgressIndicator(color: Color(0xFFB6DC45))));
+    }
+    if (_loadFailed && o == null) {
+      return DesignCanvas(
+        background: const Color(0xFFF7F8F1),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Could not load this order.',
+                style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _loadFailed = false;
+                    _loading = true;
+                  });
+                  _load();
+                },
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     final crates = mapList(o?['crates']);
     final scanned = crates.where((c) => asBool(c['scanned'])).length;
@@ -472,7 +517,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               focusedErrorBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'VPN-CRATE-�?�',
+                              hintText: 'VPN-CRATE-…',
                               hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.muted),
                             ),
                           ),

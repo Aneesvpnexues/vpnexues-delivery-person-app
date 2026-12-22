@@ -79,10 +79,10 @@ class MemoryVault implements TokenVault {
 }
 
 http.Response jsonResponse(int status, Map<String, dynamic> body) =>
-    http.Response.bytes(
-      utf8.encode(jsonEncode(body)),
+    http.Response(
+      jsonEncode(body),
       status,
-      headers: {'Content-Type': 'application/json; charset=utf-8'},
+      headers: {'Content-Type': 'application/json'},
     );
 
 Map<String, dynamic> tokenResponse(String access, String refresh) => {

@@ -313,19 +313,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get noOrders => 'ಸದ್ಯಕ್ಕೆ ಯಾವುದೇ ಆರ್ಡರ್‌ಗಳಿಲ್ಲ';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'ನಿಮ್ಮ ಪ್ರದೇಶದಲ್ಲಿ ಆನ್‌ಲೈನ್‌ನಲ್ಲಿರಿ. ಹಬ್ ಆರ್ಡರ್‌ಗಳನ್ನು ನಿಯೋಜಿಸಿದಾಗ ಅವು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.';
 

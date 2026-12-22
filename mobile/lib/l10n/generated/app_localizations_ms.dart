@@ -313,19 +313,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get noOrders => 'Tiada pesanan buat masa ini';
 
   @override
-  String get ordersUnavailablePill => 'Couldn\'t load orders';
-
-  @override
-  String get ordersUnavailableTitle => 'Couldn\'t load your orders';
-
-  @override
-  String get ordersUnavailableBody =>
-      'Check your connection and tap below to try again.';
-
-  @override
-  String get retry => 'Tap to retry';
-
-  @override
   String get stayOnline =>
       'Kekal dalam talian di kawasan anda. Pesanan baharu akan muncul di sini apabila diberikan oleh hab.';
 

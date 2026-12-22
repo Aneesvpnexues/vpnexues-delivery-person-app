@@ -62,14 +62,8 @@ public class MoneyService {
                 if (!Set.of("savings", "current").contains(accountType)) {
                     throw ApiException.badRequest("INVALID_ACCOUNT_TYPE", "Choose savings or current");
                 }
-                // Explicit contract (matches the Node API and the app):
-                // makePrimary defaults to true, and when a bank account becomes
-                // primary any stale backup flags are cleared.
                 boolean primary = b.makePrimary() == null || b.makePrimary();
-                if (primary) {
-                    db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
-                    db.update("UPDATE payout_methods SET is_backup = false WHERE partner_id = ? AND is_backup", pid);
-                }
+                if (primary) db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
                 return db.one("INSERT INTO payout_methods (partner_id, type, account_holder_name, account_number_enc, account_last4, ifsc, " +
                                 "bank_name, branch, account_type, is_primary) VALUES (?, 'bank_account', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " + METHOD_COLS,
                         pid, b.accountHolderName().trim(), crypto.encrypt(b.accountNumber()), b.accountNumber().substring(b.accountNumber().length() - 4),
@@ -80,16 +74,13 @@ public class MoneyService {
                 if (vpa == null || !vpa.matches("^[\\w.-]{2,256}@[a-z]{2,64}$")) {
                     throw ApiException.badRequest("INVALID_UPI", "Enter a valid UPI ID");
                 }
-                // Same defaults as the Node API: primary unless explicitly
-                // false, and the bank is not kept as backup unless requested.
-                boolean primary = b.makePrimary() == null || b.makePrimary();
-                boolean keepBank = Boolean.TRUE.equals(b.keepBankAsBackup());
+                boolean primary = Boolean.TRUE.equals(b.makePrimary());
+                boolean keepBank = b.keepBankAsBackup() == null || b.keepBankAsBackup();
                 if (primary) {
                     db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
-                    // Always write the requested state so unchecking "keep bank
-                    // as backup" (or omitting it) clears an earlier backup flag.
-                    db.update("UPDATE payout_methods SET is_backup = ? WHERE partner_id = ? AND type = 'bank_account' AND deleted_at IS NULL",
-                            keepBank, pid);
+                    if (keepBank) {
+                        db.update("UPDATE payout_methods SET is_backup = true WHERE partner_id = ? AND type = 'bank_account' AND deleted_at IS NULL", pid);
+                    }
                 }
                 return db.one("INSERT INTO payout_methods (partner_id, type, upi_vpa, is_primary) VALUES (?, 'upi', ?, ?) RETURNING " + METHOD_COLS,
                         pid, vpa, primary);
@@ -104,8 +95,7 @@ public class MoneyService {
                     id, current.partnerId());
             if (m == null) throw ApiException.notFound("Payout method");
             db.update("UPDATE payout_methods SET is_primary = false WHERE partner_id = ? AND is_primary", current.partnerId());
-            // A primary method is never a backup, regardless of its earlier flag.
-            return db.one("UPDATE payout_methods SET is_primary = true, is_backup = false WHERE id = ? RETURNING " + METHOD_COLS, id);
+            return db.one("UPDATE payout_methods SET is_primary = true WHERE id = ? RETURNING " + METHOD_COLS, id);
         });
     }
 

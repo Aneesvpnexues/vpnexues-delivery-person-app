@@ -20,6 +20,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic>? _s;
   bool _loading = true;
+  final Set<String> _savingKeys = {};
 
   @override
   void initState() {
@@ -48,34 +49,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _b(String key) => asBool(_s?[key]);
 
   Future<void> _update(String key, dynamic value) async {
-    final prev = _s;
+    if (!_savingKeys.add(key)) return;
+    final previous = _s?[key];
+    final session = widget.state.sessionRevision;
     setState(() => _s = {...?_s, key: value});
     try {
-      await widget.state.api.patch('/v1/me/settings', body: {key: value});
+      await widget.state.saveSettings({key: value});
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _s = prev);
+      if (!mounted || session != widget.state.sessionRevision) return;
+      setState(() => _s = {...?_s, key: previous});
       showToast(
         context,
         e is ApiException ? e.message : 'Could not save that setting',
       );
+    } finally {
+      _savingKeys.remove(key);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final hub = me['hub'] is Map
-        ? asString((me['hub'] as Map)['name'], 'No hub')
-        : 'No hub';
+    final city = asString(nestedMap(me['city'])['name']);
+    final hub = asString(nestedMap(me['hub'])['name'], 'No hub');
     final km = asInt(me['deliveryRadiusKm'], 5);
     final navApp = asString(_s?['navigationApp'], 'google_maps');
     final lang = asString(me['language'], 'en');
 
-    Widget toggle(String key) => ToggleSwitch(
+    Widget toggle(String key, String label) => ToggleSwitch(
       on: _b(key),
       onColor: C.green,
+      semanticLabel: label,
       onChanged: (v) => _update(key, v),
     );
 
@@ -110,7 +114,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: LucideIcons.zap,
             title: 'Auto-accept nearby orders',
             sub: 'Within 2 km of your location',
-            right: toggle('autoAcceptNearby'),
+            right: toggle('autoAcceptNearby', 'Auto-accept nearby orders'),
           ),
           _row(
             1,
@@ -141,6 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             right: ToggleSwitch(
               on: navApp != 'in_app',
               onColor: C.green,
+              semanticLabel: 'Use Google Maps navigation',
               onChanged: (v) =>
                   _update('navigationApp', v ? 'google_maps' : 'in_app'),
             ),
@@ -173,7 +178,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: LucideIcons.volume1,
             title: 'New order sound',
             sub: 'Plays even on silent',
-            right: toggle('newOrderSound'),
+            right: toggle('newOrderSound', 'New order sound'),
           ),
           _row(
             1,
@@ -181,7 +186,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             h: 56.3,
             icon: LucideIcons.wallet,
             title: 'Payout & bonus alerts',
-            right: toggle('payoutAlerts'),
+            right: toggle('payoutAlerts', 'Payout and bonus alerts'),
           ),
           _row(
             2,
@@ -189,7 +194,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             h: 56.3,
             icon: LucideIcons.star,
             title: 'Offers & campaigns',
-            right: toggle('offersCampaigns'),
+            right: toggle('offersCampaigns', 'Offers and campaigns'),
           ),
 
           const DTxt(
@@ -250,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             h: 56,
             icon: LucideIcons.moon,
             title: 'Dark mode for night shifts',
-            right: toggle('darkModeAtNight'),
+            right: toggle('darkModeAtNight', 'Dark mode for night shifts'),
           ),
           _row(
             2,
@@ -259,11 +264,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: LucideIcons.activity,
             title: 'Data saver',
             sub: 'Lighter maps on 3G / weak signal',
-            right: toggle('dataSaver'),
+            right: toggle('dataSaver', 'Data saver'),
           ),
 
           const DTxt(
-            'SECURE SIGN IN',
+            'SECURITY',
             x: 20,
             y: 728,
             s: 11,
@@ -276,7 +281,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             x: 20,
             y: 754,
             w: 372,
-            h: 100,
+            h: 126,
             r: 24,
             bg: Colors.white,
             border: Border.all(color: C.line),
@@ -285,7 +290,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _row(
             0,
             base: 754,
-            h: 100,
+            h: 63,
+            icon: LucideIcons.shield,
+            title: 'Fingerprint unlock',
+            right: toggle('fingerprintUnlock', 'Fingerprint unlock'),
+          ),
+          _row(
+            1,
+            base: 754,
+            h: 63,
             icon: LucideIcons.shieldCheck,
             title: 'Phone verification',
             sub: 'Your partner account uses a verified mobile number',
@@ -393,84 +406,160 @@ class _LanguageScreenState extends State<LanguageScreen> {
 
   String _sel = 'en';
   bool _voice = true;
+  bool _voiceTouched = false;
+  bool _voiceReady = false;
+  bool _voiceLoadFailed = false;
+  int _voiceLoadGeneration = 0;
+  late int _session;
+  bool _waitingForSession = false;
+  late String _initialLanguage;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionRevision;
+    widget.state.addListener(_onSessionChanged);
     _sel = widget.state.locale.languageCode;
+    _initialLanguage = _sel;
+    final savedVoice =
+        widget.state.settings['voiceNavigation'] ??
+        widget.state.settings['voice_navigation'];
+    if (savedVoice is bool) {
+      _voice = savedVoice;
+    }
     _load();
   }
 
+  void _onSessionChanged() {
+    if (!mounted) return;
+    if (_session == widget.state.sessionRevision) {
+      if (_waitingForSession && widget.state.loggedIn) {
+        _waitingForSession = false;
+        _load();
+      }
+      return;
+    }
+    _session = widget.state.sessionRevision;
+    _voiceLoadGeneration++;
+    _waitingForSession = !widget.state.loggedIn;
+    setState(() {
+      _voiceReady = false;
+      _voiceLoadFailed = true;
+      _voiceTouched = false;
+      _busy = false;
+      _sel = widget.state.locale.languageCode;
+      _initialLanguage = _sel;
+    });
+    if (widget.state.loggedIn) _load();
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    if (_waitingForSession) return;
+    final generation = ++_voiceLoadGeneration;
+    final session = widget.state.sessionRevision;
+    final revision = widget.state.settingsRevision;
+    if (mounted) setState(() { _voiceReady = false; _voiceLoadFailed = false; });
     try {
       final res = await widget.state.api.get('/v1/me/settings');
-      if (!mounted) return;
+      if (!mounted || generation != _voiceLoadGeneration ||
+          session != widget.state.sessionRevision) {
+        return;
+      }
+      // Another settings write completed while this read was in flight.
+      // Fetch again instead of leaving the switch at its cached default.
+      if (revision != widget.state.settingsRevision) {
+        _load();
+        return;
+      }
       final m = res is Map
           ? Map<String, dynamic>.from(res)
           : <String, dynamic>{};
-      if (m.containsKey('voiceNavigation') && m['voiceNavigation'] is bool) {
-        setState(() => _voice = m['voiceNavigation'] as bool);
+      final key = m.containsKey('voiceNavigation')
+          ? 'voiceNavigation'
+          : m.containsKey('voice_navigation')
+          ? 'voice_navigation'
+          : null;
+      if (key == null || m[key] is! bool) {
+        throw const FormatException('Voice setting missing from response');
       }
-    } catch (_) {}
+      if (!_voiceTouched && !_busy) {
+        setState(() {
+          _voice = asBool(m[key]);
+          _voiceReady = true;
+        });
+        if (widget.state.settings['voiceNavigation'] != _voice) {
+          await widget.state.updateLocalSettings({'voiceNavigation': _voice});
+        }
+      }
+    } catch (_) {
+      if (mounted && generation == _voiceLoadGeneration &&
+          session == widget.state.sessionRevision) {
+        setState(() { _voiceReady = false; _voiceLoadFailed = true; });
+      }
+    }
   }
 
   Future<void> _apply() async {
+    if (_busy || !_voiceReady || _session != widget.state.sessionRevision) return;
+    final state = widget.state;
+    final session = state.sessionRevision;
+    final language = _sel;
+    final voice = _voice;
     setState(() => _busy = true);
-    var languageSaved = false;
-    var voiceSaved = false;
-    String? languageError;
-    String? voiceError;
     try {
-      // Save each preference independently so a failure in one does not hide
-      // or undo a change that already succeeded.
-      try {
-        await widget.state.saveProfile({'language': _sel});
-        languageSaved = true;
-      } catch (e) {
-        languageError =
-            e is ApiException ? e.message : 'Could not save the language';
+      final failures = <String>[];
+      Future<void> saveLanguage() async {
+        try {
+          await state.saveLanguage(language);
+          if (session != state.sessionRevision) return;
+          _initialLanguage = language;
+        } catch (_) {
+          failures.add('Language');
+        }
       }
-      try {
-        await widget.state.saveSettings({'voiceNavigation': _voice});
-        voiceSaved = true;
-      } catch (e) {
-        voiceError = e is ApiException
-            ? e.message
-            : 'Could not save the voice setting';
+      Future<void> saveVoice() async {
+        try {
+          await state.saveSettings({'voiceNavigation': voice});
+          if (session != state.sessionRevision) return;
+          _voiceTouched = false;
+        } on ApiException catch (e) {
+          failures.add(e.code == 'SETTINGS_NOT_CONFIRMED'
+              ? 'Voice navigation could not be confirmed'
+              : 'Voice navigation could not be saved');
+        } catch (_) {
+          failures.add('Voice navigation could not be saved');
+        }
       }
-      if (languageSaved) {
-        // saveProfile already refreshes /v1/me; apply the new language locally.
-        widget.state.applyLocalLanguage(_sel);
-      }
+      await Future.wait([
+        if (language != _initialLanguage) saveLanguage(),
+        if (_voiceTouched) saveVoice(),
+      ]);
+      if (session != state.sessionRevision) return;
       if (!mounted) return;
-      if (languageSaved && voiceSaved) {
-        showToast(context, 'Language set to ${langLabel(_sel)}');
-        Navigator.of(context).maybePop();
-      } else if (languageSaved) {
-        // Partial success: keep the screen open so the user can retry the
-        // voice setting, and describe exactly what was saved.
+      if (failures.isNotEmpty) {
+        final messages = failures.map((f) =>
+            f == 'Language' ? 'Language could not be saved' : f);
+        showToast(context, '${messages.join('. ')}. Please retry.');
+        return;
+      }
+      showToast(context, 'Language set to ${langLabel(_sel)}');
+      Navigator.of(context).maybePop();
+    } catch (e) {
+      if (mounted) {
         showToast(
           context,
-          'Language saved, but the voice setting could not be saved'
-          '${voiceError == null ? '.' : ': $voiceError'}',
-        );
-      } else if (voiceSaved) {
-        showToast(
-          context,
-          'Voice setting saved, but the language could not be changed'
-          '${languageError == null ? '.' : ': $languageError'}',
-        );
-      } else {
-        showToast(
-          context,
-          languageError ??
-              voiceError ??
-              'Could not save your language settings',
+          e is ApiException ? e.message : 'Could not change the language',
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && session == state.sessionRevision) setState(() => _busy = false);
     }
   }
 
@@ -595,18 +684,31 @@ class _LanguageScreenState extends State<LanguageScreen> {
             wt: FontWeight.w700,
             lh: 20,
           ),
-          const DTxt('Turn-by-turn directions', x: 36, y: 698, s: 12, lh: 16.8),
-          ToggleSwitch(
-            x: 325,
-            y: 681,
-            on: _voice,
-            onColor: C.green,
-            onChanged: (v) => setState(() => _voice = v),
-          ),
+          DTxt(_voiceLoadFailed ? 'Could not load saved setting' : 'Turn-by-turn directions',
+              x: 36, y: 698, w: 245, s: 12, lh: 16.8),
+          if (_voiceReady)
+            ToggleSwitch(
+              x: 325,
+              y: 681,
+              on: _voice,
+              onColor: C.green,
+              semanticLabel: 'Voice navigation in same language',
+              onChanged: (_) {
+                if (_busy) return;
+                setState(() { _voice = !_voice; _voiceTouched = true; });
+              },
+            )
+          else if (_voiceLoadFailed)
+            Positioned(
+              left: 285, top: 675, width: 96, height: 40,
+              child: TextButton(onPressed: _load, child: const Text('Retry')),
+            )
+          else
+            const DTxt('Loading…', x: 300, y: 687, s: 12, c: C.muted),
           Btn(
             y: 839,
             label: _busy ? 'SAVING…' : 'APPLY',
-            onTap: _busy ? null : _apply,
+            onTap: _busy || !_voiceReady ? null : _apply,
           ),
         ],
       ),

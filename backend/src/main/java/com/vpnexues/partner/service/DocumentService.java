@@ -48,7 +48,15 @@ public class DocumentService {
                         "(valid_until IS NOT NULL AND valid_until < current_date + 30) AS expiring_soon " +
                         "FROM partner_documents WHERE partner_id = ? ORDER BY type", pid);
         for (Map<String, Object> d : docs) {
-            enrich(d);
+            Object fileUrl = d.get("fileUrl");
+            if ((fileUrl == null || String.valueOf(fileUrl).isBlank())) {
+                String key = firstKey(d.get("s3Keys"));
+                if (key != null) {
+                    d.put("fileUrl", storage.fileUrl(key));
+                }
+            }
+            // Do not expose internal storage keys to the client.
+            d.remove("s3Keys");
         }
         long verified = docs.stream().filter(d -> "verified".equals(String.valueOf(d.get("status")))).count();
         Set<String> present = docs.stream().map(d -> String.valueOf(d.get("type"))).collect(Collectors.toSet());
@@ -59,70 +67,6 @@ public class DocumentService {
                 "requiredCount", REQUIRED_DOCS.size(),
                 "missing", missing,
                 "requiredDocuments", REQUIRED_DOCS);
-    }
-
-    /** Resolve a single document, only if it belongs to the signed-in partner. */
-    public Map<String, Object> get(String id) {
-        String docId = requireDocId(id);
-        Map<String, Object> d = db.one(
-                "SELECT id, type, status, number_masked, source, file_url, s3_keys, valid_until, rejection_reason, submitted_at, reviewed_at, created_at, updated_at, " +
-                        "(valid_until IS NOT NULL AND valid_until < current_date + 30) AS expiring_soon " +
-                        "FROM partner_documents WHERE id = CAST(? AS uuid) AND partner_id = ?",
-                docId, current.partnerId());
-        if (d == null) throw ApiException.notFound("Document");
-        enrich(d);
-        return d;
-    }
-
-    /**
-     * Delete one of the signed-in partner's documents so it can be re-uploaded.
-     * Document review events cascade via the foreign key; other partners'
-     * documents are indistinguishable from missing ones (404).
-     */
-    public Map<String, Object> delete(String idOrType) {
-        String pid = current.partnerId();
-        boolean isType = idOrType != null && DOC_TYPES.contains(idOrType.trim());
-        String docId = isType ? null : requireDocId(idOrType);
-        return db.inTx(() -> {
-            Map<String, Object> row = isType
-                    ? db.one(
-                            "SELECT id FROM partner_documents WHERE partner_id = ? AND type = ?::document_type FOR UPDATE",
-                            pid, idOrType.trim())
-                    : db.one(
-                            "SELECT id FROM partner_documents WHERE id = CAST(? AS uuid) AND partner_id = ? FOR UPDATE",
-                            docId, pid);
-            if (row == null) {
-                if (isType) return Json.map("ok", true);
-                throw ApiException.notFound("Document");
-            }
-            db.update("DELETE FROM partner_documents WHERE id = CAST(? AS uuid) AND partner_id = ?",
-                    String.valueOf(row.get("id")), pid);
-            db.update("UPDATE partners SET kyc_status = 'not_started' WHERE id = ? AND kyc_status = 'in_review' " +
-                    "AND NOT EXISTS (SELECT 1 FROM partner_documents WHERE partner_id = ? AND status IN ('in_review','verified'))",
-                    pid, pid);
-            return Json.map("ok", true);
-        });
-    }
-
-    private static String requireDocId(String id) {
-        if (id == null) throw ApiException.notFound("Document");
-        try {
-            return UUID.fromString(id.trim()).toString();
-        } catch (IllegalArgumentException e) {
-            throw ApiException.notFound("Document");
-        }
-    }
-
-    private void enrich(Map<String, Object> d) {
-        Object fileUrl = d.get("fileUrl");
-        if (fileUrl == null || String.valueOf(fileUrl).isBlank()) {
-            String key = firstKey(d.get("s3Keys"));
-            if (key != null && storage != null) {
-                d.put("fileUrl", storage.fileUrl(key));
-            }
-        }
-        // Do not expose internal storage keys to the client.
-        d.remove("s3Keys");
     }
 
     public Map<String, Object> uploadUrl(String type, Dtos.UploadUrlBody b) {

@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' hide Text;
-import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/location_service.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../core/delivery_order_listener.dart';
@@ -21,18 +21,10 @@ import 'bank_payout_screen.dart';
 import '../i18n/tr_text.dart';
 
 class HomeTab extends StatefulWidget {
-  const HomeTab({
-    super.key,
-    required this.state,
-    required this.onOpenTab,
-    this.active = true,
-  });
+  const HomeTab({super.key, required this.state, required this.onOpenTab});
 
   final AppState state;
   final ValueChanged<int> onOpenTab;
-
-  /// Whether this tab is currently visible. Polling pauses while hidden.
-  final bool active;
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -42,21 +34,19 @@ class _HomeTabState extends State<HomeTab> {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
   bool _loadingInFlight = false;
-  bool _loadFailed = false;
-  bool _togglingOnline = false;
+  int _lastHomeTabIndex = 0;
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
   @override
   void initState() {
     super.initState();
+    _lastHomeTabIndex = widget.state.homeTabIndex;
     widget.state.addListener(_onAppStateChanged);
     _load();
-    // Keep the bell badge, active orders, and today's earnings fresh, but
-    // only while this tab is actually visible.
+    // Keep the bell badge, active orders, and today's earnings fresh.
     _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (!widget.active) return;
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      if (widget.state.loggedIn) {
         widget.state.refreshUnread();
         _load();
       }
@@ -70,7 +60,14 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   void _onAppStateChanged() {
-    if (mounted && widget.active) setState(() {});
+    if (!mounted) return;
+    // Refresh the dashboard as soon as the user comes back to the Home tab,
+    // so a newly accepted order is reflected without waiting for the poll.
+    final tabIndex = widget.state.homeTabIndex;
+    final returnedHome = tabIndex == 0 && _lastHomeTabIndex != 0;
+    _lastHomeTabIndex = tabIndex;
+    setState(() {});
+    if (returnedHome) _load();
   }
 
   @override
@@ -79,10 +76,6 @@ class _HomeTabState extends State<HomeTab> {
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_onAppStateChanged);
       widget.state.addListener(_onAppStateChanged);
-    }
-    if (!oldWidget.active && widget.active) {
-      widget.state.refreshUnread();
-      _load();
     }
   }
 
@@ -98,18 +91,14 @@ class _HomeTabState extends State<HomeTab> {
     if (_loadingInFlight) return;
     _loadingInFlight = true;
     try {
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
-        final results = await Future.wait<dynamic>([
-          widget.state.refreshEarnings(range: 'today'),
-          widget.state.api
-              .get('/v1/orders', query: {'tab': 'active', 'limit': '20'})
-              .catchError((Object _) => null),
-        ]);
-        if (!mounted) return;
-        final ordersRes = results[1];
-        final ok = ordersRes is List;
-        setState(() {
-          if (ok) {
+      if (widget.state.loggedIn) {
+        try {
+          final results = await Future.wait<dynamic>([
+            widget.state.refreshEarnings(range: 'today'),
+            widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
+          ]);
+          final ordersRes = results[1];
+          if (ordersRes is List && mounted) {
             _orders
               ..clear()
               ..addAll(
@@ -118,32 +107,18 @@ class _HomeTabState extends State<HomeTab> {
                     .map((e) => Map<String, dynamic>.from(e)),
               );
           }
-          // Keep last known orders if offline, but remember that the fetch
-          // failed so an empty list is not presented as a successful
-          // "All caught up" state.
-          _loadFailed = !ok;
-          _loading = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          _loadFailed = false;
-          _loading = false;
-        });
+        } catch (_) {
+          // Keep last known orders/earnings if offline.
+        }
       }
+      if (!mounted) return;
+      setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
     }
   }
 
   Future<void> _openBankPayout() async {
-    if (widget.state.availableBalancePaiseOrNull == null) {
-      if (mounted) {
-        showToast(context, 'Balance is unavailable right now. Try again.');
-      }
-      _load();
-      return;
-    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => BankPayoutScreen(
@@ -156,17 +131,14 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _toggleOnline(bool value) async {
-    // Shared guard: ignore taps while a status change is already pending.
-    if (_togglingOnline || widget.state.onlinePending) return;
-    setState(() => _togglingOnline = true);
     try {
-      if (value) {
+      if (value && !widget.state.api.isLocalSession) {
         final ok = await _ensureLocationReady();
         if (!ok) return;
       }
-      final confirmed = await widget.state.toggleOnline(value);
+      await widget.state.toggleOnline(value);
       if (!mounted) return;
-      if (!confirmed) {
+      if (value == false) {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
       } else {
         // Coming online must immediately pull any orders already waiting.
@@ -177,59 +149,69 @@ class _HomeTabState extends State<HomeTab> {
         showToast(context,
             e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
       }
-    } finally {
-      if (mounted) setState(() => _togglingOnline = false);
     }
   }
 
-  Future<bool> _ensureLocationReady() async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      if (!mounted) return false;
-      final goSettings = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Enable location'),
-          content: const Text('Location is turned off. Turn on location to go online.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
-            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
-          ],
-        ),
-      );
-      if (goSettings == true) {
-        await Geolocator.openLocationSettings();
-      }
-      return false;
-    }
+  bool _hasBackendLocation() {
+    final partner = widget.state.partner;
+    if (partner == null) return false;
+    final city = nestedMap(partner['city']);
+    final hub = nestedMap(partner['hub']);
+    return asString(city['name']).trim().isNotEmpty ||
+        asString(hub['name']).trim().isNotEmpty ||
+        asString(hub['id']).trim().isNotEmpty;
+  }
 
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-    if (permission == LocationPermission.denied) {
-      if (mounted) showToast(context, 'Location permission is required to go online.');
-      return false;
-    }
-    if (permission == LocationPermission.deniedForever) {
+  Future<bool> _ensureLocationReady() async {
+    try {
+      await LocationService.detect(reverseGeocode: false);
+      return true;
+    } on LocationException catch (e) {
       if (!mounted) return false;
-      final openApp = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Location permission needed'),
-          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
-          ],
-        ),
-      );
-      if (openApp == true) {
-        await Geolocator.openAppSettings();
+      // GPS is optional: keep using the city/hub saved on the backend.
+      if (_hasBackendLocation()) {
+        showToast(context, 'Using your saved delivery location.');
+        return true;
       }
+      if (e.permissionDenied) {
+        final openApp = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Location permission needed'),
+            content: Text('${e.message} You can also pick your city in My Zone.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('My Zone'),
+              ),
+            ],
+          ),
+        );
+        if (openApp == true && mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)),
+          );
+        }
+        return false;
+      }
+      showToast(context, e.message);
+      return false;
+    } catch (_) {
+      if (!mounted) return false;
+      if (_hasBackendLocation()) {
+        showToast(context, 'Using your saved delivery location.');
+        return true;
+      }
+      showToast(
+        context,
+        'Could not detect your location. Allow location access or pick your city in My Zone.',
+      );
       return false;
     }
-    return true;
   }
 
   String _greeting(AppLocalizations l) {
@@ -271,10 +253,85 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _openOrder(Map<String, dynamic> order) async {
+    final id = asString(order['id']);
+    Map<String, dynamic>? demo;
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == id) {
+        demo = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(order['id'])),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: id,
+        demoOrder: demo,
+      ),
     ));
     await _load();
+  }
+
+  /// Active orders for the dashboard banner: trial/demo orders first (they
+  /// update locally on every action), then server orders. Orders already on
+  /// the road are shown before newly assigned ones.
+  List<Map<String, dynamic>> _bannerOrders() {
+    final merged = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final order in [...widget.state.demoOrders, ..._orders]) {
+      final status = asString(order['status']).toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') continue;
+      final id = asString(order['id']);
+      if (id.isNotEmpty && !seen.add(id)) continue;
+      merged.add(Map<String, dynamic>.from(order));
+    }
+    int rank(Map<String, dynamic> order) {
+      switch (asString(order['status']).toLowerCase()) {
+        case 'arrived':
+          return 5;
+        case 'picked_up':
+          return 4;
+        case 'at_pickup':
+          return 3;
+        case 'accepted':
+          return 2;
+        case 'assigned':
+          return 1;
+        default:
+          return 0;
+      }
+    }
+
+    final indexed = merged.asMap().entries.toList()
+      ..sort((a, b) {
+        final byRank = rank(b.value).compareTo(rank(a.value));
+        return byRank != 0 ? byRank : a.key.compareTo(b.key);
+      });
+    return indexed.map((entry) => entry.value).toList();
+  }
+
+  /// Hub name for the banner, with safe fallbacks for orders whose list row
+  /// does not include the hub details.
+  String _bannerHubName(Map<String, dynamic> order) {
+    final hubName = asString(order['hubName']).trim();
+    if (hubName.isNotEmpty) return hubName;
+    final pickup = order['pickup'];
+    if (pickup is Map) {
+      final pickupName = asString(pickup['name']).trim();
+      if (pickupName.isNotEmpty) return pickupName;
+    }
+    final partnerHub = nestedMap(widget.state.partner?['hub']);
+    final partnerHubName = asString(partnerHub['name']).trim();
+    if (partnerHubName.isNotEmpty) return partnerHubName;
+    return 'Pickup hub';
+  }
+
+  /// Number of crates for the banner, using the crate list when the summary
+  /// count is missing (for example on trial orders or order details).
+  int _bannerCrateCount(Map<String, dynamic> order) {
+    final crates = mapList(order['crates']).length;
+    final raw = order['crateCount'];
+    final count = raw == null ? 0 : asInt(raw);
+    return count > 0 ? count : crates;
   }
 
   @override
@@ -282,19 +339,16 @@ class _HomeTabState extends State<HomeTab> {
     final l = AppLocalizations.of(context);
     final state = widget.state;
     final partner = state.partner ?? {};
-    final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};
+    final hub = nestedMap(partner['hub']);
     final online = state.online;
-    final next = _orders.isNotEmpty ? _orders.first : null;
-    final queued = _orders.length - 1;
+    final bannerOrders = _bannerOrders();
+    final next = bannerOrders.isNotEmpty ? bannerOrders.first : null;
+    final queued = bannerOrders.length - 1;
+    final hubName = next == null ? '' : _bannerHubName(next);
+    final crateCount = next == null ? 0 : _bannerCrateCount(next);
     final net = state.todayEarningsPaise;
     final available = state.availableBalancePaise;
     final deliveries = state.todayDeliveries;
-    // Missing earnings data must not be rendered as a confirmed ₹0.
-    final hasEarnings = state.hasEarningsFor('today');
-    final netText = hasEarnings ? money(net) : '—';
-    final balanceText = state.availableBalancePaiseOrNull == null
-        ? '—'
-        : money(available);
 
     return DesignCanvas(
       bottomNav: BottomNav(
@@ -460,12 +514,7 @@ class _HomeTabState extends State<HomeTab> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                ToggleSwitch(
-                  on: online,
-                  onChanged: (_togglingOnline || state.onlinePending)
-                      ? (_) {}
-                      : _toggleOnline,
-                ),
+                ToggleSwitch(on: online, onChanged: _toggleOnline),
                 const SizedBox(width: 10),
               ],
             ),
@@ -563,66 +612,14 @@ class _HomeTabState extends State<HomeTab> {
                 ],
               ),
             ),
-            Pill(x: 44, y: 500.5, w: 175, label: asString(next['hubName']), bg: const Color(0xFF34825A), fg: Colors.white),
+            Pill(x: 44, y: 500.5, w: 175, label: hubName, bg: const Color(0xFF34825A), fg: Colors.white),
             Pill(
               x: 235.75,
               y: 500.5,
               w: 132,
-              label: l.crates(asInt(next['crateCount'])),
+              label: l.crates(crateCount),
               bg: const Color(0xFF34825A),
               fg: Colors.white,
-            ),
-          ] else if (_loadFailed && !_loading) ...[
-            // Order fetch failed with no cached orders: never present this as
-            // a successful "All caught up" empty state.
-            Pill(
-              x: 106,
-              y: 210,
-              w: 200,
-              label: l.ordersUnavailablePill,
-              bg: const Color(0xFF5B4220),
-              fg: const Color(0xFFFFE08A),
-            ),
-            DTxt(
-              l.ordersUnavailableTitle,
-              x: 43,
-              y: 244,
-              w: 326,
-              s: 22,
-              wt: FontWeight.w700,
-              lh: 28.2,
-              c: Colors.white,
-              align: TextAlign.center,
-            ),
-            DTxt(
-              l.ordersUnavailableBody,
-              x: 53,
-              y: 280,
-              w: 306,
-              s: 13,
-              wt: FontWeight.w500,
-              lh: 19,
-              c: const Color(0xFFCFE3D0),
-              align: TextAlign.center,
-            ),
-            DTxt(
-              l.retry,
-              x: 53,
-              y: 326,
-              w: 306,
-              s: 14,
-              wt: FontWeight.w700,
-              lh: 20,
-              c: const Color(0xFFDFEE91),
-              align: TextAlign.center,
-              onTap: _load,
-            ),
-            Positioned(
-              left: 136,
-              top: 366,
-              width: 140,
-              height: 140,
-              child: const Center(child: Icon(LucideIcons.alertTriangle, size: 50, color: Color(0xFFDFEE91))),
             ),
           ] else ...[
             Pill(
@@ -694,7 +691,7 @@ class _HomeTabState extends State<HomeTab> {
             DTxt(money(asInt(next['earningPaise'])), x: 300, y: 609, w: 75, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(
-              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(asInt(next['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(crateCount)}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
               x: 37,
               y: 668,
               w: 338,
@@ -717,7 +714,7 @@ class _HomeTabState extends State<HomeTab> {
             const Tile(x: 37, y: 609, icon: LucideIcons.wallet),
             DTxt(l.deliveriesToday(deliveries), x: 85, y: 608, s: 15, wt: FontWeight.w700, lh: 21),
             DTxt(l.earningsCreditNote, x: 85, y: 629, s: 12, lh: 16.8, c: C.muted),
-            DTxt(netText, x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
+            DTxt(money(net), x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(l.viewEarnings, x: 37, y: 668, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.green, onTap: () => widget.onOpenTab(2)),
           ],
@@ -738,7 +735,7 @@ class _HomeTabState extends State<HomeTab> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    l.todayEarned(netText),
+                    l.todayEarned(money(net)),
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -748,7 +745,7 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                   ),
                   Text(
-                    l.availableToWithdraw(balanceText),
+                    l.availableToWithdraw(money(available)),
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 11,

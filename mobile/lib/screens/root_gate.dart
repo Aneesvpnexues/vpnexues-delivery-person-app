@@ -22,41 +22,19 @@ class RootGate extends StatefulWidget {
 }
 
 class _RootGateState extends State<RootGate> {
-  late bool _loggedIn;
+  late bool _wasLoggedIn;
 
   @override
   void initState() {
     super.initState();
-    _loggedIn = widget.state.loggedIn;
-    widget.state.addListener(_onStateChanged);
+    _wasLoggedIn = widget.state.loggedIn;
     // Save in the background. Never block the UI.
-    unawaited(
-      widget.state.api.markSplashSeen().catchError((Object error) {
-        debugPrint('Unable to save splash preference: $error');
-      }),
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant RootGate oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_onStateChanged);
-      widget.state.addListener(_onStateChanged);
-      _loggedIn = widget.state.loggedIn;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.state.removeListener(_onStateChanged);
-    super.dispose();
-  }
-
-  void _onStateChanged() {
-    final next = widget.state.loggedIn;
-    if (next != _loggedIn && mounted) {
-      setState(() => _loggedIn = next);
+    if (!widget.state.api.isLocalSession) {
+      unawaited(
+        widget.state.api.markSplashSeen().catchError((Object error) {
+          debugPrint('Unable to save splash preference: $error');
+        }),
+      );
     }
   }
 
@@ -64,12 +42,33 @@ class _RootGateState extends State<RootGate> {
   Widget build(BuildContext context) {
     final state = widget.state;
 
+    // If the session ended while a pushed screen was open, that screen would
+    // otherwise stay visible with the previous account's data. Pop back to the
+    // root once the frame is built.
+    if (_wasLoggedIn && !state.loggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      });
+    }
+    _wasLoggedIn = state.loggedIn;
+
     if (state.loggedIn) {
       return HomeShell(state: state);
     }
 
-    // While restoring a stored session, show the welcome screen immediately
-    // (no blocking spinner) so the entry actions are always available.
+    if (state.api.isLocalSession) {
+      return Scaffold(
+        body: Center(
+          child: FilledButton(
+            onPressed: state.startLocalDemo,
+            child: const Text('Start local demo'),
+          ),
+        ),
+      );
+    }
+
+    // Unauthenticated user sees welcome screen.
     return SplashScreen(state: state);
   }
 }
