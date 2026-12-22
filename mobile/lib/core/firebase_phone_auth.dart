@@ -501,12 +501,6 @@ String firebasePhoneOtpMessage(
             diagnostic.contains('play integrity'))) {
       return 'Google Play could not verify this app installation. For a sideloaded build, test from a Play internal-testing track; also check Google Play services and Firebase reCAPTCHA fallback setup.';
     }
-    if (!web &&
-        (diagnostic.contains('17499') ||
-            diagnostic.contains('error code: 39') ||
-            diagnostic.contains('error code:39'))) {
-      return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
-    }
     switch (error.code) {
       case 'invalid-phone-number':
         return 'Enter a valid mobile number with country code.';
@@ -557,6 +551,12 @@ String firebasePhoneOtpMessage(
       case 'unknown':
         if (!web && diagnostic.contains('17028')) {
           return 'Firebase rejected this Android app for phone verification. Check the registered package, signing fingerprints, and Firebase API key restrictions.';
+        }
+        if (!web &&
+            (diagnostic.contains('17499') ||
+                diagnostic.contains('error code: 39') ||
+                diagnostic.contains('error code:39'))) {
+          return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
         }
         return 'Firebase could not classify the phone-verification failure. Check Play Integrity or reCAPTCHA app verification and retry later.';
       case 'credential-already-in-use':

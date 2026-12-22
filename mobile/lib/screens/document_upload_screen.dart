@@ -304,7 +304,16 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   Future<void> _openPreview() async {
     final bytes = _bytes ?? widget.state.documentPreviews[widget.type];
     if (bytes != null && bytes.isNotEmpty) {
-      await _showPreview(Image.memory(bytes, fit: BoxFit.contain));
+      await _showPreview(
+        Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('Could not preview the selected document.'),
+          ),
+        ),
+      );
       return;
     }
     final url = _resolvedExistingUrl;
@@ -577,6 +586,12 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                                       preview,
                                       width: double.infinity,
                                       fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Padding(
+                                          padding: EdgeInsets.all(16),
+                                          child: Text('Could not preview the selected document.'),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),

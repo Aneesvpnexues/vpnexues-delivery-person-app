@@ -712,28 +712,12 @@ class AppState extends ChangeNotifier {
         offline = true;
         if (api.hasSession && partner == null) {
           cachedPartner = await api.readCachedPartnerProfile();
-          final cached = cachedPartner;
-          if (cached != null && cached.partnerId.isNotEmpty) {
-            partner = <String, dynamic>{
-              'id': cached.partnerId,
-              'fullName': cached.fullName,
-              'partnerCode': ?cached.partnerCode,
-            };
-          }
         }
       }
     } catch (_) {
       offline = true;
       if (api.hasSession && partner == null) {
         cachedPartner = await api.readCachedPartnerProfile();
-        final cached = cachedPartner;
-        if (cached != null && cached.partnerId.isNotEmpty) {
-          partner = <String, dynamic>{
-            'id': cached.partnerId,
-            'fullName': cached.fullName,
-            'partnerCode': ?cached.partnerCode,
-          };
-        }
       }
     } finally {
       booting = false;
@@ -800,78 +784,88 @@ class AppState extends ChangeNotifier {
     final epoch = _sessionEpoch;
     final apiEpoch = api.sessionGeneration;
     final generation = ++_profileGeneration;
-    final res = await api.get('/v1/me');
-    if (epoch != _sessionEpoch ||
-        apiEpoch != api.sessionGeneration ||
-        generation != _profileGeneration) {
-      return;
-    }
-    final profile = Map<String, dynamic>.from(res as Map);
-    final id = profile['id']?.toString();
-    if (id == null || id.isEmpty) {
-      throw ApiException(
-        502,
-        'INVALID_PROFILE',
-        'The server returned an invalid partner profile',
-      );
-    }
-    if (api.partnerId != null && api.partnerId != id) {
-      throw ApiException(
-        401,
-        'SESSION_IDENTITY_MISMATCH',
-        'Sign in again to continue.',
-      );
-    }
-    final confirmedRadius = _confirmedDeliveryRadiusKm;
-    if (confirmedRadius != null) {
-      final serverRadius =
-          profile['deliveryRadiusKm'] ?? profile['delivery_radius_km'];
-      if (serverRadius != null && asInt(serverRadius) == confirmedRadius) {
-        _confirmedDeliveryRadiusKm = null;
-      } else {
-        profile['deliveryRadiusKm'] = confirmedRadius;
+    try {
+      final res = await api.get('/v1/me');
+      if (epoch != _sessionEpoch ||
+          apiEpoch != api.sessionGeneration ||
+          generation != _profileGeneration) {
+        return;
       }
+      final profile = Map<String, dynamic>.from(res as Map);
+      final id = profile['id']?.toString();
+      if (id == null || id.isEmpty) {
+        throw ApiException(
+          502,
+          'INVALID_PROFILE',
+          'The server returned an invalid partner profile',
+        );
+      }
+      if (api.partnerId != null && api.partnerId != id) {
+        throw ApiException(
+          401,
+          'SESSION_IDENTITY_MISMATCH',
+          'Sign in again to continue.',
+        );
+      }
+      final confirmedRadius = _confirmedDeliveryRadiusKm;
+      if (confirmedRadius != null) {
+        final serverRadius =
+            profile['deliveryRadiusKm'] ?? profile['delivery_radius_km'];
+        if (serverRadius != null && asInt(serverRadius) == confirmedRadius) {
+          _confirmedDeliveryRadiusKm = null;
+        } else {
+          profile['deliveryRadiusKm'] = confirmedRadius;
+        }
+      }
+      // Drop all user-scoped state before applying another identity. This keeps
+      // settings and notification counts from a previous account out of view.
+      if (partnerId != id) {
+        settings = {};
+        unread = 0;
+      }
+      partner = profile;
+      // Persisting the validated identity binds the secure token to this
+      // partner. Tests that exercise loadMe with an access token only do not
+      // rewrite the vault, but the in-memory identity checks still apply.
+      if ((api.accessToken ?? '').isNotEmpty &&
+          (api.refreshToken ?? '').isNotEmpty) {
+        await api.saveValidatedPartnerProfile(profile);
+      }
+      await api.saveLocalPartner(profile);
+      if (epoch != _sessionEpoch ||
+          apiEpoch != api.sessionGeneration ||
+          generation != _profileGeneration) {
+        return;
+      }
+      cachedPartner = CachedPartnerProfile(
+        partnerId: id,
+        fullName: asString(profile['fullName'], 'Partner'),
+        partnerCode: profile['partnerCode']?.toString(),
+      );
+      final serverLanguage = asString(profile['language']);
+      if (const {'en', 'ta', 'hi', 'ml', 'te', 'kn'}.contains(serverLanguage) &&
+          settings['appLanguage'] != serverLanguage) {
+        settings = {
+          ...settings,
+          'appLanguage': serverLanguage,
+          'language': serverLanguage,
+        };
+        _settingsRevision++;
+        unawaited(_cacheSettings());
+      }
+      _notify();
+      // Persist secondary data in parallel to reduce latency.
+      await Future.wait([_loadSettings(), refreshUnread()]);
+      _notify();
+    } on ApiException catch (e) {
+      if (epoch != _sessionEpoch ||
+          apiEpoch != api.sessionGeneration ||
+          generation != _profileGeneration ||
+          e.code == 'SESSION_CHANGED') {
+        return;
+      }
+      rethrow;
     }
-    // Drop all user-scoped state before applying another identity. This keeps
-    // settings and notification counts from a previous account out of view.
-    if (partnerId != id) {
-      settings = {};
-      unread = 0;
-    }
-    partner = profile;
-    // Persisting the validated identity binds the secure token to this
-    // partner. Tests that exercise loadMe with an access token only do not
-    // rewrite the vault, but the in-memory identity checks still apply.
-    if ((api.accessToken ?? '').isNotEmpty &&
-        (api.refreshToken ?? '').isNotEmpty) {
-      await api.saveValidatedPartnerProfile(profile);
-    }
-    await api.saveLocalPartner(profile);
-    if (epoch != _sessionEpoch ||
-        apiEpoch != api.sessionGeneration ||
-        generation != _profileGeneration) {
-      return;
-    }
-    cachedPartner = CachedPartnerProfile(
-      partnerId: id,
-      fullName: asString(profile['fullName'], 'Partner'),
-      partnerCode: profile['partnerCode']?.toString(),
-    );
-    final serverLanguage = asString(profile['language']);
-    if (const {'en', 'ta', 'hi', 'ml', 'te', 'kn'}.contains(serverLanguage) &&
-        settings['appLanguage'] != serverLanguage) {
-      settings = {
-        ...settings,
-        'appLanguage': serverLanguage,
-        'language': serverLanguage,
-      };
-      _settingsRevision++;
-      unawaited(_cacheSettings());
-    }
-    _notify();
-    // Persist secondary data in parallel to reduce latency.
-    await Future.wait([_loadSettings(), refreshUnread()]);
-    _notify();
   }
 
   Future<void> _loadSettings() async {
@@ -1033,8 +1027,16 @@ class AppState extends ChangeNotifier {
     required String idToken,
     required String phone,
   }) async {
-    await loginWithFirebaseIdToken(idToken);
-    await api.saveLoginPhone(phone);
+    final res = await api.post(
+      '/v1/auth/login/firebase',
+      body: {'idToken': idToken, 'phone': phone},
+      auth: false,
+    );
+    await api.setTokens(Map<String, dynamic>.from(res as Map));
+    _clearSessionState();
+    offline = false;
+    await Future.wait([api.saveLoginPhone(phone), loadMe()]);
+    _notify();
   }
 
   Future<void> firebaseSignup({required String idToken}) async {

@@ -59,7 +59,7 @@ class _RootGateState extends State<RootGate> {
 
     // While restoring a stored session, avoid flashing the login screen.
     if (state.booting) {
-      return SplashScreen(state: state, restoring: true);
+      return SplashScreen(state: state, restoring: state.api.hasSession);
     }
 
     if (state.api.isLocalSession) {
