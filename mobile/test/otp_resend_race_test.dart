@@ -9,7 +9,7 @@ import 'package:vpnexues_partner/state/app_state.dart';
 
 import 'auth/fakes.dart';
 
-class AutoVerifyOnResendService extends PhoneOtpService {
+class AutoVerifyOnResendService extends LegacyPhoneOtpService {
   AutoVerifyOnResendService() : super(auth: null);
 
   int sendCount = 0;
@@ -23,11 +23,12 @@ class AutoVerifyOnResendService extends PhoneOtpService {
     sendCount++;
     // Mirrors Firebase instant verification: the callback fires while the
     // send request is still on the stack.
-    onAutoVerified?.call(const FirebasePhoneOtpResult(
-      idToken: 'firebase-id-token',
-      phoneNumber: '+919876543210',
-      verificationId: 'auto-verification-id',
-    ));
+    onAutoVerified?.call(
+      const FirebasePhoneOtpResult(
+        currentUserAvailable: true,
+        idToken: 'firebase-id-token',
+      ),
+    );
     return const FirebasePhoneSendResult(
       verificationId: 'auto-verification-id',
       resendToken: 7,

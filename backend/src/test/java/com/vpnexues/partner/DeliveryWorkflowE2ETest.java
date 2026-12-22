@@ -145,10 +145,11 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V21|ASSERT|expected=21|actual=").append(applied)
-                    .append('|').append(applied == 21 ? "PASS" : "FAIL")
+            int expectedMigrations = 22; // V1..V22 present in src/main/resources/db/migration
+            REPORT.append("LOCAL_FLYWAY_MIGRATIONS|ASSERT|expected=").append(expectedMigrations).append("|actual=").append(applied)
+                    .append('|').append(applied == expectedMigrations ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 21, "V1-V21 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == expectedMigrations, "All local Flyway migrations applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);

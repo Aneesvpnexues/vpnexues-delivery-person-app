@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
@@ -317,7 +315,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
           url,
           fit: BoxFit.contain,
           headers: {if (token != null) 'Authorization': 'Bearer $token'},
-          errorBuilder: (_, __, ___) => const Padding(
+          errorBuilder: (_, _, _) => const Padding(
             padding: EdgeInsets.all(24),
             child: Text('Could not load the uploaded document.'),
           ),

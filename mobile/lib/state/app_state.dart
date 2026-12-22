@@ -584,14 +584,6 @@ class AppState extends ChangeNotifier {
     _earningsRequests.clear();
   }
 
-  Future<void> _stopOrderListener() async {
-    try {
-      await DeliveryOrderListener.instance.setOnline(false, partnerId: '');
-    } catch (e) {
-      debugPrint('Delivery order listener stop failed: $e');
-    }
-  }
-
   Future<void> _handleAuthBootstrapFailure(
     Object error, {
     required int attempt,
