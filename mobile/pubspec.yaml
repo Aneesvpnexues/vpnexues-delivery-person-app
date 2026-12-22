@@ -88,6 +88,7 @@ flutter:
     - assets/art/
     - assets/fonts/
     - assets/audio/
+    - assets/config/
 
   fonts:
     - family: Inter

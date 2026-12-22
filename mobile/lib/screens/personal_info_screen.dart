@@ -325,7 +325,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             icon: const Icon(LucideIcons.chevronDown, size: 15, color: C.muted),
             style: _valueStyle,
             items: [
-              const DropdownMenuItem(value: '', child: Text('ΓÇö')),
+              const DropdownMenuItem(value: '', child: Text('—')),
               for (final b in {
                 'A+',
                 'A-',
@@ -629,12 +629,12 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                                       const SizedBox(height: 2),
                                       Text(
                                         _contactsLoading
-                                            ? 'Loading contactsΓÇª'
+                                            ? 'Loading contacts…'
                                             : _contactsError
                                             ? 'Could not load contacts'
                                             : _ec == null
                                             ? 'Not added yet'
-                                            : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) ┬╖ ${_mask(asString(_ec!['phone']))}',
+                                            : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -680,7 +680,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              child: Text(_busy ? 'SAVINGΓÇª' : 'SAVE CHANGES'),
+                              child: Text(_busy ? 'SAVING…' : 'SAVE CHANGES'),
                             ),
                           ),
                         ],
@@ -728,6 +728,6 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   static String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) return phone;
-    return '+91 ΓÇóΓÇóΓÇóΓÇóΓÇó ${digits.substring(digits.length - 5)}';
+    return '+91 ••••• ${digits.substring(digits.length - 5)}';
   }
 }
