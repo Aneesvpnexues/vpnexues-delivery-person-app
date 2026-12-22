@@ -1,10 +1,12 @@
-﻿import 'dart:convert';
+﻿import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'token_vault.dart';
+import 'local_demo_client.dart';
 
 class ApiException implements Exception {
   ApiException(this.status, this.code, this.message, [this.details]);
@@ -27,7 +29,13 @@ class ApiClient {
        _vault = vault ?? SecureTokenVault(FlutterSecureKeyValueStore(), prefs),
        _http = httpClient ?? http.Client();
 
+  factory ApiClient.localDemo(SharedPreferences prefs) {
+    if (!kDebugMode) throw StateError('Local demo requires a debug build.');
+    return ApiClient(prefs, httpClient: LocalDemoClient());
+  }
+
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:8080/api`.
+  /// Defaults: `10.0.2.2` (Android emulator → host machine), `localhost` (web/desktop).
   /// Central backend (Spring Boot). App paths are `/v1/...`, so base is host + `/api`.
   /// For local backend use --dart-define=API_BASE_URL=http://10.0.2.2:8080/api (Android emulator).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
@@ -90,7 +98,9 @@ class ApiClient {
   }
 
   /// Effective base URL, runtime override first, then compile-time/default.
-  String get effectiveBaseUrl => _normalizeBaseUrl(_runtimeBaseUrl ?? baseUrl);
+  String get effectiveBaseUrl => isLocalSession
+      ? 'https://local-demo.invalid'
+      : _normalizeBaseUrl(_runtimeBaseUrl ?? baseUrl);
 
   /// Reads the runtime API base URL override saved by Settings.
   String? getBaseUrlOverride() => _prefs.getString(_kApiBaseUrlOverride);
@@ -144,8 +154,11 @@ class ApiClient {
   static const _kLocalSettings = 'vpnexues.localSettings';
   static const _kLocalContacts = 'vpnexues.localContacts';
 
-  /// Development sessions use a local token and do not require the API.
-  bool get isLocalSession => accessToken?.startsWith('dev-') ?? false;
+  /// Local sessions have no credentials and use an in-memory client.
+  bool get isLocalSession => kDebugMode && _http is LocalDemoClient;
+  Map<String, dynamic>? get localDemoPartner => isLocalSession
+      ? Map<String, dynamic>.from((_http as LocalDemoClient).partner)
+      : null;
 
   bool get splashSeen => _prefs.getBool(_kSplashSeen) ?? false;
   Future<void> markSplashSeen() => _prefs.setBool(_kSplashSeen, true);
@@ -172,6 +185,7 @@ class ApiClient {
 
   /// Reads the locally saved partner profile used when the backend is offline.
   Map<String, dynamic>? getLocalPartner() {
+    if (isLocalSession) return localDemoPartner;
     final raw = _prefs.getString(_kLocalPartner);
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -189,17 +203,22 @@ class ApiClient {
 
   /// Saves the partner profile locally for offline development sessions.
   Future<void> saveLocalPartner(Map<String, dynamic> partner) async {
+    if (isLocalSession) return;
     await _prefs.setString(_kLocalPartner, jsonEncode(partner));
   }
 
   /// Removes the local profile when the user logs out.
   Future<void> clearLocalPartner() async {
+    if (isLocalSession) return;
     await _prefs.remove(_kLocalPartner);
   }
 
   /// Last known Settings-screen preferences, kept on the device so toggles
   /// survive navigation and an app restart even when the API is unreachable.
   Map<String, dynamic> getLocalSettings() {
+    if (isLocalSession) {
+      return Map<String, dynamic>.from((_http as LocalDemoClient).settings);
+    }
     final raw = _prefs.getString(_kLocalSettings);
     if (raw == null || raw.isEmpty) return {};
     try {
@@ -210,13 +229,21 @@ class ApiClient {
     }
   }
 
-  Future<void> saveLocalSettings(Map<String, dynamic> settings) =>
-      _prefs.setString(_kLocalSettings, jsonEncode(settings));
+  Future<void> saveLocalSettings(Map<String, dynamic> settings) async {
+    if (isLocalSession) {
+      final local = (_http as LocalDemoClient).settings;
+      final copy = Map<String, dynamic>.from(settings);
+      local..clear()..addAll(copy);
+      return;
+    }
+    await _prefs.setString(_kLocalSettings, jsonEncode(settings));
+  }
 
   Future<void> clearLocalSettings() => _prefs.remove(_kLocalSettings);
 
   /// Emergency contacts saved by an offline/test session.
   List<Map<String, dynamic>> getLocalContacts() {
+    if (isLocalSession) return List<Map<String, dynamic>>.from((_http as LocalDemoClient).contacts);
     final raw = _prefs.getString(_kLocalContacts);
     if (raw == null || raw.isEmpty) return [];
     try {
@@ -231,8 +258,15 @@ class ApiClient {
     }
   }
 
-  Future<void> saveLocalContacts(List<Map<String, dynamic>> contacts) =>
-      _prefs.setString(_kLocalContacts, jsonEncode(contacts));
+  Future<void> saveLocalContacts(List<Map<String, dynamic>> contacts) async {
+    if (isLocalSession) {
+      final local = (_http as LocalDemoClient).contacts;
+      final copy = List<Map<String, dynamic>>.from(contacts);
+      local..clear()..addAll(copy);
+      return;
+    }
+    await _prefs.setString(_kLocalContacts, jsonEncode(contacts));
+  }
 
   Future<int> setTokens(Map<String, dynamic> tokens) async {
     // Login/OTP verification always issues a new refresh token. Requiring it
@@ -428,6 +462,8 @@ class ApiClient {
     }
     final requestEpoch = _sessionEpoch;
     final requestTokenVersion = _tokenVersion;
+    final diagnosticRequest = normalizedDocumentStatusPath(path);
+    final stopwatch = diagnosticRequest ? (Stopwatch()..start()) : null;
     final normalizedPath = path.startsWith('/') ? path : '/$path';
     final base = Uri.parse('$effectiveBaseUrl$normalizedPath');
     final uri = query == null
@@ -445,7 +481,13 @@ class ApiClient {
         final streamed = await _http.send(req);
         return http.Response.fromStream(streamed);
       })().timeout(timeout);
-    } catch (_) {
+    } on TimeoutException catch (e) {
+      _logDocumentRequest(method, normalizedPath, 0, stopwatch,
+          exceptionType: e.runtimeType.toString());
+      throw ApiException(0, 'TIMEOUT', 'The request timed out. Please try again.');
+    } catch (e) {
+      _logDocumentRequest(method, normalizedPath, 0, stopwatch,
+          exceptionType: e.runtimeType.toString());
       throw ApiException(
         0,
         'NETWORK',
@@ -454,13 +496,16 @@ class ApiClient {
     }
 
     if (auth && requestEpoch != _sessionEpoch) throw _sessionChanged();
+    _logDocumentRequest(method, normalizedPath, res.statusCode, stopwatch);
 
-    // 401 is the standard auth challenge. Some deployments (including the
-    // central backend behind /api) return 403 for unauthenticated requests,
-    // which would otherwise strand the app on an expired/foreign token.
-    // Refresh once; a real 403 (e.g. role/permission) will still be returned
-    // after the retried request.
-    final isAuthChallenge = res.statusCode == 401 || res.statusCode == 403;
+    // A 403 can mean permission denied. Refresh only for an explicit
+    // authentication challenge, never for an empty or generic forbidden response.
+    final code = res.statusCode == 403 ? _errorCode(res) : '';
+    final isAuthChallenge = res.statusCode == 401 ||
+        (res.statusCode == 403 &&
+          const {
+            'UNAUTHENTICATED', 'INVALID_SESSION', 'TOKEN_EXPIRED', 'INVALID_TOKEN',
+          }.contains(code));
     if (isAuthChallenge &&
         retry &&
         auth &&
@@ -488,7 +533,65 @@ class ApiClient {
         );
       }
     }
-    return _decode(res);
+    try {
+      final decoded = _decode(res);
+      if (diagnosticRequest) {
+        _logDocumentResponseShape(decoded);
+      }
+      return decoded;
+    } on ApiException catch (e) {
+      _logDocumentRequest(method, normalizedPath, res.statusCode, stopwatch,
+          exceptionType: e.runtimeType.toString());
+      rethrow;
+    }
+  }
+
+  static bool normalizedDocumentStatusPath(String path) =>
+      path.split('?').first == '/v1/documents';
+
+  static void _logDocumentRequest(
+    String method,
+    String path,
+    int status,
+    Stopwatch? stopwatch, {
+    String? exceptionType,
+  }) {
+    if (!kDebugMode || stopwatch == null) return;
+    debugPrint(
+      'Document API $method $path status=$status durationMs=${stopwatch.elapsedMilliseconds}'
+      '${exceptionType == null ? '' : ' exceptionType=$exceptionType'}',
+    );
+  }
+
+  static String _shapeType(Object? value) {
+    if (value == null) return 'null';
+    if (value is List) return 'list';
+    if (value is Map) return 'map';
+    if (value is String) return 'string';
+    if (value is bool) return 'bool';
+    if (value is num) return 'number';
+    return value.runtimeType.toString();
+  }
+
+  static void _logDocumentResponseShape(dynamic value) {
+    if (!kDebugMode) return;
+    if (value is! Map) {
+      debugPrint('Document API response shape=${_shapeType(value)}');
+      return;
+    }
+    const allowed = {'documents', 'missing', 'verifiedCount', 'requiredCount',
+      'type', 'status', 'submittedAt', 'validUntil', 'expiringSoon',
+      'numberMasked', 'rejectionReason', 'id'};
+    String shape(Map map) => map.entries
+        .where((entry) => allowed.contains(entry.key))
+        .map((entry) => '${entry.key}:${_shapeType(entry.value)}')
+        .join(',');
+    final fields = shape(value);
+    final docs = value['documents'];
+    final recordFields = docs is List && docs.isNotEmpty && docs.first is Map
+        ? shape(docs.first as Map)
+        : 'none';
+    debugPrint('Document API response fields={$fields} recordFields={$recordFields}');
   }
 
   /// All refresh paths funnel through here so no two requests rotate the same
@@ -579,6 +682,9 @@ class ApiClient {
           'SERVER',
           'Server error while renewing the session.',
         );
+      }
+      if (res.statusCode == 403 || res.statusCode == 429 || res.statusCode == 404) {
+        throw ApiException(res.statusCode, 'REFRESH_UNAVAILABLE', 'Session renewal is temporarily unavailable.');
       }
       return false;
     } on ApiException {
@@ -752,6 +858,16 @@ class ApiClient {
     return buffer.toString();
   }
 
+  static String _safeErrorMessage(String message) {
+    final internal = RegExp(
+      r'BadSqlGrammarException|SQLException|PSQLException|transaction (?:is )?aborted|\b(?:SELECT|INSERT INTO|UPDATE|DELETE FROM)\s+\w+\s+(?:FROM|SET|WHERE|VALUES)\b|\bat\s+[\w.]+\([^)]*\.java:\d+\)',
+      caseSensitive: false,
+    );
+    return internal.hasMatch(message) || message.length > 300
+        ? 'Request could not be completed. Please try again.'
+        : message;
+  }
+
   dynamic _decode(http.Response res) {
     dynamic data;
     if (res.bodyBytes.isNotEmpty) {
@@ -762,6 +878,14 @@ class ApiClient {
       }
     }
     if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
+    // Server errors may contain SQL, stack traces or infrastructure details.
+    if (res.statusCode >= 500) {
+      throw ApiException(
+        res.statusCode,
+        _errorCode(res),
+        'Service temporarily unavailable. Please try again.',
+      );
+    }
     if (data is Map && data['error'] is Map) {
       final e = data['error'] as Map;
       var message = '${e['message'] ?? 'Something went wrong'}';
@@ -778,7 +902,7 @@ class ApiClient {
       throw ApiException(
         res.statusCode,
         '${e['code'] ?? 'ERROR'}',
-        message,
+        _safeErrorMessage(message),
         details,
       );
     }
@@ -794,7 +918,7 @@ class ApiClient {
               (data['code'] as String).trim().isNotEmpty)
           ? (data['code'] as String).trim()
           : _errorCode(res);
-      throw ApiException(res.statusCode, code, message, data);
+      throw ApiException(res.statusCode, code, _safeErrorMessage(message), data);
     }
     if (data is String && data.trim().isNotEmpty) {
       final trimmed = data.trim();
@@ -802,7 +926,7 @@ class ApiClient {
       final looksLikeHtml =
           trimmed.startsWith('<') || trimmed.contains('<html');
       if (!looksLikeHtml) {
-        throw ApiException(res.statusCode, _errorCode(res), trimmed);
+        throw ApiException(res.statusCode, _errorCode(res), _safeErrorMessage(trimmed));
       }
     }
     throw ApiException(
@@ -854,11 +978,14 @@ class ApiClient {
     }
     late http.Response res;
     try {
+      final backend = Uri.parse(effectiveBaseUrl);
+      final sameOrigin = uploadUri.scheme == backend.scheme &&
+          uploadUri.host == backend.host && uploadUri.port == backend.port;
       res = await _http
           .put(
             uploadUri,
             headers: {
-              if (accessToken != null) 'Authorization': 'Bearer $accessToken',
+              if (sameOrigin && accessToken != null) 'Authorization': 'Bearer $accessToken',
               'Content-Type': contentType,
             },
             body: bytes,

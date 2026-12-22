@@ -81,6 +81,7 @@ public final class Dtos {
     public record SosBody(String kind, Double lat, Double lng, String orderId, String details) {}
 
     public record ContactBody(@NotBlank String name, @NotBlank String relationship, @NotBlank String phone, Boolean isPrimary) {}
+    public record ContactUpdateBody(@NotBlank String name, @NotBlank String relationship, @NotBlank String phone) {}
 
     public record RatingBody(@NotNull Integer stars, String comment, String appVersion) {}
 

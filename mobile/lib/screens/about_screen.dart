@@ -70,6 +70,7 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _loadRating() async {
+    if (!widget.state.loggedIn) return;
     try {
       dynamic res;
       try {
@@ -115,7 +116,9 @@ class _AboutScreenState extends State<AboutScreen> {
             onTap: () {
               if (_links[i].$1 == 'Privacy policy') {
                 Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const PrivacyPolicyScreen(),
+                  ),
                 );
                 return;
               }
@@ -174,42 +177,42 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _submitRating() async {
     if (_submitting) return;
+    final stars = _stars;
     setState(() => _submitting = true);
 
     try {
       Future<dynamic> submit(String path) {
         return widget.state.api.post(
           path,
-          body: {'stars': _stars, 'appVersion': '0.1.0'},
+          body: {'stars': stars, 'appVersion': '0.1.0'},
         );
       }
 
       try {
-        await submit('/v1/app-rating');
+        await submit('/v1/app-ratings');
       } on ApiException catch (e) {
-        // Some deployments expose the same resource under the plural path.
+        // Some deployments expose the same resource under the singular path.
         if (e.status == 403 || e.status == 404) {
-          await submit('/v1/app-ratings');
+          await submit('/v1/app-rating');
         } else {
           rethrow;
         }
       }
 
       if (!mounted) return;
-      setState(() {
-        _rate = false;
-        _submitting = false;
-      });
-      showToast(context, 'Thanks for the $_stars-star rating!');
+      // Confirmation only after the server accepted the submission.
+      setState(() => _rate = false);
+      showToast(context, 'Thanks for the $stars-star rating!');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _submitting = false);
       final message = e is ApiException
           ? (e.status == 403
               ? 'Unable to submit your rating right now. Please try again later.'
               : e.message)
           : 'Could not submit the rating';
       showToast(context, message);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -504,7 +507,9 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: () => setState(() => _stars = n),
+                          onTap: _submitting
+                              ? null
+                              : () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
@@ -531,25 +536,15 @@ class _AboutScreenState extends State<AboutScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            )
-                          : const Text(
-                              'SUBMIT RATING',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
+                      child: Text(
+                        _submitting ? 'SUBMITTING…' : 'SUBMIT RATING',
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -634,11 +629,7 @@ class _AboutScreenState extends State<AboutScreen> {
                   const SizedBox(
                     width: 76,
                     height: 76,
-                    child: Stack(
-                      children: [
-                        Logo(x: 0, y: 0, s: 76),
-                      ],
-                    ),
+                    child: Stack(children: [Logo(x: 0, y: 0, s: 76)]),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -897,7 +888,9 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: () => setState(() => _stars = n),
+                          onTap: _submitting
+                              ? null
+                              : () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
@@ -915,8 +908,8 @@ class _AboutScreenState extends State<AboutScreen> {
                   Btn(
                     w: 324,
                     h: 46,
-                    label: 'SUBMIT RATING',
-                    onTap: _submitRating,
+                    label: _submitting ? 'SUBMITTING…' : 'SUBMIT RATING',
+                    onTap: _submitting ? null : _submitRating,
                   ),
                 ],
               ),

@@ -275,6 +275,38 @@ void main() {
     },
   );
 
+  test('clearing the session during a refresh cannot restore old tokens', () async {
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    final vault = MemoryVault();
+    final client = await buildClient(
+      vault,
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/auth/refresh')) {
+          started.complete();
+          await gate.future;
+          return jsonResponse(200, tokenResponse('access-new', 'refresh-new'));
+        }
+        return jsonResponse(401, {
+          'error': {'code': 'UNAUTHENTICATED', 'message': 'Sign in again'},
+        });
+      }),
+    );
+
+    await client.setTokens(tokenResponse('access-old', 'refresh-old'));
+    final pending = client.get('/v1/me');
+    await started.future;
+
+    // Logout (or session expiry) while the refresh is still in flight.
+    await client.clear();
+    gate.complete();
+
+    await expectLater(pending, throwsA(isA<ApiException>()));
+    expect(client.accessToken, isNull);
+    expect(client.refreshToken, isNull);
+    expect(vault.pair, isNull, reason: 'the old session must not be resurrected');
+  });
+
   test('pending logout is flushed once connectivity returns', () async {
     final seen = <String>[];
     final vault = MemoryVault(pendingRevocation: 'refresh-old');

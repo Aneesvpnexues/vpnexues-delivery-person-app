@@ -74,6 +74,15 @@ class LegacyPhoneOtpService {
     final requestGeneration = ++_requestGeneration;
     _autoSignInStarted = false;
     final completer = Completer<FirebasePhoneSendResult>();
+    String? sentVerificationId;
+
+    void completeIfPending() {
+      if (completer.isCompleted) return;
+      completer.complete(FirebasePhoneSendResult(
+        verificationId: sentVerificationId ?? '',
+        resendToken: resendToken,
+      ));
+    }
 
     if (kIsWeb) {
       try {
@@ -113,6 +122,11 @@ class LegacyPhoneOtpService {
             onAutoVerified?.call(result);
           } catch (_) {
             // Manual code entry remains available.
+          } finally {
+            // Automatic verification can arrive before (or instead of)
+            // codeSent. Complete the send future so the caller never waits
+            // for the 60s timeout after the OTP was already verified.
+            completeIfPending();
           }
         }());
       },
@@ -120,6 +134,7 @@ class LegacyPhoneOtpService {
         if (!completer.isCompleted) completer.completeError(error);
       },
       codeSent: (verificationId, token) {
+        sentVerificationId = verificationId;
         if (!completer.isCompleted) {
           completer.complete(
             FirebasePhoneSendResult(
@@ -130,14 +145,8 @@ class LegacyPhoneOtpService {
         }
       },
       codeAutoRetrievalTimeout: (verificationId) {
-        if (!completer.isCompleted) {
-          completer.complete(
-            FirebasePhoneSendResult(
-              verificationId: verificationId,
-              resendToken: resendToken,
-            ),
-          );
-        }
+        sentVerificationId ??= verificationId;
+        completeIfPending();
       },
     );
 
@@ -401,24 +410,55 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   }
 }
 
-/// Converts 10-digit Indian mobile numbers to Firebase E.164 format while
-/// leaving already-prefixed numbers unchanged.
+/// Normalizes a user-entered phone number to Firebase E.164 format.
+///
+/// The caller supplies the country calling code explicitly; this function
+/// never guesses a country code from a bare national number.
 String normalizeFirebasePhoneNumber(String input) {
-  var raw = input.trim().replaceAll(RegExp(r'[\s\-().]'), '');
-  if (raw.isEmpty) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('Enter a mobile number.');
+  }
+
+  // Reject malformed input instead of silently stripping letters/symbols.
+  final compact = trimmed.replaceAll(RegExp(r'[\s()\-]'), '');
+  final hasPlus = compact.startsWith('+');
+  final hasIntlPrefix = compact.startsWith('00');
+  final body = hasPlus
+      ? compact.substring(1)
+      : hasIntlPrefix
+          ? compact.substring(2)
+          : compact;
+  if (body.isEmpty || !RegExp(r'^\d+$').hasMatch(body)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  if (raw.startsWith('00')) raw = '+${raw.substring(2)}';
-  if (raw.startsWith('+')) {
-    raw = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
-  } else {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    raw = digits.length == 10 ? '+91$digits' : '+$digits';
+
+  // Preserve explicit country code/selection; never guess a country (e.g. +91).
+  if (!hasPlus && !hasIntlPrefix) {
+    throw const FormatException(
+      'Phone number must include the selected country calling code.',
+    );
   }
-  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(raw)) {
+
+  final phone = '+$body';
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  return raw;
+  return phone;
+}
+
+/// Logs a sanitized, development-only diagnostic for Firebase phone auth failures.
+/// Never logs phone numbers, SMS codes, verification IDs, or tokens.
+void debugLogFirebasePhoneAuthError(Object error, {required String stage}) {
+  if (!kDebugMode) return;
+  if (error is FirebaseAuthException) {
+    debugPrint(
+      '[FirebasePhoneAuth] stage=$stage code=${error.code} '
+      'hasMessage=${(error.message ?? '').isNotEmpty}',
+    );
+    return;
+  }
+  debugPrint('[FirebasePhoneAuth] stage=$stage type=${error.runtimeType}');
 }
 
 /// Maps Firebase Auth error codes to safe, user-facing messages.
@@ -440,6 +480,9 @@ String firebasePhoneOtpMessage(
         .replaceFirst('Bad state: ', '')
         .replaceFirst('Invalid argument(s): ', '')
         .trim();
+    // Messages produced by this app's own OTP validation are already
+    // user-facing sentences. Anything else (short internal codes/state
+    // messages) is treated as an unexpected verification failure.
     if (msg.split(RegExp(r'\s+')).length >= 3 &&
         RegExp(r'[A-Za-z]').hasMatch(msg)) {
       return msg;
@@ -522,10 +565,21 @@ String firebasePhoneOtpMessage(
       case 'user-disabled':
         return 'This Firebase account is disabled. Contact support.';
       case 'id-token-unavailable':
-        return 'Firebase verification did not return a usable token. Try again.';
+        return 'Could not obtain a Firebase verification token. Please try again.';
+      case 'internal-error':
+        return 'Phone verification is temporarily unavailable. Please try again in a moment.';
+      default:
+        final message = (error.message ?? '').toLowerCase();
+        if (message.contains('sha') ||
+            message.contains('cert') ||
+            message.contains('app verification')) {
+          final pkg = packageName ?? 'com.vpnexues.vpnexues_partner';
+          final proj = firebaseProjectId ?? 'vpnexues-otp-and-img-s';
+          return 'Firebase app verification failed for this build (SHA/app certificate mismatch). Add the app SHA-1 and SHA-256 for $pkg in Firebase project $proj, then reinstall the app.';
+        }
+        return 'Phone verification failed. Please try again.';
     }
-  return 'Firebase phone verification failed. Please try again.';
-}
+  }
 
 /// Logs only non-sensitive Firebase diagnostic metadata in debug builds.
 /// Never include request data, credentials, tokens, or Firebase's raw message.

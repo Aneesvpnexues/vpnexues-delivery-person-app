@@ -180,7 +180,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('normalizes synthetic phone numbers to E.164', () {
-    expect(normalizeFirebasePhoneNumber('1234567890'), '+911234567890');
+    expect(
+      () => normalizeFirebasePhoneNumber('1234567890'),
+      throwsA(isA<FormatException>()),
+    );
     expect(normalizeFirebasePhoneNumber('+44 7700 900123'), '+447700900123');
     expect(normalizeFirebasePhoneNumber('0091 12345 67890'), '+911234567890');
   });
@@ -361,6 +364,30 @@ void main() {
       ),
       generic,
     );
+  });
+
+  test('maps internal-error to a friendly message without leaking raw details', () {
+    final message = firebasePhoneOtpMessage(
+      FirebaseAuthException(
+        code: 'internal-error',
+        message: 'An internal error has occurred. [ Error code:39 ]',
+      ),
+    );
+    expect(message, 'Phone verification is temporarily unavailable. Please try again in a moment.');
+    expect(message.contains('Error code:39'), isFalse);
+    expect(message.toLowerCase().contains('internal error has occurred'), isFalse);
+  });
+
+  test('does not expose raw Firebase message for unknown auth errors', () {
+    final message = firebasePhoneOtpMessage(
+      FirebaseAuthException(
+        code: 'some-new-error',
+        message: 'Sensitive backend detail [ Error code:39 ]',
+      ),
+    );
+    expect(message, 'Phone verification failed. Please try again.');
+    expect(message.contains('Sensitive backend detail'), isFalse);
+    expect(message.contains('Error code:39'), isFalse);
   });
 
   testWidgets('successful backend exchange opens the protected app', (

@@ -17,7 +17,7 @@ Future<AppState> makeState(Map<String, dynamic> partner) async {
     expect(request.method, 'GET');
     return http.Response(
       request.url.path.endsWith('/v1/documents')
-          ? '{"documents":[],"requiredDocuments":["license","selfie"]}'
+          ? '{"documents":[],"missing":[],"verifiedCount":0,"requiredCount":6}'
           : '[]',
       200,
     );
@@ -59,7 +59,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
       await tester.pumpWidget(MaterialApp(home: DocsScreen(state: state)));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Not added'), findsWidgets);
       expect(tester.takeException(), isNull);
     }

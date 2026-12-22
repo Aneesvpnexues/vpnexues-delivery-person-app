@@ -7,10 +7,12 @@ import 'package:country_code_picker/country_code_picker.dart';
 
 import '../core/api_client.dart';
 import '../core/cities.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
 import 'otp_screen.dart';
+import 'set_password_screen.dart';
 import '../i18n/tr_text.dart';
 
 class SignupScreen extends StatefulWidget {
@@ -259,11 +261,19 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Future<void> _sendOtp() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) setState(() => _submittedOnce = true);
 
     final name = _name.text.trim();
-    var phoneNumber = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    final rawMobile = _mobile.text.trim();
+    final compactMobile = rawMobile.replaceAll(RegExp(r'[\s()\-]'), '');
+    if (compactMobile.isEmpty || !RegExp(r'^\d+$').hasMatch(compactMobile)) {
+      HapticFeedback.lightImpact();
+      showToast(context, 'Enter a valid international mobile number');
+      return;
+    }
+    var phoneNumber = compactMobile;
     // Most country calling codes expect the national trunk prefix to be omitted
     // when constructing an E.164 number (for example, +94 77..., not +94 077...).
     if (phoneNumber.startsWith('0')) {
@@ -322,8 +332,24 @@ class _SignupScreenState extends State<SignupScreen> {
       });
 
       final otpService = LegacyPhoneOtpService();
-      final sent = await otpService.sendCode(phoneNumber: phone);
+      FirebasePhoneOtpResult? autoVerified;
+      final sent = await otpService.sendCode(
+        phoneNumber: phone,
+        onAutoVerified: (result) => autoVerified = result,
+      );
       if (!mounted) return;
+      if (autoVerified != null) {
+        // Firebase verified the number instantly: create the account and go
+        // straight to the password step instead of opening an empty OTP screen.
+        await widget.state.firebaseSignup(idToken: autoVerified!.idToken);
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => SetPasswordScreen(state: widget.state),
+          ),
+        );
+        return;
+      }
 
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -337,12 +363,12 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
       );
     } on FirebaseAuthException catch (e) {
+      debugLogFirebasePhoneAuthError(e, stage: 'signup.sendCode');
       if (!mounted) return;
-      debugPrint('Firebase phone verification failed: ${e.code} ${e.message}');
       showToast(context, firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'));
     } catch (e) {
+      debugLogFirebasePhoneAuthError(e, stage: 'signup.sendCode');
       if (!mounted) return;
-      debugPrint('Signup OTP request failed: $e');
       showToast(
         context,
         e is ApiException
@@ -654,16 +680,13 @@ class _SignupScreenState extends State<SignupScreen> {
 
   /// Maximum national-number digits allowed by the E.164 limit (15 digits,
   /// including the selected country calling code).
-  int get _maxNationalNumberDigits {
-    final callingCodeDigits =
-        _selectedCountryCode.replaceAll(RegExp(r'\\D'), '').length;
-    return (15 - callingCodeDigits).clamp(1, 15).toInt();
-  }
+  int get _maxNationalNumberDigits =>
+      Validators.maxNationalDigits(_selectedCountryCode);
 
   Widget _buildMobileField() {
-    final digits = _mobile.text.replaceAll(RegExp(r'\\D'), '');
+    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
     final fullDigits =
-        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\\D'), '');
+        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\D'), '');
     final hasError = _submittedOnce &&
         (fullDigits.length < 8 || fullDigits.length > 15);
 

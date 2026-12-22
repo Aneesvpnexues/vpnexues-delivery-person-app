@@ -31,6 +31,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
   Map<String, dynamic>? _order;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _busy = false;
   bool _torch = false;
   String? _manual;
@@ -95,10 +96,14 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
       setState(() {
         _order = res is Map ? Map<String, dynamic>.from(res) : null;
         _loading = false;
+        _loadFailed = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
       showToast(context, e is ApiException ? e.message : 'Could not load crates');
     }
   }
@@ -232,6 +237,57 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
     final o = _order;
     if (_loading && o == null) {
       return const DesignCanvas(background: Color(0xFF142A1F), child: Center(child: CircularProgressIndicator(color: Color(0xFFB6DC45))));
+    }
+    if (_loadFailed && o == null) {
+      return DesignCanvas(
+        background: const Color(0xFFF7F8F1),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Could not load this order.',
+                style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _loadFailed = false;
+                    _loading = true;
+                  });
+                  _load();
+                },
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_loadFailed && o == null) {
+      return DesignCanvas(
+        background: const Color(0xFF142A1F),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load this pickup', style: TextStyle(fontFamily: 'Inter', color: Colors.white, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _loading = true;
+                    _loadFailed = false;
+                  });
+                  _load();
+                },
+                child: const Text('RETRY'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     final crates = mapList(o?['crates']);
     final scanned = crates.where((c) => asBool(c['scanned'])).length;
@@ -472,7 +528,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
                               focusedErrorBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'VPN-CRATE-�?�',
+                              hintText: 'VPN-CRATE-…',
                               hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.muted),
                             ),
                           ),

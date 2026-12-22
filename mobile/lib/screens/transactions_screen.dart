@@ -1,7 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -32,11 +33,14 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   int _monthNet = 0;
   int _paidOut = 0;
   bool _loading = true;
+  bool _failed = false;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
     _load();
+    unawaited(_loadTotals());
   }
 
   @override
@@ -46,21 +50,44 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
     try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/transactions', query: {
+      final result = await widget.state.api.get('/v1/transactions', query: {
           'filter': _cat,
           'limit': '100',
           if (_search.isNotEmpty) 'search': _search,
-        }),
+        });
+      if (!mounted || generation != _loadGeneration) return;
+      final items = result is Map ? mapList(result['items']) : mapList(result);
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  bool _totalsFailed = false;
+
+  Future<void> _loadTotals() async {
+    try {
+      final res = await Future.wait([
         widget.state.api.get('/v1/earnings/summary', query: {'range': 'month'}),
         widget.state.api.get('/v1/payouts'),
       ]);
       if (!mounted) return;
-      final items = res[0] is Map ? mapList((res[0] as Map)['items']) : mapList(res[0]);
-      final month = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : const <String, dynamic>{};
-      final payouts = mapList(res[2]);
+      final month = res[0] is Map ? res[0] as Map : const {};
+      final payouts = mapList(res[1]);
       final now = DateTime.now();
       final paid = payouts
           .where((p) {
@@ -72,15 +99,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           })
           .fold<int>(0, (a, p) => a + asInt(p['amountPaise']));
       setState(() {
-        _items = items;
         _monthNet = asInt(month['netPaise']);
         _paidOut = paid;
-        _loading = false;
+        _totalsFailed = false;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load transactions');
+    } catch (_) {
+      if (mounted) setState(() => _totalsFailed = true);
     }
   }
 
@@ -90,7 +114,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   Widget build(BuildContext context) {
     final monthName = _monthNames[DateTime.now().month - 1];
     return DesignCanvas(
-      child: Stack(
+      child: KeyboardAwareScrollView(child: Stack(
         children: [
           const Backdrop(),
           const BackBar(title: 'Transactions'),
@@ -135,7 +159,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           Positioned(
             left: 20,
             top: 173,
-            child: Row(
+            child: SizedBox(
+              width: 372,
+              height: 40,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
               children: [
                 for (final c in _cats)
                   Padding(
@@ -167,6 +196,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     ),
                   ),
               ],
+                ),
+              ),
             ),
           ),
           for (var i = 0; i < 2; i++)
@@ -185,11 +216,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   children: [
                     Text(
                       ['In · $monthName', 'Paid out · $monthName'][i],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      [money(_monthNet), money(_paidOut)][i],
+                      _totalsFailed ? 'Unavailable' : [money(_monthNet), money(_paidOut)][i],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 17,
@@ -207,7 +242,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             top: 340,
             width: 372,
             height: 470,
-            child: ListView.separated(
+            child: _failed
+                ? Center(child: TextButton(onPressed: _load, child: const Text('Could not load transactions. Retry')))
+                : _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView.separated(
               padding: EdgeInsets.zero,
               itemCount: _items.length + (_items.isEmpty ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -242,7 +281,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

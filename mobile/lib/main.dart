@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -17,6 +18,20 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  const localDemoEnabled = bool.fromEnvironment(
+    'DELIVERY_LOCAL_DEMO',
+    // Demo settings live only in memory. Normal debug builds should exercise
+    // authenticated persistence unless the developer explicitly opts in.
+    defaultValue: false,
+  );
+  if (kDebugMode && localDemoEnabled) {
+    final prefs = await SharedPreferences.getInstance();
+    final state = AppState(ApiClient.localDemo(prefs));
+    runApp(PartnerApp(state: state));
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.boot());
+    return;
+  }
+
   // Firebase is optional at startup. A missing or invalid client configuration
   // must never stop the app from restoring a stored partner session.
   final firebase = await initializeFirebaseSafely();

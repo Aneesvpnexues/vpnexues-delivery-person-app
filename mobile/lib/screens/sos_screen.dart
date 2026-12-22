@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
@@ -21,31 +22,31 @@ class SosScreen extends StatefulWidget {
   State<SosScreen> createState() => _SosScreenState();
 }
 
-class _SosScreenState extends State<SosScreen>
-    with TickerProviderStateMixin {
-      // Idle SOS wave animation
-late AnimationController _idleWaveController;
+class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
+  // Idle SOS wave animation
+  late AnimationController _idleWaveController;
 
-// Pressed SOS wave animation
-late AnimationController _pressWaveController;
+  // Pressed SOS wave animation
+  late AnimationController _pressWaveController;
 
-// Hold progress (0 → 1 over 3 seconds). Drives the ring and the countdown,
-// so the screen is only rebuilt when the visible second changes instead of
-// 20 times a second like the old Timer.periodic loop did.
-late AnimationController _holdController;
+  // Hold progress (0 → 1 over 3 seconds). Drives the ring and the countdown,
+  // so the screen is only rebuilt when the visible second changes instead of
+  // 20 times a second like the old Timer.periodic loop did.
+  late AnimationController _holdController;
 
-// How far (logical px) the finger may travel before we call it a swipe and
-// give up, and how far it may drift along the scroll axis (which would start
-// scrolling the page under us).
-static const double _maxHoldTravel = 60;
-static const double _scrollSlop = 18;
+  // How far (logical px) the finger may travel before we call it a swipe and
+  // give up, and how far it may drift along the scroll axis (which would start
+  // scrolling the page under us).
+  static const double _maxHoldTravel = 60;
+  static const double _scrollSlop = 18;
 
-int? _holdPointer;
-Offset? _holdOrigin;
-bool _holding = false;
-int _remaining = 0;
-bool _sending = false;
-bool _sent = false;
+  int? _holdPointer;
+  Offset? _holdOrigin;
+  bool _holding = false;
+  int _remaining = 0;
+  bool _sending = false;
+  bool _raiseBusy = false;
+  bool _sent = false;
   static const _incidents = [
     ('Road accident', 'road_accident'),
     ('Vehicle breakdown', 'vehicle_breakdown'),
@@ -72,38 +73,38 @@ bool _sent = false;
   bool _saving = false;
 
   @override
-void initState() {
-  super.initState();
+  void initState() {
+    super.initState();
 
-  _idleWaveController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  )..repeat();
+    _idleWaveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
 
-  _pressWaveController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
+    _pressWaveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
 
-  _holdController = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 3),
-  )..addListener(_onHoldTick);
+    _holdController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..addListener(_onHoldTick);
 
-  _loadContacts();
-}
+    _loadContacts();
+  }
 
   @override
-void dispose() {
-  _holdController.dispose();
-  _idleWaveController.dispose();
-  _pressWaveController.dispose();
+  void dispose() {
+    _holdController.dispose();
+    _idleWaveController.dispose();
+    _pressWaveController.dispose();
 
-  _name.dispose();
-  _phone.dispose();
+    _name.dispose();
+    _phone.dispose();
 
-  super.dispose();
-}
+    super.dispose();
+  }
 
   Future<void> _loadContacts() async {
     try {
@@ -162,190 +163,292 @@ void dispose() {
   }
 
   void _holdStart(PointerDownEvent e) {
-  if (_sending || _sent) return;
+    if (_sending || _sent) return;
 
-  _holdPointer = e.pointer;
-  _holdOrigin = e.position;
+    _holdPointer = e.pointer;
+    _holdOrigin = e.position;
 
-  // Immediate feedback so the button never feels dead, plus a tick for the
-  // "Sending in 3…" the label is about to show.
-  HapticFeedback.lightImpact();
+    // Immediate feedback so the button never feels dead, plus a tick for the
+    // "Sending in 3…" the label is about to show.
+    HapticFeedback.lightImpact();
 
-  setState(() {
-    _holding = true;
-    _remaining = 3;
-  });
+    setState(() {
+      _holding = true;
+      _remaining = 3;
+    });
 
-  _idleWaveController.stop();
-  _pressWaveController.repeat();
+    _idleWaveController.stop();
+    _pressWaveController.repeat();
 
-  _holdController.forward(from: 0);
-}
-
-// Fires on every animation frame while holding. The ring is painted straight
-// from the controller, so the only setState here is the countdown label —
-// which is also what drives the tick haptics (3 → 2 → 1).
-void _onHoldTick() {
-  if (!_holding) return;
-
-  if (_holdController.value >= 1) {
-    _holdComplete();
-    return;
+    _holdController.forward(from: 0);
   }
 
-  final remaining = (3 - _holdController.value * 3).ceil();
-  if (remaining != _remaining) {
-    setState(() => _remaining = remaining);
-    HapticFeedback.mediumImpact();
-  }
-}
+  // Fires on every animation frame while holding. The ring is painted straight
+  // from the controller, so the only setState here is the countdown label —
+  // which is also what drives the tick haptics (3 → 2 → 1).
+  void _onHoldTick() {
+    if (!_holding) return;
 
-void _holdComplete() {
-  if (!_holding) return;
-
-  _holding = false;
-  _holdPointer = null;
-  _holdOrigin = null;
-  _pressWaveController.stop();
-
-  setState(() {
-    _remaining = 0;
-    _sending = true;
-  });
-
-  // Stronger vibration pattern when SOS is triggered
-  _sendHapticPattern();
-
-  _raise('sos');
-}
-
-void _resetHold() {
-  if (!_holding) return;
-
-  _holding = false;
-  _holdPointer = null;
-  _holdOrigin = null;
-
-  _holdController.stop();
-  _holdController.reset();
-
-  if (mounted) {
-    setState(() => _remaining = 0);
-
-    _pressWaveController.stop();
-    _pressWaveController.reset();
-
-    _idleWaveController.repeat();
-  }
-}
-
-// Arms the button again after an alert was sent. Without this, `_sent` stayed
-// true forever and the button silently refused every later press.
-void _rearm() {
-  HapticFeedback.selectionClick();
-
-  setState(() {
-    _sent = false;
-    _sending = false;
-    _holding = false;
-    _remaining = 0;
-  });
-
-  _holdController.reset();
-  _pressWaveController.stop();
-  _pressWaveController.reset();
-  _idleWaveController.repeat();
-}
-
-// SOS sent vibration pattern
-Future<void> _sendHapticPattern() async {
-  await HapticFeedback.heavyImpact();
-
-  await Future.delayed(const Duration(milliseconds: 120));
-  await HapticFeedback.heavyImpact();
-
-  await Future.delayed(const Duration(milliseconds: 120));
-  await HapticFeedback.vibrate();
-}
-
-  Future<void> _raise(String kind, [String? details]) async {
-  try {
-    await widget.state.api.post(
-      '/v1/sos',
-      body: {
-        'kind': kind,
-        // Central backend reads `type`/`note`; partner backend reads
-        // `kind`/`details`. Send both for cross-backend compatibility.
-        'type': kind,
-        ...?(details == null
-            ? null
-            : {'details': details, 'note': details}),
-      },
-    );
-
-    if (!mounted) return;
-
-    if (kind == 'sos') {
-      setState(() {
-        _sending = false;
-        _sent = true;
-      });
-
-      _pressWaveController.stop();
-
-      // Confirmation that the alert actually reached the safety team.
-      HapticFeedback.successNotification();
+    if (_holdController.value >= 1) {
+      _holdComplete();
+      return;
     }
 
-    final isLiveShare = kind == 'other' &&
-        (details ?? '').toLowerCase().contains('shared live location');
-    showToast(
-      context,
-      kind == 'sos'
-          ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
-          : isLiveShare
-              ? 'Your live location has been shared with the safety team.'
-              : 'Incident reported. The safety team will contact you.',
-    );
+    final remaining = (3 - _holdController.value * 3).ceil();
+    if (remaining != _remaining) {
+      setState(() => _remaining = remaining);
+      HapticFeedback.mediumImpact();
+    }
+  }
 
-  } catch (e) {
+  void _holdComplete() {
+    if (!_holding) return;
+
+    _holding = false;
+    _holdPointer = null;
+    _holdOrigin = null;
+    _pressWaveController.stop();
+
+    setState(() {
+      _remaining = 0;
+      _sending = true;
+    });
+
+    // Stronger vibration pattern when SOS is triggered
+    _sendHapticPattern();
+
+    _raise('sos');
+  }
+
+  void _resetHold() {
+    if (!_holding) return;
+
+    _holding = false;
+    _holdPointer = null;
+    _holdOrigin = null;
+
+    _holdController.stop();
+    _holdController.reset();
+
     if (mounted) {
-      setState(() {
-        _sending = false;
-        _sent = false;
-        _holding = false;
-        _remaining = 0;
-      });
+      setState(() => _remaining = 0);
 
-      _holdController.reset();
       _pressWaveController.stop();
       _pressWaveController.reset();
-      _idleWaveController.repeat();
 
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : 'Could not send the alert',
-      );
+      _idleWaveController.repeat();
     }
   }
-}
+
+  // Arms the button again after an alert was sent. Without this, `_sent` stayed
+  // true forever and the button silently refused every later press.
+  void _rearm() {
+    HapticFeedback.selectionClick();
+
+    setState(() {
+      _sent = false;
+      _sending = false;
+      _holding = false;
+      _remaining = 0;
+    });
+
+    _holdController.reset();
+    _pressWaveController.stop();
+    _pressWaveController.reset();
+    _idleWaveController.repeat();
+  }
+
+  Future<void> _confirmAccessibleSos() async {
+    if (_sending || _sent) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send an SOS alert?'),
+        content: const Text('This will notify the safety team.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Send SOS'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _sending || _sent) return;
+    setState(() => _sending = true);
+    await _raise('sos');
+  }
+
+  // SOS sent vibration pattern
+  Future<void> _sendHapticPattern() async {
+    await HapticFeedback.heavyImpact();
+
+    await Future.delayed(const Duration(milliseconds: 120));
+    await HapticFeedback.heavyImpact();
+
+    await Future.delayed(const Duration(milliseconds: 120));
+    await HapticFeedback.vibrate();
+  }
+
+  Future<void> _raise(String kind, [String? details]) async {
+    if (_raiseBusy) return;
+    _raiseBusy = true;
+    try {
+      await widget.state.api.post(
+        '/v1/sos',
+        body: {
+          'kind': kind,
+          // Central backend reads `type`/`note`; partner backend reads
+          // `kind`/`details`. Send both for cross-backend compatibility.
+          'type': kind,
+          ...?(details == null ? null : {'details': details, 'note': details}),
+        },
+      );
+
+      if (!mounted) return;
+
+      if (kind == 'sos') {
+        setState(() {
+          _sending = false;
+          _sent = true;
+        });
+
+        _pressWaveController.stop();
+
+        // Confirmation that the alert actually reached the safety team.
+        HapticFeedback.successNotification();
+      }
+
+      final isLiveShare = kind == 'other' &&
+          (details ?? '').toLowerCase().contains('shared live location');
+      showToast(
+        context,
+        kind == 'sos'
+            ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
+            : isLiveShare
+                ? 'Your live location has been shared with the safety team.'
+                : 'Incident reported. The safety team will contact you.',
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _sent = false;
+          _holding = false;
+          _remaining = 0;
+        });
+
+        _holdController.reset();
+        _pressWaveController.stop();
+        _pressWaveController.reset();
+        _idleWaveController.repeat();
+
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not send the alert',
+        );
+      }
+    } finally {
+      _raiseBusy = false;
+    }
+  }
+
+  Future<void> _raiseLocationShare() async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Location sharing is disabled in the local demo.');
+      return;
+    }
+    if (_raiseBusy) return;
+    _raiseBusy = true;
+    try {
+      if (_contacts.isEmpty) {
+        showToast(context, 'Add an emergency contact first.');
+        return;
+      }
+      final contact = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Share current location with'),
+          children: [
+            for (final c in _contacts.whereType<Map>())
+              SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(ctx, Map<String, dynamic>.from(c)),
+                child: Text(asString(c['name'])),
+              ),
+          ],
+        ),
+      );
+      if (contact == null || !mounted) return;
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (mounted) {
+          showToast(
+            context,
+            'Turn on location services to share your location.',
+          );
+        }
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) showToast(context, 'Location permission is required.');
+        return;
+      }
+      final position = await Geolocator.getCurrentPosition();
+      final phone = asString(contact['phone'])
+          .replaceAll(RegExp(r'[^+0-9]'), '');
+      if (phone.isEmpty || !mounted) return;
+      final link =
+          'https://maps.google.com/?q=${position.latitude},${position.longitude}';
+      final sms = Uri(
+        scheme: 'sms',
+        path: phone,
+        query: 'body=${Uri.encodeComponent('My current location: $link')}',
+      );
+      if (!await launchUrl(sms, mode: LaunchMode.externalApplication)) {
+        throw StateError('SMS unavailable');
+      }
+      if (mounted) {
+        showToast(context, 'Location ready to share in your messaging app.');
+      }
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          'Could not prepare location sharing. Please try again.',
+        );
+      }
+    } finally {
+      _raiseBusy = false;
+    }
+  }
 
   Future<void> _saveContact() async {
+    if (_saving) return;
     FocusScope.of(context).unfocus();
     if (_name.text.trim().isEmpty ||
-        _phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+        !RegExp(r'^\+?[1-9]\d{9,14}$').hasMatch(_phone.text.trim()) ||
+        !_relationships.contains(_relationship)) {
       showToast(context, 'Enter a name and a valid phone number');
       return;
     }
     setState(() => _saving = true);
     try {
-      await widget.state.api.post('/v1/emergency-contacts', body: {
-        'name': _name.text.trim(),
-        'relationship': _relationship,
-        'phone': _phone.text.trim(),
-      });
+      await widget.state.api.post(
+        '/v1/emergency-contacts',
+        body: {
+          'name': _name.text.trim(),
+          'relationship': _relationship,
+          'phone': _phone.text.trim(),
+        },
+      );
       if (!mounted) return;
       showToast(context, 'Emergency contact saved');
       setState(() {
@@ -356,10 +459,15 @@ Future<void> _sendHapticPattern() async {
       await _loadContacts();
     } catch (e) {
       if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not save the contact',
-        );
+        // Never surface raw SQL/database internals to the user.
+        if (e is ApiException && (e.status == 0 || e.status >= 500)) {
+          showToast(context, 'Could not save the contact. Please try again.');
+        } else {
+          showToast(
+            context,
+            e is ApiException ? e.message : 'Could not save the contact',
+          );
+        }
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -368,8 +476,9 @@ Future<void> _sendHapticPattern() async {
 
   Future<void> _removeContact(Map<String, dynamic> c) async {
     try {
-      await widget.state.api
-          .delete('/v1/emergency-contacts/${asString(c['id'])}');
+      await widget.state.api.delete(
+        '/v1/emergency-contacts/${asString(c['id'])}',
+      );
       await _loadContacts();
     } catch (e) {
       if (mounted) {
@@ -382,6 +491,10 @@ Future<void> _sendHapticPattern() async {
   }
 
   Future<void> _dial(String phone) async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Calling is disabled in the local demo.');
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     try {
       await launchUrl(uri);
@@ -428,64 +541,63 @@ Future<void> _sendHapticPattern() async {
                             alignment: Alignment.center,
                             children: [
                               // First animated wave
-AnimatedBuilder(
-  animation: _idleWaveController,
-  builder: (context, child) {
-    final value = _idleWaveController.value;
+                              AnimatedBuilder(
+                                animation: _idleWaveController,
+                                builder: (context, child) {
+                                  final value = _idleWaveController.value;
 
-    return Opacity(
-      opacity: (1 - value) * 0.45,
-      child: Transform.scale(
-        scale: 0.85 + value * 0.35,
-        child: Container(
-          width: 180,
-          height: 180,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: const Color(0xFFE5484D),
-              width: 2,
-            ),
-          ),
-        ),
-      ),
-    );
-  },
-),
+                                  return Opacity(
+                                    opacity: (1 - value) * 0.45,
+                                    child: Transform.scale(
+                                      scale: 0.85 + value * 0.35,
+                                      child: Container(
+                                        width: 180,
+                                        height: 180,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: const Color(0xFFE5484D),
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
 
-// Second animated wave
-AnimatedBuilder(
-  animation: _idleWaveController,
-  builder: (context, child) {
-    final value =
-        (_idleWaveController.value + 0.5) % 1.0;
+                              // Second animated wave
+                              AnimatedBuilder(
+                                animation: _idleWaveController,
+                                builder: (context, child) {
+                                  final value =
+                                      (_idleWaveController.value + 0.5) % 1.0;
 
-    return Opacity(
-      opacity: (1 - value) * 0.35,
-      child: Transform.scale(
-        scale: 0.85 + value * 0.35,
-        child: Container(
-          width: 180,
-          height: 180,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: const Color(0xFFE5484D),
-              width: 2,
-            ),
-          ),
-        ),
-      ),
-    );
-  },
-),
+                                  return Opacity(
+                                    opacity: (1 - value) * 0.35,
+                                    child: Transform.scale(
+                                      scale: 0.85 + value * 0.35,
+                                      child: Container(
+                                        width: 180,
+                                        height: 180,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: const Color(0xFFE5484D),
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                               // Hold progress ring — driven straight off the
                               // animation controller so it stays smooth
                               // without rebuilding this whole screen.
                               AnimatedBuilder(
                                 animation: _holdController,
-                                builder: (context, child) =>
-                                    Transform.scale(
+                                builder: (context, child) => Transform.scale(
                                   scale: 1 + _holdController.value * 0.12,
                                   child: child,
                                 ),
@@ -507,86 +619,97 @@ AnimatedBuilder(
                                 ),
                               ),
                               Listener(
-  behavior: HitTestBehavior.opaque,
-  onPointerDown: _onPointerDown,
-  onPointerMove: _onPointerMove,
-  onPointerUp: _onPointerUp,
-  onPointerCancel: _onPointerCancel,
-  child: Semantics(
-    button: true,
-    label: 'Hold for three seconds to send an SOS',
-    child: AnimatedBuilder(
-    animation: _pressWaveController,
-    builder: (context, child) {
-      final wave = _pressWaveController.value;
+                                behavior: HitTestBehavior.opaque,
+                                onPointerDown: _onPointerDown,
+                                onPointerMove: _onPointerMove,
+                                onPointerUp: _onPointerUp,
+                                onPointerCancel: _onPointerCancel,
+                                child: Semantics(
+                                  button: true,
+                                  label: _sent
+                                      ? 'SOS sent'
+                                      : _sending
+                                      ? 'Sending SOS alert'
+                                      : 'Send SOS. Activate to confirm, or hold for three seconds.',
+                                  liveRegion: true,
+                                  onTap: _sending || _sent
+                                      ? null
+                                      : _confirmAccessibleSos,
+                                  child: AnimatedBuilder(
+                                    animation: _pressWaveController,
+                                    builder: (context, child) {
+                                      final wave = _pressWaveController.value;
 
-      return Transform.scale(
-        scale: _sending || _sent
-            ? 1.0
-            : 1.0 + wave * 0.06,
-        child: child,
-      );
-    },
-    child: Container(
-                                  width: 134,
-                                  height: 134,
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        Color(0xFFE7393C),
-                                        Color(0xFFB1171A),
-                                      ],
+                                      return Transform.scale(
+                                        scale: _sending || _sent
+                                            ? 1.0
+                                            : 1.0 + wave * 0.06,
+                                        child: child,
+                                      );
+                                    },
+                                    child: Container(
+                                      width: 134,
+                                      height: 134,
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xFFE7393C),
+                                            Color(0xFFB1171A),
+                                          ],
+                                        ),
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Color(0x59BE1E1E),
+                                            offset: Offset(0, 14),
+                                            blurRadius: 28,
+                                          ),
+                                        ],
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Text(
+                                            'SOS',
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 30,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          Semantics(
+                                            liveRegion: true,
+                                            child: Text(
+                                              _sent
+                                                  ? 'SOS SENT!'
+                                                  : _sending
+                                                  ? 'Sending alert...'
+                                                  : _holding
+                                                  ? 'Sending in $_remaining…'
+                                                  : 'Hold 3 seconds',
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Color(0x59BE1E1E),
-                                        offset: Offset(0, 14),
-                                        blurRadius: 28,
-                                      ),
-                                    ],
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text(
-                                        'SOS',
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 30,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                      Text(
-  _sent
-      ? 'SOS SENT!'
-      : _sending
-          ? 'Sending alert...'
-          : _holding
-              ? 'Sending in $_remaining…'
-              : 'Hold 3 seconds',
-                                        style: const TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
                                   ),
                                 ),
-  ),
                               ),
-  ),
                             ],
                           ),
                         ),
                       ),
-                      
+
                       // After an alert has gone out, the button used to stay
                       // stuck forever with no way to send another one.
                       if (_sent) ...[
@@ -660,10 +783,7 @@ AnimatedBuilder(
                               icon: LucideIcons.navigation,
                               color: const Color(0xFF145B73),
                               label: 'Share live\nlocation',
-                              onTap: () => _raise(
-                                'other',
-                                'Shared live location from SOS screen',
-                              ),
+                              onTap: () => _raiseLocationShare(),
                             ),
                           ),
                         ],
@@ -852,46 +972,45 @@ AnimatedBuilder(
                                 ),
                               )
                             else if (_contacts.isEmpty)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              Row(
                                 children: [
-                                  const Text(
-                                    'Add someone we should call if you’re in an accident.',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12.5,
-                                      height: 1.35,
-                                      color: C.muted,
+                                  const Expanded(
+                                    child: Text(
+                                      'Add someone we should call if you’re in an accident.',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                        color: C.muted,
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    height: 48,
-                                    child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        HapticFeedback.selectionClick();
-                                        setState(() => _add = true);
-                                      },
-                                      icon: const Icon(LucideIcons.plus, size: 16),
-                                      label: const Text(
-                                        'ADD CONTACT',
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.5,
-                                        ),
+                                  const SizedBox(width: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _add = true);
+                                    },
+                                    icon: const Icon(
+                                      LucideIcons.plus,
+                                      size: 15,
+                                    ),
+                                    label: const Text(
+                                      'ADD',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
                                       ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: C.green,
-                                        side: const BorderSide(
-                                          color: C.green,
-                                          width: 1.3,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(16),
-                                        ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: C.green,
+                                      minimumSize: const Size(0, 44),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      side: const BorderSide(color: C.green),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
                                       ),
                                     ),
                                   ),
@@ -900,7 +1019,11 @@ AnimatedBuilder(
                             else
                               Column(
                                 children: [
-                                  for (var i = 0; i < _contacts.length; i++) ...[
+                                  for (
+                                    var i = 0;
+                                    i < _contacts.length;
+                                    i++
+                                  ) ...[
                                     if (i > 0)
                                       const Divider(
                                         height: 16,
@@ -1044,11 +1167,13 @@ AnimatedBuilder(
                             },
                             child: Container(
                               height: 36,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
                               decoration: BoxDecoration(
-                                color:
-                                    _relationship == r ? C.green : Colors.white,
+                                color: _relationship == r
+                                    ? C.green
+                                    : Colors.white,
                                 borderRadius: BorderRadius.circular(18),
                                 border: _relationship == r
                                     ? null
@@ -1093,7 +1218,9 @@ AnimatedBuilder(
                               },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: C.green,
-                          disabledBackgroundColor: C.green.withValues(alpha: 0.6),
+                          disabledBackgroundColor: C.green.withValues(
+                            alpha: 0.6,
+                          ),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           shape: RoundedRectangleBorder(

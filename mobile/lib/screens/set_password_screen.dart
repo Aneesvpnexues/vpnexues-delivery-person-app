@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
 import '../i18n/tr_text.dart';
+import '../core/api_client.dart';
 
 class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({
@@ -115,7 +116,8 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
@@ -134,8 +136,11 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     setState(() => _busy = true);
     try {
-      // Dev mode: skip the server call and go straight to the next page.
+      await widget.state.setPassword(_passwordController.text);
+      if (!mounted) return;
       HapticFeedback.mediumImpact();
+      _passwordController.clear();
+      _confirmController.clear();
       showToast(context, 'Password saved');
       if (widget.fromSettings) {
         Navigator.of(context).pop();
@@ -146,6 +151,12 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         );
       }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      showToast(context, e.message);
+    } catch (_) {
+      if (!mounted) return;
+      showToast(context, 'Could not save your password. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

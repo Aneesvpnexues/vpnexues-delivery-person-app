@@ -35,6 +35,10 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   int _expiring = 0;
   bool _out = false;
   late final AnimationController _enterCtrl;
+  bool _documentsFailed = false;
+  int _loadGeneration = 0;
+  bool _methodsFailed = false;
+  bool _vehicleFailed = false;
 
   @override
   void initState() {
@@ -53,27 +57,51 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   }
 
   Future<void> _load() async {
-    try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/payout-methods'),
-        widget.state.api.get('/v1/vehicle'),
-        widget.state.api.get('/v1/documents'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _methods = mapList(res[0]);
-        _vehicle = res[1] is Map
-            ? Map<String, dynamic>.from(res[1] as Map)
-            : null;
-        final docs = res[2] is Map
-            ? Map<String, dynamic>.from(res[2] as Map)
-            : const <String, dynamic>{};
-        _missing = mapList(docs['missing']).length;
-        _expiring = mapList(docs['documents'])
-            .where((d) => asBool(d['expiringSoon']))
-            .length;
-      });
-    } catch (_) {}
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
+    bool current() => mounted && generation == _loadGeneration;
+    Future<void> loadMethods() async {
+      try {
+        final result = await widget.state.api.get('/v1/payout-methods');
+        if (current()) {
+          setState(() {
+          _methods = mapList(result);
+          _methodsFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _methodsFailed = true);
+      }
+    }
+    Future<void> loadVehicle() async {
+      try {
+        final result = await widget.state.api.get('/v1/vehicle');
+        if (current()) {
+          setState(() {
+          _vehicle = result is Map ? Map<String, dynamic>.from(result) : null;
+          _vehicleFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _vehicleFailed = true);
+      }
+    }
+    Future<void> loadDocs() async {
+      try {
+        final result = await widget.state.loadDocumentStatus();
+        if (current()) {
+          setState(() {
+          _missing = result.missing.length;
+          _expiring = result.documents
+              .where((d) => asBool(d['expiringSoon'])).length;
+          _documentsFailed = false;
+          });
+        }
+      } catch (_) {
+        if (current()) setState(() => _documentsFailed = true);
+      }
+    }
+    await Future.wait([loadMethods(), loadVehicle(), loadDocs()]);
   }
 
   Future<void> _push(Widget screen) async {
@@ -112,14 +140,14 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
     final method = primary.isNotEmpty
         ? primary.first
         : (_methods.isNotEmpty ? _methods.first : null);
-    final methodText = method == null
+    final methodText = _methodsFailed ? 'Unavailable' : method == null
         ? l.notAdded
         : asString(method['type']) == 'upi'
-            ? asString(method['upiVpa'])
+            ? scalarText(method['upiVpa'])
             : '${asString(method['bankName'], 'Bank')} •••• ${asString(method['accountLast4'])}';
     final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
     final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final since = parseDate(me['partnerSince']);
+    final since = parseDate(me['partnerSince'] ?? me['createdAt']);
 
     final stats = [
       (asDouble(me['rating']).toStringAsFixed(1), l.statRating),
@@ -174,11 +202,13 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                     _MenuRow(
                                       icon: LucideIcons.fileText,
                                       title: l.documentsTitle,
-                                      right: _missing > 0
-                                          ? _pill(l.docsToUpload(_missing))
-                                          : _expiring > 0
-                                              ? _pill(l.docsExpiring(_expiring))
-                                              : null,
+                                      right: _documentsFailed
+                                          ? _pill('Unavailable')
+                                          : _missing > 0
+                                              ? _pill(l.docsToUpload(_missing))
+                                              : _expiring > 0
+                                                  ? _pill(l.docsExpiring(_expiring))
+                                                  : null,
                                       onTap: () => _push(DocsScreen(state: widget.state)),
                                     ),
                                     _MenuRow(
@@ -190,12 +220,14 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                     _MenuRow(
                                       icon: LucideIcons.bike,
                                       title: l.vehicleTitle,
-                                      value: _vehicle == null
-                                          ? l.notAdded
-                                          : asString(
-                                              _vehicle!['registrationNumber'],
-                                              l.notAdded,
-                                            ),
+                                      value: _vehicleFailed
+                                          ? 'Unavailable'
+                                          : _vehicle == null
+                                              ? l.notAdded
+                                              : asString(
+                                                  _vehicle!['registrationNumber'],
+                                                  l.notAdded,
+                                                ),
                                       onTap: () =>
                                           _push(VehicleScreen(state: widget.state)),
                                     ),
@@ -219,7 +251,7 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                       icon: LucideIcons.globe,
                                       title: l.languageTitle,
                                       value: () {
-                                        final lang = asString(me['language'], 'en').trim();
+                                        final lang = widget.state.locale.languageCode.trim();
                                         if (lang.isEmpty) return 'Eng';
 
                                         final short = lang.length > 3 ? lang.substring(0, 3) : lang;

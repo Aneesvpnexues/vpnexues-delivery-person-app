@@ -20,6 +20,13 @@ class Validators {
     return null;
   }
 
+  /// Maximum national-number digits allowed by the E.164 limit (15 digits
+  /// including the calling code), e.g. 13 for "+91".
+  static int maxNationalDigits(String callingCode) {
+    final codeDigits = callingCode.replaceAll(RegExp(r'\D'), '').length;
+    return (15 - codeDigits).clamp(1, 15).toInt();
+  }
+
   /// The 10-digit form of a mobile number (call after [mobile] passed).
   static String normalizeMobile(String raw) {
     var d = digitsOnly(raw);
