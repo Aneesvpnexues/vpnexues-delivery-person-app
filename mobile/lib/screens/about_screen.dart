@@ -60,7 +60,7 @@ class _AboutScreenState extends State<AboutScreen> {
   ];
 
   bool _rate = false;
-  int _stars = 5;
+  int _stars = 0;
   bool _submitting = false;
 
   @override
@@ -176,7 +176,7 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _submitRating() async {
-    if (_submitting) return;
+    if (_submitting || _stars < 1) return;
     final stars = _stars;
     setState(() => _submitting = true);
 
@@ -436,7 +436,10 @@ class _AboutScreenState extends State<AboutScreen> {
                       SizedBox(
                         height: 54,
                         child: OutlinedButton.icon(
-                          onPressed: () => setState(() => _rate = true),
+                          onPressed: () => setState(() {
+                            _rate = true;
+                            _stars = 0;
+                          }),
                           icon: const Icon(
                             LucideIcons.star,
                             size: 18,
@@ -513,7 +516,7 @@ class _AboutScreenState extends State<AboutScreen> {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
-                              LucideIcons.star,
+                              n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded,
                               size: 34,
                               color: n <= _stars
                                   ? const Color(0xFFE0B021)
@@ -527,7 +530,9 @@ class _AboutScreenState extends State<AboutScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton(
-                      onPressed: _submitting ? null : _submitRating,
+                      onPressed: (_submitting || _stars < 1)
+                          ? null
+                          : _submitRating,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: C.green,
                         foregroundColor: Colors.white,
@@ -659,7 +664,10 @@ class _AboutScreenState extends State<AboutScreen> {
       kind: BtnKind.outline,
       label: 'RATE THE PARTNER APP',
       icon: LucideIcons.star,
-      onTap: () => setState(() => _rate = true),
+      onTap: () => setState(() {
+        _rate = true;
+        _stars = 0;
+      }),
     );
   }
 
@@ -894,7 +902,7 @@ class _AboutScreenState extends State<AboutScreen> {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
-                              LucideIcons.star,
+                              n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded,
                               size: 34,
                               color: n <= _stars
                                   ? const Color(0xFFE0B021)
@@ -908,8 +916,9 @@ class _AboutScreenState extends State<AboutScreen> {
                   Btn(
                     w: 324,
                     h: 46,
+                    kind: (_submitting || _stars < 1) ? BtnKind.muted : BtnKind.primary,
                     label: _submitting ? 'SUBMITTING…' : 'SUBMIT RATING',
-                    onTap: _submitting ? null : _submitRating,
+                    onTap: (_submitting || _stars < 1) ? null : _submitRating,
                   ),
                 ],
               ),
