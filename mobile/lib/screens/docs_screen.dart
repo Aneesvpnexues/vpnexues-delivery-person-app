@@ -556,7 +556,7 @@ class _DocsScreenState extends State<DocsScreen> {
                                 crossAxisSpacing: 12,
                                 mainAxisSpacing: 12,
                                 mainAxisExtent:
-                                    (constraints.maxWidth < 360 ? 224 : 200) +
+                                    200 +
                                     90 * math.max(0.0, textScale - 1),
                               ),
                           itemBuilder: (_, i) =>
@@ -850,26 +850,37 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               const SizedBox(height: 9),
-              Text(
-                docLabel(type),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: C.ink,
+              SizedBox(
+                height: 20,
+                width: double.infinity,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    docLabel(type),
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                DocsScreen.subFor(d),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  color: C.muted,
+              SizedBox(
+                height: 34,
+                child: Text(
+                  DocsScreen.subFor(d),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    height: 1.35,
+                    color: C.muted,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -950,13 +961,13 @@ class _CorrectionDialogState extends State<_CorrectionDialog> {
           TextField(
             controller: reason,
             maxLength: 80,
-            decoration: const InputDecoration(labelText: 'Reason'),
+            decoration: InputDecoration(labelText: tr(context, 'Reason')),
           ),
           TextField(
             controller: description,
             maxLength: 1000,
             maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Description'),
+            decoration: InputDecoration(labelText: tr(context, 'Description')),
           ),
           if (error != null) Text(error!),
         ],

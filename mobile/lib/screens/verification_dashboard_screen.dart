@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../i18n/tr_text.dart';
 import '../models/verification_models.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -580,7 +581,7 @@ class _VerificationDashboardScreenState
     mainAxisSize: MainAxisSize.min,
     children: [
       Text(
-        '$label: ',
+        '${tr(context, label)}: ',
         style: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 11.5,

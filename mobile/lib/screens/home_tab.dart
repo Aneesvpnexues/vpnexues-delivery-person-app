@@ -927,10 +927,13 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                             ignoring: t > 0.5,
                             child: Opacity(
                               opacity: (1 - t * 1.4).clamp(0.0, 1.0),
-                              child: Text(
-                                _loading ? l.loadingOrders : l.noOrders,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 28.2 / 22, color: Colors.white),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  _loading ? l.loadingOrders : l.noOrders,
+                                  maxLines: 1,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 28.2 / 22, color: Colors.white),
+                                ),
                               ),
                             ),
                           ),

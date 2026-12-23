@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../i18n/tr_text.dart';
 
 import '../core/api_client.dart';
 import '../core/emergency_contact_validation.dart';
@@ -146,7 +147,7 @@ class _EmergencyContactEditorState extends State<EmergencyContactEditor> {
               controller: _name,
               readOnly: _sessionChanged || _busy,
               decoration: InputDecoration(
-                labelText: 'Name',
+                labelText: tr(context, 'Name'),
                 errorText: _nameError,
               ),
               onChanged: (_) {
@@ -158,7 +159,7 @@ class _EmergencyContactEditorState extends State<EmergencyContactEditor> {
               readOnly: _sessionChanged || _busy,
               keyboardType: TextInputType.phone,
               decoration: InputDecoration(
-                labelText: 'Phone',
+                labelText: tr(context, 'Phone'),
                 errorText: _phoneError,
               ),
               onChanged: (_) {

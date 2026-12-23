@@ -448,7 +448,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             x: 46,
             y: 346 + current * 48,
             w: 2,
-            h: (4 - current) * 48 - 10,
+            h: current < 4 ? (4 - current) * 48 - 10 : 0,
             bg: const Color(0xFFE2EADC),
           ),
           for (var i = 0; i < _steps.length; i++) ...[
