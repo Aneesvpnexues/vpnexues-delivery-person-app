@@ -91,15 +91,28 @@ export default async function orderRoutes(app: FastifyInstance) {
   /** Scan pickup QR: record each crate's QR. Returns progress ("2/2"). */
   app.post('/:id/crates/scan', async (req) => {
     const { id } = parse(z.object({ id: z.uuid() }), req.params)
-    const { qrCode, damaged } = parse(z.object({ qrCode: z.string().min(4).max(200), damaged: z.boolean().default(false) }), req.body)
+    const { qrCode, damaged } = parse(z.object({ qrCode: z.string().min(1).max(500), damaged: z.boolean().default(false) }), req.body)
     const pid = partnerId(req)
+    const qr = qrCode.trim()
+    if (!qr) throw new AppError(400, 'INVALID_QR', 'qrCode required')
     return tx(async (db) => {
       const o = await myOrder(db, id, pid)
       if (!['accepted', 'at_pickup'].includes(o.status)) throw new AppError(409, 'BAD_ORDER_STATE', 'Crates can only be scanned before pickup')
-      const crate = await one(`UPDATE order_crates SET scanned_at = COALESCE(scanned_at, now()), damaged = $3 WHERE order_id = $1 AND qr_code = $2 RETURNING position, label`, [id, qrCode, damaged], db)
+      let crate = await one(`SELECT id, position, label FROM order_crates WHERE order_id = $1 AND BTRIM(qr_code) = $2`, [id, qr], db)
+      if (!crate) crate = await one(`SELECT id, position, label FROM order_crates WHERE order_id = $1 AND lower(BTRIM(qr_code)) = lower($2)`, [id, qr], db)
+      if (!crate && qr.length >= 6) {
+        crate = await one(
+          `SELECT id, position, label FROM order_crates
+           WHERE order_id = $1 AND lower($2) LIKE '%' || lower(BTRIM(qr_code)) || '%'
+           ORDER BY length(BTRIM(qr_code)) DESC LIMIT 1`,
+          [id, qr],
+          db,
+        )
+      }
       if (!crate) throw new AppError(400, 'QR_MISMATCH', 'This crate does not belong to this order')
+      await one(`UPDATE order_crates SET scanned_at = COALESCE(scanned_at, now()), damaged = $2 WHERE id = $1 RETURNING id`, [crate.id, damaged], db)
       const p = await one(`SELECT count(*) FILTER (WHERE scanned_at IS NOT NULL) AS scanned, count(*) AS total FROM order_crates WHERE order_id = $1`, [id], db)
-      return { crate, ...p, complete: p.scanned === p.total }
+      return { crate: { position: crate.position, label: crate.label }, ...p, complete: p.scanned === p.total }
     })
   })
 

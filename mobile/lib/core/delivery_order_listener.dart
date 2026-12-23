@@ -219,29 +219,8 @@ class DeliveryOrderListener {
   }
 
   Future<void> _alert(DeliveryOrderRequest req) async {
-    try {
-      final hasVibrator = await Vibration.hasVibrator();
-      if (hasVibrator == true) {
-        await Vibration.vibrate(
-          pattern: [0, 800, 400, 800, 400, 1200],
-          intensities: [0, 255, 0, 255, 0, 255],
-        );
-      }
-    } catch (e) {
-      debugPrint('[DeliveryOrderListener] vibrate failed: $e');
-    }
-    try {
-      await _player.setReleaseMode(ReleaseMode.loop);
-      await _player.play(AssetSource('audio/neworder.mp3'), volume: 1.0);
-      // Stop after ~20 seconds if not stopped manually. Ignore the timer if a
-      // newer alert (or a logout) happened in the meantime.
-      final generation = _generation;
-      Future.delayed(const Duration(seconds: 20), () {
-        if (generation == _generation) _player.stop();
-      });
-    } catch (e) {
-      debugPrint('[DeliveryOrderListener] audio failed: $e');
-    }
+    await playAlertSoundAndVibration();
+
     try {
       const androidDetails = AndroidNotificationDetails(
         'delivery_new_orders',
@@ -263,6 +242,31 @@ class DeliveryOrderListener {
       );
     } catch (e) {
       debugPrint('[DeliveryOrderListener] notification failed: $e');
+    }
+  }
+
+  /// Plays the new-order tune in a loop and vibrates in a repeating pattern
+  /// until [stopAlert] is called (e.g. when the user accepts the order).
+  Future<void> playAlertSoundAndVibration() async {
+    await stopAlert();
+    try {
+      final hasVibrator = await Vibration.hasVibrator();
+      if (hasVibrator == true) {
+        // Repeat the pattern from index 0 until cancel() is called.
+        await Vibration.vibrate(
+          pattern: [0, 800, 400, 800, 400, 1200],
+          intensities: [0, 255, 0, 255, 0, 255],
+          repeat: 0,
+        );
+      }
+    } catch (e) {
+      debugPrint('[DeliveryOrderListener] vibrate failed: $e');
+    }
+    try {
+      await _player.setReleaseMode(ReleaseMode.loop);
+      await _player.play(AssetSource('audio/neworder.mp3'), volume: 1.0);
+    } catch (e) {
+      debugPrint('[DeliveryOrderListener] audio failed: $e');
     }
   }
 

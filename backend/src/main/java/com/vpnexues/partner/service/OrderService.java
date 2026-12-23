@@ -305,16 +305,32 @@ public class OrderService {
                 throw ApiException.conflict("BAD_ORDER_STATE", "Crates can only be scanned before pickup");
             }
             boolean damaged = Boolean.TRUE.equals(b.damaged());
+            String qr = b.qrCode() == null ? "" : b.qrCode().trim();
+            if (qr.isEmpty()) throw ApiException.badRequest("INVALID_QR", "qrCode required");
             Map<String, Object> crate = db.one(
-                    "UPDATE order_crates SET scanned_at = COALESCE(scanned_at, now()), damaged = ? " +
-                            "WHERE order_id = ? AND qr_code = ? RETURNING position, label",
-                    damaged, orderId, b.qrCode());
+                    "SELECT id, position, label FROM order_crates WHERE order_id = ? AND BTRIM(qr_code) = ?",
+                    orderId, qr);
+            if (crate == null) {
+                crate = db.one(
+                        "SELECT id, position, label FROM order_crates WHERE order_id = ? AND lower(BTRIM(qr_code)) = lower(?)",
+                        orderId, qr);
+            }
+            if (crate == null && qr.length() >= 6) {
+                crate = db.one(
+                        "SELECT id, position, label FROM order_crates " +
+                                "WHERE order_id = ? AND lower(?) LIKE '%' || lower(BTRIM(qr_code)) || '%' " +
+                                "ORDER BY length(BTRIM(qr_code)) DESC LIMIT 1",
+                        orderId, qr);
+            }
             if (crate == null) throw ApiException.badRequest("QR_MISMATCH", "This crate does not belong to this order");
+            db.update("UPDATE order_crates SET scanned_at = COALESCE(scanned_at, now()), damaged = ? WHERE id = ?",
+                    damaged, crate.get("id"));
             Map<String, Object> p = db.one("SELECT count(*) FILTER (WHERE scanned_at IS NOT NULL) AS scanned, count(*) AS total " +
                     "FROM order_crates WHERE order_id = ?", orderId);
             long scanned = ((Number) p.get("scanned")).longValue();
             long total = ((Number) p.get("total")).longValue();
-            return Json.map("crate", crate, "scanned", scanned, "total", total, "complete", scanned == total);
+            return Json.map("crate", Json.map("position", crate.get("position"), "label", crate.get("label")),
+                    "scanned", scanned, "total", total, "complete", scanned == total);
         });
     }
 

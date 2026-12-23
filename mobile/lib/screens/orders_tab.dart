@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -160,14 +161,20 @@ class _OrdersTabState extends State<OrdersTab> {
       }
 
       if (!mounted) return;
+
+      // Play the new-order tune and vibrate in a loop until the user accepts.
+      await DeliveryOrderListener.instance.playAlertSoundAndVibration();
+      if (!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => OrderDetailScreen(
           state: widget.state,
           orderId: orderId,
         ),
       ));
+      await DeliveryOrderListener.instance.stopAlert();
       await _load();
     } catch (e) {
+      await DeliveryOrderListener.instance.stopAlert();
       if (mounted) {
         if (e is ApiException && e.status == 404) {
           final code = e.code.isEmpty ? '' : ', ${e.code}';

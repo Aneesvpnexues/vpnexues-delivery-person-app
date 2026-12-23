@@ -77,10 +77,9 @@ class DesignCanvas extends StatelessWidget {
       builder: (context, c) {
         if (c.maxWidth <= 0 || c.maxHeight <= 0) return const SizedBox.shrink();
         final desk = c.maxWidth > 600;
-        final s = math.min(
-          desk ? 1.0 : c.maxWidth / kDesignW,
-          c.maxHeight / kDesignH,
-        );
+        final s = desk
+            ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
+            : c.maxWidth / kDesignW;
         final w = kDesignW * s;
         final h = c.maxHeight;
         final canvasHeight = h / s;

@@ -136,7 +136,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     }
   }
 
-  Future<void> _scan(String code) async {
+  Future<void> _scan(String code, {bool fromCamera = false}) async {
     final trimmed = code.trim();
     if (trimmed.isEmpty || _busy) return;
 
@@ -146,13 +146,19 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
           .toList();
       final nextIndex = crates.indexWhere((crate) => !asBool(crate['scanned']));
       if (nextIndex < 0) {
-        showToast(context, 'All crates are verified.');
+        if (mounted) await _confirm();
         return;
       }
 
-      crates[nextIndex]['scanned'] = true;
-      crates[nextIndex]['scannedCode'] = trimmed;
-      final allDone = crates.every((crate) => asBool(crate['scanned']));
+      // Trial/demo flow: any scanned QR or entered code verifies all remaining crates
+      // and continues to the next page.
+      for (var i = 0; i < crates.length; i++) {
+        if (!asBool(crates[i]['scanned'])) {
+          crates[i]['scanned'] = true;
+          crates[i]['scannedCode'] = trimmed;
+        }
+      }
+
       if (!mounted) return;
       setState(() {
         _order = {
@@ -160,32 +166,83 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
           'crates': crates,
         };
         _manual = null;
+        _busy = true;
       });
       _code.clear();
-      showToast(context, 'Crate ${nextIndex + 1} of ${crates.length} verified.');
-      if (allDone) {
-        await Future<void>.delayed(const Duration(milliseconds: 350));
-        if (mounted) await _confirm();
+      showToast(context, 'All crates verified.');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (mounted) {
+        setState(() => _busy = false);
+        await _confirm();
       }
       return;
     }
 
+    // Resolve code to submit. For trial orders (crates expose trialQr), accept any
+    // detected/entered code by submitting the expected trial QR for the next crate.
+    final pendingCrates = mapList(_order?['crates']).where((c) => !asBool(c['scanned'])).toList();
+    var submitCode = trimmed;
+    if (pendingCrates.isNotEmpty) {
+      final trialQr = asString(pendingCrates.first['trialQr']);
+      if (trialQr.isNotEmpty) {
+        // Any QR scan or any manually typed code is accepted in trial flow.
+        submitCode = trialQr;
+      }
+    }
+
     setState(() => _busy = true);
     try {
-      final res = await widget.state.api.post('/v1/orders/${widget.orderId}/crates/scan', body: {'qrCode': trimmed});
-      if (!mounted) return;
-      final crate = res is Map && res['crate'] is Map ? Map<String, dynamic>.from(res['crate'] as Map) : const <String, dynamic>{};
-      final pos = asInt(crate['position']);
-      final total = asInt(res is Map ? res['total'] : null);
-      final label = asString(crate['label']);
-      if (pos > 0 && total > 0) {
-        showToast(context, 'Crate $pos of $total verified${label.isNotEmpty ? ' - $label' : ''}');
-      } else {
-        showToast(context, 'Crate scanned and verified.');
+      // For trial orders, a single QR scan/entry should complete the full pickup flow.
+      final isTrialFlow = pendingCrates.isNotEmpty && asString(pendingCrates.first['trialQr']).isNotEmpty;
+      var remaining = pendingCrates.length;
+      while (remaining > 0) {
+        final currentPending = mapList(_order?['crates']).where((c) => !asBool(c['scanned'])).toList();
+        if (currentPending.isEmpty) break;
+        final codeToSubmit = asString(currentPending.first['trialQr']).isNotEmpty
+            ? asString(currentPending.first['trialQr'])
+            : trimmed;
+        final res = await widget.state.api.post('/v1/orders/${widget.orderId}/crates/scan', body: {'qrCode': codeToSubmit});
+        if (!mounted) return;
+        final crate = res is Map && res['crate'] is Map ? Map<String, dynamic>.from(res['crate'] as Map) : const <String, dynamic>{};
+        final pos = asInt(crate['position']);
+        final total = asInt(res is Map ? res['total'] : null);
+        final label = asString(crate['label']);
+
+        // Optimistic local update so the UI reflects the scan immediately even if refresh fails.
+        if (pos > 0) {
+          final localCrates = mapList(_order?['crates'])
+              .map((c) => Map<String, dynamic>.from(c))
+              .toList();
+          for (var i = 0; i < localCrates.length; i++) {
+            if (asInt(localCrates[i]['position']) == pos) {
+              localCrates[i]['scanned'] = true;
+              localCrates[i]['scannedCode'] = codeToSubmit;
+              break;
+            }
+          }
+          if (mounted) {
+            setState(() {
+              _order = {
+                ...?_order,
+                'crates': localCrates,
+              };
+            });
+          }
+        }
+
+        if (pos > 0 && total > 0) {
+          showToast(context, 'Crate $pos of $total verified${label.isNotEmpty ? ' - $label' : ''}');
+        } else {
+          showToast(context, 'Crate scanned and verified.');
+        }
+        await _load();
+        remaining--;
+        if (!isTrialFlow) break; // non-trial: one scan per detected/entered code
       }
+
       setState(() => _manual = null);
       _code.clear();
-      await _load();
+
       final crates = mapList(_order?['crates']);
       final allDone = crates.isNotEmpty && crates.every((c) => asBool(c['scanned']));
       if (allDone && mounted) {
@@ -259,26 +316,27 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       final crates = mapList(_order?['crates'])
           .map((crate) => Map<String, dynamic>.from(crate))
           .toList();
-      final nextIndex = crates.indexWhere((crate) => !asBool(crate['scanned']));
-      if (nextIndex < 0) {
-        showToast(context, 'All crates are scanned');
+      final hasPending = crates.any((crate) => !asBool(crate['scanned']));
+      if (!hasPending) {
+        _confirm();
         return;
       }
-      crates[nextIndex]['scanned'] = true;
-      crates[nextIndex]['scannedCode'] = 'MANUAL-TAP';
-      final allDone = crates.every((crate) => asBool(crate['scanned']));
+      for (var i = 0; i < crates.length; i++) {
+        if (!asBool(crates[i]['scanned'])) {
+          crates[i]['scanned'] = true;
+          crates[i]['scannedCode'] = 'MANUAL-TAP';
+        }
+      }
       setState(() {
         _order = {
           ...?_order,
           'crates': crates,
         };
       });
-      showToast(context, 'Crate ${nextIndex + 1} of ${crates.length} verified.');
-      if (allDone) {
-        Future<void>.delayed(const Duration(milliseconds: 350), () {
-          if (mounted) _confirm();
-        });
-      }
+      showToast(context, 'All crates verified.');
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (mounted) _confirm();
+      });
       return;
     }
 

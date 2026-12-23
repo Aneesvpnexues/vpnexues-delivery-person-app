@@ -9,7 +9,14 @@ class NewOrderAlertScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) {
+          await DeliveryOrderListener.instance.stopAlert();
+        }
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFF101418),
       body: SafeArea(
         child: Padding(
@@ -69,6 +76,7 @@ class NewOrderAlertScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

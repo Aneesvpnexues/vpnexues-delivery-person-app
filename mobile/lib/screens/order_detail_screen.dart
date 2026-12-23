@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -111,6 +112,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
     if (widget.isDemo) {
       if (status == 'assigned') {
+        await DeliveryOrderListener.instance.stopAlert();
         final updatedOrder = Map<String, dynamic>.from(o);
         final updatedTimeline = List<Map<String, dynamic>>.from(
           mapList(o['timeline']).map((event) => Map<String, dynamic>.from(event)),
@@ -147,6 +149,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       setState(() => _busy = true);
       try {
         await widget.state.api.post('/v1/orders/${widget.orderId}/accept');
+        await DeliveryOrderListener.instance.stopAlert();
         if (!mounted) return;
         showToast(context, 'Order accepted. Head to the hub.');
         await _load();
@@ -168,6 +171,54 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       await _open(HandOverScreen(state: widget.state, orderId: widget.orderId));
     } else {
       Navigator.of(context).maybePop();
+    }
+  }
+
+  Future<void> _reject(Map<String, dynamic> o) async {
+    final status = asString(o['status']);
+    if (status != 'assigned' && status != 'accepted') return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject this order?'),
+        content: const Text('The order will be cancelled and removed from your active list.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Keep order')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Reject', style: TextStyle(color: Color(0xFFC0392B))),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    if (widget.isDemo) {
+      final updatedOrder = Map<String, dynamic>.from(o);
+      updatedOrder['status'] = 'cancelled';
+      updatedOrder['cancelReason'] = 'Rejected by partner';
+      widget.state.upsertDemoOrder(updatedOrder);
+      if (!mounted) return;
+      showToast(context, 'Demo order rejected.');
+      Navigator.of(context).maybePop();
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      await widget.state.api.post('/v1/orders/${widget.orderId}/reject', body: {
+        'reason': 'Rejected by partner',
+      });
+      if (!mounted) return;
+      showToast(context, 'Order rejected.');
+      Navigator.of(context).maybePop();
+    } catch (e) {
+      if (mounted) {
+        showToast(context, e is ApiException ? e.message : 'Could not reject the order');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -565,17 +616,30 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 ? () => Navigator.of(context).maybePop()
                 : (_busy ? null : () => _primary(o)),
           ),
-          DTxt(
-            'Report a problem with this order',
-            x: 20,
-            y: 842,
-            w: 372,
-            s: 14,
-            wt: FontWeight.w600,
-            c: C.green,
-            align: TextAlign.center,
-            onTap: () => showToast(context, 'Open Help & support from your profile'),
-          ),
+          if (status == 'assigned' || status == 'accepted')
+            DTxt(
+              _busy ? 'Please wait…' : 'Reject order',
+              x: 20,
+              y: 842,
+              w: 372,
+              s: 14,
+              wt: FontWeight.w700,
+              c: const Color(0xFFC0392B),
+              align: TextAlign.center,
+              onTap: _busy ? null : () => _reject(o),
+            )
+          else
+            DTxt(
+              'Report a problem with this order',
+              x: 20,
+              y: 842,
+              w: 372,
+              s: 14,
+              wt: FontWeight.w600,
+              c: C.green,
+              align: TextAlign.center,
+              onTap: () => showToast(context, 'Open Help & support from your profile'),
+            ),
         ],
       ),
     );
