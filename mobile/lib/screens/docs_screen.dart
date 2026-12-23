@@ -396,6 +396,13 @@ class _DocsScreenState extends State<DocsScreen> {
               ),
         )
         .toList();
+    // Driving licence is mandatory, even when the server does not list it.
+    if (_data != null &&
+        _data!.requiredCount == null &&
+        byType['driving_licence'] == null &&
+        !missing.contains('driving_licence')) {
+      missing.add('driving_licence');
+    }
     final nextType = missing.isNotEmpty ? missing.first : 'aadhaar';
 
     // Use the standard grid unless the backend reports document types outside
@@ -703,15 +710,31 @@ class _DocsScreenState extends State<DocsScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  height: 19 / 13,
-                  color: Color(0xFF795109),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 19 / 13,
+                      color: Color(0xFF795109),
+                    ),
+                  ),
+                  // Also list the other documents that have not been added.
+                  if (notAdded.any((t) => !missing.contains(t)))
+                    Text(
+                      'Documents not added yet: ${notAdded.where((t) => !missing.contains(t)).map((t) => tr(context, docLabel(t))).join(', ')}.',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        height: 17 / 12,
+                        color: Color(0xFF795109),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 10),
@@ -838,6 +861,29 @@ class _DocsScreenState extends State<DocsScreen> {
                         height: 3.5,
                         child: const DecoratedBox(
                           decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
+                        ),
+                      ),
+                    if (type == 'driving_licence')
+                      Positioned(
+                        right: 8,
+                        top: 6,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            child: Text(
+                              'Mandatory',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: C.green,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     if (d == null)

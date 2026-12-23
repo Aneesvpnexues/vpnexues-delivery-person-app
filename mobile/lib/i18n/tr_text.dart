@@ -57,6 +57,7 @@ class Text extends m.StatelessWidget {
 }
 
 const Map<String, List<String>> _exact = {
+  "Mandatory": ["கட்டாயம்", "अनिवार्य", "നിർബന്ധം"],
   "How has delivering with VP Nexues been so far?": ["VP Nexues உடன் டெலிவரி செய்த அனுபவம் இதுவரை எப்படி?", "VP Nexues के साथ डिलीवरी का अनुभव अब तक कैसा रहा?", "VP Nexues-നൊപ്പം ഡെലിവറി അനുഭവം ഇതുവരെ എങ്ങനെ?"],
   "Orders": ["ஆர்டர்கள்", "ऑर्डर", "ഓർഡറുകൾ"],
   "Active": ["நடப்பு", "सक्रिय", "സജീവം"],

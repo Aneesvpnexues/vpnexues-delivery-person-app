@@ -103,6 +103,7 @@ class _OrdersTabState extends State<OrdersTab> {
       final list = res is List
           ? res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
           : <Map<String, dynamic>>[];
+      if (requestedTab == 'completed') await _fillMissingEarnings(list);
       if (!mounted) return;
       // Ignore stale responses after tab/range changes.
       if (requestedTab != _tab || requestedRange != _range || requestedSession != widget.state.sessionRevision) return;
@@ -132,6 +133,27 @@ class _OrdersTabState extends State<OrdersTab> {
         Future.microtask(_load);
       }
     }
+  }
+
+  /// The order list can report 0 for a delivered order that was paid. In that
+  /// case take the amount from the order detail: base + distance + tip.
+  Future<void> _fillMissingEarnings(List<Map<String, dynamic>> orders) async {
+    final zero = orders.where((o) =>
+        asString(o['status']).toLowerCase() != 'cancelled' &&
+        asString(o['id']).isNotEmpty &&
+        asInt(o['earningPaise']) == 0);
+    await Future.wait(zero.map((o) async {
+      try {
+        final res = await widget.state.api.get('/v1/orders/${asString(o['id'])}');
+        if (res is! Map) return;
+        final total = asInt(res['payBasePaise']) +
+            asInt(res['payDistancePaise']) +
+            asInt(res['tipPaise']);
+        if (total > 0) o['earningPaise'] = total;
+      } catch (_) {
+        // Keep the list value if the detail cannot be loaded.
+      }
+    }));
   }
 
   Future<void> _setOnline() async {

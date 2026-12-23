@@ -105,9 +105,19 @@ class _VerificationDashboardScreenState
         if (response is! Map) {
           throw const FormatException('The verification response is invalid.');
         }
-        final snapshot = VerificationSnapshot.fromJson(
-          Map<String, dynamic>.from(response),
-        );
+        final data = Map<String, dynamic>.from(response);
+        // Driving licence is mandatory, even when the server does not list it.
+        final docs = data['documents'];
+        final missing = data['missing'];
+        if (data['requiredDocuments'] == null &&
+            data['requiredCount'] == null &&
+            docs is List &&
+            missing is List &&
+            !docs.any((d) => d is Map && d['type'] == 'driving_licence') &&
+            !missing.contains('driving_licence')) {
+          data['missing'] = [...missing, 'driving_licence'];
+        }
+        final snapshot = VerificationSnapshot.fromJson(data);
         if (!mounted ||
             !_isCurrent(requestId, requestSession, expectedPartner)) {
           return;
