@@ -341,7 +341,8 @@ class DImg extends StatelessWidget {
   const DImg(
     this.asset, {
     super.key,
-    required this.x,
+    this.x,
+    this.right,
     required this.y,
     required this.w,
     required this.h,
@@ -350,7 +351,8 @@ class DImg extends StatelessWidget {
   });
 
   final String asset;
-  final double x;
+  final double? x;
+  final double? right;
   final double y;
   final double w;
   final double h;
@@ -361,6 +363,7 @@ class DImg extends StatelessWidget {
   Widget build(BuildContext context) {
     return Positioned(
       left: x,
+      right: right,
       top: y,
       width: w,
       height: h,
@@ -458,9 +461,20 @@ class Logo extends StatelessWidget {
 }
 
 class Backdrop extends StatelessWidget {
-  const Backdrop({super.key, this.outlines = const []});
+  const Backdrop({
+    super.key,
+    this.outlines = const [],
+    this.showLeaf = true,
+    this.leafX = 326,
+    this.leafRight,
+    this.leafY = 0,
+  });
 
   final List<Rect> outlines;
+  final bool showLeaf;
+  final double? leafX;
+  final double? leafRight;
+  final double leafY;
 
   @override
   Widget build(BuildContext context) {
@@ -468,7 +482,15 @@ class Backdrop extends StatelessWidget {
       children: [
         const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
         const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
-        const DImg('assets/art/leaves.png', x: 326, y: 0, w: 86, h: 86),
+        if (showLeaf)
+          DImg(
+            'assets/art/leaves.png',
+            x: leafRight == null ? leafX : null,
+            right: leafRight,
+            y: leafY,
+            w: 86,
+            h: 86,
+          ),
         for (final o in outlines)
           DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
       ],
