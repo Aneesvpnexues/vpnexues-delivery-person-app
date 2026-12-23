@@ -545,27 +545,120 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                 height: 28 / 21,
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              l.partnerId(
-                                asString(me['partnerCode']),
-                                location,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 12.5,
-                                color: Color(0xFFDFEEE0),
-                                height: 17 / 12.5,
-                              ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                if (asString(me['partnerCode']).isNotEmpty) ...[
+                                  Container(
+                                    height: 24,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x21FFFFFF),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFFBFEAD0),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          asString(me['partnerCode']),
+                                          maxLines: 1,
+                                          style: const TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFFBFEAD0),
+                                            height: 14 / 11,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Flexible(
+                                  child: Container(
+                                    height: 24,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x21FFFFFF),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: BoxDecoration(
+                                            color: kycColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            _kycLabel(l, kycStatus),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: kycColor,
+                                              height: 14 / 11,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 8),
-                            Pill(
-                              label: _kycLabel(l, kycStatus),
-                              bg: const Color(0x21FFFFFF),
-                              fg: kycColor,
-                            ),
+                            if (location.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                height: 24,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x21FFFFFF),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      LucideIcons.mapPin,
+                                      size: 11,
+                                      color: Color(0xFFD7E8D8),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      location,
+                                      style: const TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: Color(0xFFD7E8D8),
+                                        height: 15.6 / 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -599,15 +692,17 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                       Icon(statIcons[i], size: 13, color: const Color(0xFFDFEE91)),
                                       const SizedBox(width: 5),
                                       Flexible(
-                                        child: Text(
-                                          stats[i].$1,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: Colors.white,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            stats[i].$1,
+                                            maxLines: 1,
+                                            style: const TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 15.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
                                           ),
                                         ),
                                       ),
