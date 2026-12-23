@@ -1,0 +1,28 @@
+target/
+uploads/
+*.log
+npm-debug.log*
+.npm/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local ignores (from pushed codes)
+*.err
+.pgbin/
+.pgdata/
+pg/
+
+# Environment variables and local secrets (Supabase/Firebase credentials) must
+# never be committed. Keep .env.example available as the shared template.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
