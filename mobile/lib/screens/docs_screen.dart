@@ -457,6 +457,7 @@ class _DocsScreenState extends State<DocsScreen> {
                       attention: attention,
                       missing: missing,
                       byType: byType,
+                      notAdded: types.where((t) => byType[t] == null).toList(),
                     ),
                     const SizedBox(height: 14),
 
@@ -670,6 +671,7 @@ class _DocsScreenState extends State<DocsScreen> {
     required List attention,
     required List<String> missing,
     required Map<String, Map<String, dynamic>> byType,
+    required List<String> notAdded,
   }) {
     if (attention.isNotEmpty || missing.isNotEmpty) {
       final hasAttention = attention.isNotEmpty;
@@ -757,7 +759,9 @@ class _DocsScreenState extends State<DocsScreen> {
             child: Text(
               _loading
                   ? 'Loading your documents…'
-                  : 'No missing documents reported.',
+                  : notAdded.isEmpty
+                      ? 'No missing documents reported.'
+                      : 'Documents not added yet: ${notAdded.map((t) => tr(context, docLabel(t))).join(', ')}.',
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,

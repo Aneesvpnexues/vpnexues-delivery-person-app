@@ -868,7 +868,7 @@ class _BankScreenState extends State<BankScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${asString(m['type']) == 'upi' ? 'UPI' : 'Bank'} · added ${dateOnly(m['createdAt'])}${asBool(m['isPrimary']) ? ' · primary' : asBool(m['isBackup']) ? ' · backup' : ''}',
+                      '${asString(m['type']) == 'upi' ? 'UPI' : 'Bank'}${parseDate(m['createdAt']) == null ? '' : ' · added ${dateOnly(m['createdAt'])}'}${asBool(m['isPrimary']) ? ' · primary' : asBool(m['isBackup']) ? ' · backup' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
