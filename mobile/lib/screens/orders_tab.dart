@@ -28,6 +28,7 @@ class _OrdersTabState extends State<OrdersTab> {
   bool _creatingDemo = false;
   bool _searchOpen = false;
   bool _loadingInFlight = false;
+  late int _session;
   final _search = TextEditingController();
 
   static const _ranges = [('Today', 'today'), ('This week', 'week'), ('This month', 'month'), ('All time', 'all')];
@@ -36,6 +37,7 @@ class _OrdersTabState extends State<OrdersTab> {
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionRevision;
     widget.state.addListener(_onAppStateChanged);
     _load();
   }
@@ -43,7 +45,14 @@ class _OrdersTabState extends State<OrdersTab> {
   void _onAppStateChanged() {
     // Refresh when app state changes (e.g. demo order stored), but avoid
     // overlapping requests.
-    if (mounted && !_loading) _load();
+    if (!mounted) return;
+    if (_session != widget.state.sessionRevision) {
+      _session = widget.state.sessionRevision;
+      setState(() { _items.clear(); _loading = false; });
+      if (widget.state.loggedIn) _load();
+      return;
+    }
+    if (!_loading) _load();
   }
 
   @override
@@ -72,6 +81,7 @@ class _OrdersTabState extends State<OrdersTab> {
     _loadingInFlight = true;
     final requestedTab = _tab;
     final requestedRange = _range;
+    final requestedSession = widget.state.sessionRevision;
     if (mounted) setState(() => _loading = true);
     try {
       final query = <String, String>{'tab': requestedTab};
@@ -83,7 +93,7 @@ class _OrdersTabState extends State<OrdersTab> {
           : <Map<String, dynamic>>[];
       if (!mounted) return;
       // Ignore stale responses after tab/range changes.
-      if (requestedTab != _tab || requestedRange != _range) return;
+      if (requestedTab != _tab || requestedRange != _range || requestedSession != widget.state.sessionRevision) return;
       setState(() {
         _items
           ..clear()
@@ -92,13 +102,13 @@ class _OrdersTabState extends State<OrdersTab> {
       });
     } catch (e) {
       if (!mounted) return;
-      if (requestedTab != _tab || requestedRange != _range) return;
+      if (requestedTab != _tab || requestedRange != _range || requestedSession != widget.state.sessionRevision) return;
       setState(() => _loading = false);
       showToast(context, e is ApiException ? e.message : 'Could not load orders');
     } finally {
       _loadingInFlight = false;
       // If filters changed while a request was in flight, reload latest.
-      if (mounted && (requestedTab != _tab || requestedRange != _range)) {
+      if (mounted && widget.state.loggedIn && (requestedTab != _tab || requestedRange != _range || requestedSession != widget.state.sessionRevision)) {
         Future.microtask(_load);
       }
     }
@@ -226,7 +236,7 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
           _segmented(y: _tab == 'completed' ? 102 : 104),
 
-          if (_tab == 'active' && !offline) ...[
+          if (_tab == 'active' && (!offline || _items.isNotEmpty)) ...[
             Positioned(
               left: 20,
               top: 176,
@@ -245,7 +255,7 @@ class _OrdersTabState extends State<OrdersTab> {
               ),
             ),
             DTxt(
-              _loading ? 'Loading your orders…' : '${_items.length} active order${_items.length == 1 ? '' : 's'}',
+              _loading ? 'Loading your orders…' : '${_items.length} active order${_items.length == 1 ? '' : 's'}${offline ? ' · Offline' : ''}',
               x: 20,
               y: 215,
               s: 13,
@@ -272,7 +282,7 @@ class _OrdersTabState extends State<OrdersTab> {
               ),
           ],
 
-          if (offline) ...[
+          if (offline && _items.isEmpty) ...[
             DBox(x: 20, y: 178, w: 372, h: 67, r: 22, bg: const Color(0xFFFFF5D9), border: Border.all(color: const Color(0xFFF0DC8C))),
             const Positioned(left: 36, top: 203, child: Icon(LucideIcons.wifiOff, size: 16, color: Color(0xFF795109))),
             Positioned(
@@ -543,7 +553,8 @@ class _OrdersTabState extends State<OrdersTab> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
-                setState(() => _tab = tabs[j].$1);
+                if (_tab == tabs[j].$1) return;
+                setState(() { _tab = tabs[j].$1; _items.clear(); });
                 _load();
               },
               child: Center(

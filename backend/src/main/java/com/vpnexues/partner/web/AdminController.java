@@ -71,6 +71,24 @@ public class AdminController {
         return service.documentQueue(status);
     }
 
+    @GetMapping("/document-versions")
+    public List<Map<String,Object>> renewals() {
+        current.requireRole(current.admin(), "ops");
+        return service.renewalQueue();
+    }
+
+    @GetMapping("/document-versions/{id}/files")
+    public List<Map<String,Object>> renewalFiles(@PathVariable String id) {
+        current.requireRole(current.admin(), "ops");
+        return service.renewalFiles(id);
+    }
+
+    @PostMapping("/document-versions/{id}/review")
+    public Map<String,Object> reviewRenewal(@PathVariable String id, @Valid @RequestBody Dtos.DocReview body) {
+        current.requireRole(current.admin(), "ops");
+        return service.reviewRenewal(id, body);
+    }
+
     @PostMapping("/documents/{id}/review")
     public Map<String, Object> review(@PathVariable String id, @Valid @RequestBody Dtos.DocReview body) {
         current.requireRole(current.admin(), "ops");

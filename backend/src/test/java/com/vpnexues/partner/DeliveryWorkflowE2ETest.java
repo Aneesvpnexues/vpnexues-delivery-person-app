@@ -144,10 +144,10 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_VERSIONS|ASSERT|expected=14|actual=").append(applied)
-                    .append('|').append(applied == 14 ? "PASS" : "FAIL")
+            REPORT.append("LOCAL_FLYWAY_VERSIONS|ASSERT|expected=15|actual=").append(applied)
+                    .append('|').append(applied == 15 ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 14, "V1-V14 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == 15, "V1-V15 applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
@@ -313,6 +313,18 @@ class DeliveryWorkflowE2ETest {
                     "status=picked_up in DB");
             check("PICKED_UP_AT_PERSISTED", jdbc.queryForObject("SELECT picked_up_at IS NOT NULL FROM orders WHERE id = ?", Boolean.class, orderId),
                     "picked_up_at set");
+
+            // Simulate expiry and a KYC change during an already picked-up delivery.
+            String licenceId = jdbc.queryForObject(
+                    "INSERT INTO partner_documents(partner_id,type,status,valid_until) VALUES (?::uuid,'driving_licence','verified',current_date+1) RETURNING id::text",
+                    String.class, partnerId);
+            jdbc.update("INSERT INTO document_versions(document_id,s3_keys,valid_until,status) VALUES (?::uuid,ARRAY['synthetic-test'],current_date+365,'in_review')", licenceId);
+            jdbc.update("UPDATE partner_documents SET valid_until=current_date-1 WHERE id=?::uuid", licenceId);
+            jdbc.update("UPDATE partners SET kyc_status='in_review',is_online=false WHERE id=?::uuid", partnerId);
+            ResponseEntity<List> stillActive = getList("/v1/orders?tab=active", partnerToken);
+            record("ACTIVE_AFTER_KYC_AND_EXPIRY", "GET", "/v1/orders?tab=active", 200, stillActive, "active order retained");
+            check("ACTIVE_ORDER_RETAINED", stillActive.getBody().stream()
+                    .anyMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "owned active order remains visible");
 
             // Arrive at the delivery location.
             ResponseEntity<Map> arrived = post("/v1/orders/" + orderId + "/arrive",
@@ -518,14 +530,16 @@ class DeliveryWorkflowE2ETest {
                     "notification_category", "order_status", "otp_purpose", "partner_status", "payout_kind",
                     "payout_method_type", "payout_status", "sos_status", "ticket_status", "vehicle_type",
                     "verification_status");
-            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 25, "25 local app tables");
+            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 26, "26 local app tables");
             check("LOCAL_ENUM_COUNT", localEnums.size() == 16, "16 local enum types");
-            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(new HashSet<>(localAppTables)),
-                    "local app tables match verified remote public app tables");
+            Set<String> expectedLocalTables = new HashSet<>(expectedRemoteAppTables);
+            expectedLocalTables.add("document_versions");
+            check("SCHEMA_COMPARE_TABLES", expectedLocalTables.equals(new HashSet<>(localAppTables)),
+                    "local tables match remote inventory plus document_versions");
             check("SCHEMA_COMPARE_ENUMS", expectedRemoteEnums.equals(new HashSet<>(localEnums)),
                     "local enum types match verified remote public enums");
             check("LOCAL_RLS_TABLES", rlsCount == localAppTables.size(),
-                    "all 25 local app tables RLS-enabled");
+                    "all local app tables RLS-enabled");
             check("LOCAL_RLS_POLICIES", policyCount == 0, "no local public RLS policies");
             REPORT.append("EXPECTED_DIFFERENCE|remote public.schema_migrations vs local public.flyway_schema_history|"
                     + "both migration-history tables are outside the 25 app tables\n");

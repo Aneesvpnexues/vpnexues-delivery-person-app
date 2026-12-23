@@ -239,7 +239,9 @@ class AppState extends ChangeNotifier {
       );
     }
     localDocuments.remove(typeKey);
-    documentPreviews[typeKey] = Uint8List.fromList(bytes);
+    if (submitted['documentId'] == null && submitted['document_id'] == null) {
+      documentPreviews[typeKey] = Uint8List.fromList(bytes);
+    }
     _documentRevision++;
     _documentStatusRequest = null;
     if (!_disposed) notifyListeners();

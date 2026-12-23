@@ -41,15 +41,30 @@ public class StorageService {
     }
 
     public void store(String partnerId, String key, byte[] bytes) {
-        if (!key.startsWith("partners/" + partnerId + "/documents/")) {
+        if (!key.matches("partners/" + java.util.regex.Pattern.quote(partnerId) + "/documents/[a-z_]+/(front|back|single)-[0-9a-f-]{36}\\.(jpg|png|pdf)")) {
             throw ApiException.badRequest("BAD_S3_KEY", "Upload the file with an upload URL first");
         }
+        String signature = key.endsWith(".jpg") ? "ffd8ff" : key.endsWith(".png") ? "89504e470d0a1a0a" : "255044462d";
+        if (bytes.length > 10 * 1024 * 1024 || !java.util.HexFormat.of().formatHex(bytes, 0, Math.min(8, bytes.length)).startsWith(signature))
+            throw ApiException.badRequest("INVALID_UPLOAD", "Upload a supported file");
         Path target = resolve(key);
         try {
             Files.createDirectories(target.getParent());
-            Files.write(target, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        } catch (java.nio.file.FileAlreadyExistsException e) {
+            throw ApiException.conflict("FILE_EXISTS", "Upload a new file");
         } catch (IOException e) {
             throw new ApiException(500, "STORAGE_FAILED", "Could not save the file");
+        }
+    }
+
+    public void verify(String key) {
+        try {
+            Path p = resolve(key);
+            long size = Files.size(p);
+            if (size <= 0 || size > 10 * 1024 * 1024 || !Files.isRegularFile(p)) throw new IOException();
+        } catch (IOException e) {
+            throw ApiException.badRequest("INVALID_UPLOAD", "Upload a supported file before submitting");
         }
     }
 

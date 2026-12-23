@@ -37,6 +37,22 @@ public class DocumentController {
         return ResponseEntity.status(201).body(service.submit(type, body));
     }
 
+    @GetMapping("/documents/{id}/files")
+    public java.util.List<Map<String,Object>> files(@PathVariable String id) {
+        return service.files(id);
+    }
+
+    @DeleteMapping("/documents/{id}")
+    public void delete(@PathVariable String id) {
+        throw com.vpnexues.partner.common.ApiException.conflict("DOCUMENT_IMMUTABLE", "Submitted documents cannot be deleted");
+    }
+
+    public record Correction(String reason, String description) {}
+    @PostMapping("/documents/{id}/correction")
+    public Map<String,Object> correction(@PathVariable String id, @RequestBody Correction body) {
+        return service.correction(id, body.reason(), body.description());
+    }
+
     @GetMapping("/vehicle")
     public Map<String, Object> vehicle() {
         return service.vehicle();

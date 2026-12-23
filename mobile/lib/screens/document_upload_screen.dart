@@ -166,11 +166,14 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final first = DateTime(now.year - 5);
+    final last = DateTime(now.year + 30);
+    final initial = _validUntil ?? DateTime(now.year + 1, now.month, now.day);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _validUntil ?? DateTime(now.year + 1, now.month, now.day),
-      firstDate: DateTime(now.year - 5),
-      lastDate: DateTime(now.year + 30),
+      initialDate: initial.isBefore(first) ? first : initial.isAfter(last) ? last : initial,
+      firstDate: first,
+      lastDate: last,
     );
     if (picked != null && mounted) setState(() => _validUntil = picked);
   }
@@ -264,6 +267,13 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
       setState(() => _error = 'Choose a photo of the document first');
       return;
     }
+    if (widget.type == 'driving_licence' && ['verified', 'expired'].contains(widget.existing?['status'])) {
+      final today = DateTime.now();
+      if (_validUntil == null || !_validUntil!.isAfter(DateTime(today.year, today.month, today.day))) {
+        setState(() => _error = 'Enter a future licence expiry date.');
+        return;
+      }
+    }
     if (_needsConsent && !_consent) {
       setState(() => _error = 'Consent is required for e-KYC');
       return;
@@ -325,7 +335,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             const Backdrop(),
             BackBar(title: docLabel(widget.type)),
             DTxt(
-              existing == null
+              ['verified', 'expired'].contains(existing?['status'])
+                  ? 'Upload the renewed licence and enter its expiry date.'
+                  : existing == null
                   ? 'Upload a clear photo of the original.'
                   : 'Document selected. You can replace it with a new photo.',
               x: 20,
@@ -454,19 +466,19 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                       onPressed: _busy ? null : _removeLocalDocument,
                       icon: const Icon(LucideIcons.trash2, color: C.danger),
                     ),
-                  ] else if (existing != null) ...[
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'About document removal',
-                      onPressed: _busy ? null : _explainRemoval,
-                      icon: const Icon(LucideIcons.info, color: C.muted),
-                    ),
                   ] else if (hasImage) ...[
                     const SizedBox(width: 8),
                     IconButton(
                       tooltip: 'Remove selected photo',
                       onPressed: _busy ? null : _removePhoto,
                       icon: const Icon(LucideIcons.trash2, color: C.danger),
+                    ),
+                  ] else if (existing != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'About document removal',
+                      onPressed: _busy ? null : _explainRemoval,
+                      icon: const Icon(LucideIcons.info, color: C.muted),
                     ),
                   ],
                 ],
@@ -526,8 +538,8 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                 ],
               ),
             ),
-            const DTxt(
-              'Expiry date (optional)',
+            DTxt(
+              widget.type == 'driving_licence' && ['verified', 'expired'].contains(existing?['status']) ? 'Renewed expiry date' : 'Expiry date (optional)',
               x: 20,
               y: 477,
               s: 13,
@@ -635,7 +647,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               ),
             Btn(
               y: 782,
-              label: _busy ? 'SAVING…' : 'SAVE DOCUMENT',
+              label: _busy ? 'SAVING…' : ['verified', 'expired'].contains(existing?['status']) ? 'SUBMIT RENEWAL' : 'SAVE DOCUMENT',
               onTap: _busy || !hasImage ? null : _save,
             ),
           ],

@@ -398,7 +398,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
               child: const Icon(LucideIcons.check, size: 28, color: Colors.white),
             ),
           DTxt(
-            all ? 'All crates verified' : trial ? 'Trial: tap the frame to scan the next crate' : 'Point at the QR label on each crate',
+            all ? 'All crates verified' : trial ? 'Trial: tap the frame to scan the next crate' : 'Enter the code printed on each crate',
             x: 20,
             y: 379,
             w: 372,
@@ -472,7 +472,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> {
 
           Btn(
             y: 792,
-            label: _busy ? 'PLEASE WAIT…' : all ? 'CONFIRM PICKUP & START TRIP' : 'SCAN ${crates.length - scanned} MORE CRATE${crates.length - scanned == 1 ? '' : 'S'}',
+            label: _busy ? 'PLEASE WAIT…' : all ? 'CONFIRM PICKUP & START TRIP' : trial ? 'SCAN NEXT CRATE' : 'ENTER CRATE CODE',
             kind: all ? BtnKind.primary : BtnKind.muted,
             onTap: _busy ? null : (all ? _confirm : _tapScan),
           ),
