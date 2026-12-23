@@ -503,7 +503,15 @@ class PartnerApiTest {
         Map<String,Object> body = Map.of("s3Keys", List.of(key), "validUntil", java.time.LocalDate.now().plusYears(1).toString());
         ok(post("/v1/documents/driving_licence/submit",
                 Map.of("s3Keys", List.of(key), "validUntil", java.time.LocalDate.now().minusDays(1).toString()), partnerToken, null), 400);
-        String otherToken = jwtService.issueAccess(java.util.UUID.randomUUID().toString());
+        Integer cityId = jdbc.queryForObject("SELECT id FROM cities ORDER BY id LIMIT 1", Integer.class);
+        String otherPartnerId = java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO partners (id, partner_code, full_name, phone, city_id, vehicle_type, " +
+                        "status, kyc_status, referral_code, password_hash) VALUES (?::uuid, ?, ?, ?, ?, 'motorbike', " +
+                        "'active', 'verified', ?, 'unused')",
+                otherPartnerId, "TST-" + java.util.UUID.randomUUID(), "Other Document Partner",
+                "+919" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 9),
+                cityId, "REF-" + java.util.UUID.randomUUID());
+        String otherToken = jwtService.issueAccess(otherPartnerId);
         ok(post("/v1/documents/" + id + "/correction", Map.of("reason","Name correction","description","Please review spelling"), otherToken, null), 404);
         var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> post("/v1/documents/driving_licence/submit", body, partnerToken, null));
         var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> post("/v1/documents/driving_licence/submit", body, partnerToken, null));

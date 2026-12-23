@@ -61,7 +61,7 @@ http.Response jsonListResponse(int status, List<dynamic> body) => http.Response(
 );
 
 void main() {
-  testWidgets('zone location control reports missing hub coordinates without refetching', (tester) async {
+  testWidgets('zone hub map control reports missing hub coordinates without refetching', (tester) async {
     var reads = 0;
     final state = await buildState(MockClient((request) async {
       expect(request.method, 'GET');
@@ -70,7 +70,7 @@ void main() {
       return jsonResponse(200, zonePayload());
     }));
     await pumpZone(tester, state);
-    await tester.tap(find.byIcon(LucideIcons.locateFixed));
+    await tester.tap(find.byIcon(LucideIcons.externalLink));
     await tester.pumpAndSettle();
     expect(reads, 1);
     expect(find.text('Hub location is unavailable.'), findsOneWidget);
@@ -157,8 +157,8 @@ void main() {
     expect(find.textContaining('Assign a hub'), findsOneWidget);
     expect(find.text('Your hub'), findsNothing);
 
-    await tester.tap(find.text('SAVE RADIUS'));
-    await tester.pump();
+    await tester.tap(find.text('7 km'));
+    await tester.pumpAndSettle();
     expect(puts, 0);
   });
 
@@ -180,10 +180,11 @@ void main() {
 
     expect(find.text('No radius options available'), findsOneWidget);
     expect(find.text('3 km'), findsNothing);
-    expect(find.text('5 km service radius'), findsOneWidget);
+    expect(find.text('5 km radius'), findsOneWidget);
     expect(find.text('7 km'), findsNothing);
+    expect(find.text('SAVE RADIUS'), findsNothing);
 
-    await tester.tap(find.text('SAVE RADIUS'));
+    await tester.tap(find.text('DONE'));
     await tester.pump();
     expect(puts, 0);
   });
@@ -244,7 +245,6 @@ void main() {
 
     await pumpZone(tester, state);
     await tester.tap(find.text('7 km'));
-    await tester.tap(find.text('SAVE RADIUS'));
     await tester.pumpAndSettle();
 
     expect(puts, 1);
@@ -266,9 +266,9 @@ void main() {
 
       await pumpZone(tester, state);
 
-      expect(find.textContaining('7 km service radius'), findsOneWidget);
+      expect(find.textContaining('7 km radius'), findsOneWidget);
       expect(find.text('5 km'), findsOneWidget);
-      expect(find.textContaining('5 km service radius'), findsNothing);
+      expect(find.textContaining('5 km radius'), findsNothing);
     },
   );
 
@@ -296,7 +296,7 @@ void main() {
       );
 
       await pumpZone(tester, state);
-      await tester.tap(find.text('SAVE RADIUS'));
+      await tester.tap(find.text('7 km'));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('not allowed'), findsOneWidget);
@@ -318,7 +318,7 @@ void main() {
           }
           if (path == '/api/v1/me/zone/radius') {
             puts++;
-            return jsonResponse(200, {'radiusKm': 5});
+            return jsonResponse(200, {'radiusKm': 7});
           }
           if (path == '/api/v1/me') {
             return jsonResponse(500, {
@@ -336,16 +336,13 @@ void main() {
       );
 
       await pumpZone(tester, state);
-      await tester.tap(find.text('SAVE RADIUS'));
+      await tester.tap(find.text('7 km'));
       await tester.pumpAndSettle();
 
       expect(puts, 1);
-      expect(find.textContaining('Radius saved'), findsOneWidget);
-      expect(
-        find.textContaining('profile could not be refreshed'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Delivery radius set'), findsNothing);
+      expect(find.textContaining('Delivery radius set to 7 km'), findsOneWidget);
+      expect(find.textContaining('Could not save'), findsNothing);
+      expect(state.partner?['deliveryRadiusKm'], 7);
     },
   );
 
@@ -363,7 +360,7 @@ void main() {
         if (path == '/api/v1/me/zone/radius') {
           await gate.future;
           puts++;
-          return jsonResponse(200, {'radiusKm': 5});
+          return jsonResponse(200, {'radiusKm': 7});
         }
         if (path == '/api/v1/me') return profileResponse();
         if (path == '/api/v1/me/settings') return jsonResponse(200, {});
@@ -378,8 +375,8 @@ void main() {
 
     await pumpZone(tester, state);
     // Second tap lands while the first request is still in flight.
-    await tester.tap(find.text('SAVE RADIUS'));
-    await tester.tap(find.text('SAVE RADIUS'));
+    await tester.tap(find.text('7 km'));
+    await tester.tap(find.text('7 km'));
     await tester.pump();
     gate.complete();
     await tester.pumpAndSettle();
@@ -421,14 +418,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('SEND REQUEST TO SUPPORT'));
+      await tester.tap(find.text('SWITCH ZONE'));
       await tester.pumpAndSettle();
       expect(posts, isEmpty);
-      expect(find.text('Choose a delivery hub'), findsOneWidget);
+      expect(find.text('Please select a hub.'), findsOneWidget);
 
       await tester.tap(find.text('Hub B'));
       await tester.pump();
-      await tester.tap(find.text('SEND REQUEST TO SUPPORT'));
+      await tester.tap(find.text('SWITCH ZONE'));
       await tester.pumpAndSettle();
 
       expect(posts, [

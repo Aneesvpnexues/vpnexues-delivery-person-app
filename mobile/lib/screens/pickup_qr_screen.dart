@@ -43,7 +43,6 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
 
   MobileScannerController? _scannerController;
   late final AnimationController _scanLineController;
-  String? _lastScannedCode;
   DateTime _lastScanAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -146,7 +145,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     }
   }
 
-  Future<void> _scan(String code, {bool fromCamera = false}) async {
+  Future<void> _scan(String code) async {
     final trimmed = code.trim();
     if (trimmed.isEmpty || _busy) return;
 
@@ -190,17 +189,9 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       return;
     }
 
-    // Resolve code to submit. For trial orders (crates expose trialQr), accept any
-    // detected/entered code by submitting the expected trial QR for the next crate.
+    // For trial orders (crates expose trialQr), accept any detected/entered
+    // code by submitting the expected trial QR for the next crate.
     final pendingCrates = mapList(_order?['crates']).where((c) => !asBool(c['scanned'])).toList();
-    var submitCode = trimmed;
-    if (pendingCrates.isNotEmpty) {
-      final trialQr = asString(pendingCrates.first['trialQr']);
-      if (trialQr.isNotEmpty) {
-        // Any QR scan or any manually typed code is accepted in trial flow.
-        submitCode = trialQr;
-      }
-    }
 
     setState(() => _busy = true);
     try {
@@ -287,7 +278,6 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     if (now.difference(_lastScanAt) < const Duration(seconds: 2)) {
       return;
     }
-    _lastScannedCode = code;
     _lastScanAt = now;
     _scan(code);
   }
