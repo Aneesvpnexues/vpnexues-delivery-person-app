@@ -77,11 +77,15 @@ class DesignCanvas extends StatelessWidget {
       builder: (context, c) {
         if (c.maxWidth <= 0 || c.maxHeight <= 0) return const SizedBox.shrink();
         final desk = c.maxWidth > 600;
+        // Keep the canvas above the Android navigation bar / gesture area.
+        // viewPadding does not change when the keyboard opens.
+        final systemBottom = MediaQuery.viewPaddingOf(context).bottom;
+        final usableHeight = math.max(0.0, c.maxHeight - systemBottom);
         final s = desk
-            ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
+            ? math.min(1.0, math.min(c.maxWidth / kDesignW, usableHeight / kDesignH))
             : c.maxWidth / kDesignW;
         final w = kDesignW * s;
-        final h = c.maxHeight;
+        final h = usableHeight;
         final canvasHeight = h / s;
         final left = (c.maxWidth - w) / 2;
         final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
@@ -103,11 +107,17 @@ class DesignCanvas extends StatelessWidget {
                     // Every screen sits inside a Scaffold so that toasts
                     // (ScaffoldMessenger), Material-dependent widgets and
                     // keyboard presentation always have a host.
-                    child: Scaffold(
-                      backgroundColor: bg,
-                      resizeToAvoidBottomInset: false,
-                      body: SizedBox.expand(
-                        child: ColoredBox(color: bg, child: child),
+                    // The inset is already reserved above, so children
+                    // must not add it a second time.
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: Scaffold(
+                        backgroundColor: bg,
+                        resizeToAvoidBottomInset: false,
+                        body: SizedBox.expand(
+                          child: ColoredBox(color: bg, child: child),
+                        ),
                       ),
                     ),
                   ),

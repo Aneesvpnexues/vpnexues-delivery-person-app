@@ -149,7 +149,7 @@ class _OrdersTabState extends State<OrdersTab> {
       final orderId = asString(map['orderId'], asString(map['id'])).trim();
       if (orderId.isEmpty) {
         if (mounted) {
-          showToast(context, 'Demo order was created but no order ID was returned. Pull to refresh orders.');
+         showToast(context, asString(map['message'], 'Could not create a demo order'));
           await _load();
         }
         return;

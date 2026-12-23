@@ -76,7 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         : 'No hub';
     final km = asInt(me['deliveryRadiusKm'], 5);
     final navApp = asString(_s?['navigationApp'], 'google_maps');
-    final lang = asString(me['language'], 'en');
+    final lang = widget.state.locale.languageCode;
 
     Widget toggle(String key, String label) => ToggleSwitch(
       on: _b(key),

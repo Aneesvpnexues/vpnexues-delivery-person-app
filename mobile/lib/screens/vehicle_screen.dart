@@ -404,7 +404,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
             ),
           ],
           Btn(
-            y: 782,
+            y: 795,
             label: _documentsFailed ? 'RETRY DOCUMENT STATUS' : insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
             onTap: _documentsFailed ? _load : () => _upload('vehicle_insurance'),
           ),

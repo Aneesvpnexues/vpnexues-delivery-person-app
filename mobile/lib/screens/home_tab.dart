@@ -504,16 +504,18 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: state))),
-                    child: Row(
+                    // Shrinks long translations instead of cutting them off.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
                       children: [
-                        Flexible(
-                          child: Text(
+                        Text(
                             '· ${asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '')} · ${asInt(partner['deliveryRadiusKm'], 5)} km',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                                 fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
-                          ),
                         ),
                         Text(
                           ' · ${l.change}',
@@ -522,6 +524,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                               fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
                         ),
                       ],
+                    ),
                     ),
                   ),
                 ),
@@ -974,34 +977,48 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             ),
           ] else ...[
             Pill(
-              x: 131,
+              x: 86,
               y: 210,
-              w: 150,
+              w: 240,
               label: _loading ? l.checkingOrders : l.allCaughtUp,
               bg: const Color(0xFF356D35),
               fg: const Color(0xFFDFEE91),
             ),
-            DTxt(
-              _loading ? l.loadingOrders : l.noOrders,
-              x: 43,
-              y: 244,
-              w: 326,
-              s: 22,
-              wt: FontWeight.w700,
-              lh: 28.2,
-              c: Colors.white,
-              align: TextAlign.center,
-            ),
-            DTxt(
-              online ? l.stayOnline : l.goOnline,
-              x: 53,
-              y: 280,
-              w: 306,
-              s: 13,
-              wt: FontWeight.w500,
-              lh: 19,
-              c: const Color(0xFFCFE3D0),
-              align: TextAlign.center,
+            // One column, so a two-line title pushes the subtitle down.
+            Positioned(
+              left: 43,
+              top: 244,
+              width: 326,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _loading ? l.loadingOrders : l.noOrders,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      height: 28.2 / 22,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    online ? l.stayOnline : l.goOnline,
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 19 / 13,
+                      color: Color(0xFFCFE3D0),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const Positioned(
               left: 136,
@@ -1054,11 +1071,24 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
               c: C.muted,
             ),
           ] else ...[
-            DTxt(l.yourDaySoFar, x: 37, y: 574, s: 16, wt: FontWeight.w700, lh: 22.4),
+            Positioned(
+              left: 37,
+              top: 574,
+              width: 190,
+              height: 23,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.yourDaySoFar,
+                  style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.ink),
+                ),
+              ),
+            ),
             Pill(
-              x: 265,
+              x: 235,
               y: 572,
-              w: 110,
+              w: 140,
               label: online ? l.online : l.offline,
               bg: online ? pillOk.bg : pillWarn.bg,
               fg: online ? pillOk.fg : pillWarn.fg,
@@ -1066,7 +1096,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             ),
             const Tile(x: 37, y: 609, icon: LucideIcons.wallet),
             DTxt(l.deliveriesToday(deliveries), x: 85, y: 608, s: 15, wt: FontWeight.w700, lh: 21),
-            DTxt(l.earningsCreditNote, x: 85, y: 629, s: 12, lh: 16.8, c: C.muted),
+            DTxt(l.earningsCreditNote, x: 85, y: 629, w: 290, s: 11, lh: 13.5, c: C.muted, maxLines: 2),
             DTxt(money(net), x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(l.viewEarnings, x: 37, y: 668, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.green, onTap: () => widget.onOpenTab(2)),
