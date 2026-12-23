@@ -153,6 +153,7 @@ class ApiClient {
   static const _kLocalPartner = 'vpnexues.localPartner';
   static const _kLocalSettings = 'vpnexues.localSettings';
   static const _kLocalContacts = 'vpnexues.localContacts';
+  static const _kSubmittedDocsPrefix = 'vpnexues.submittedDocs.';
 
   /// Local sessions have no credentials and use an in-memory client.
   bool get isLocalSession => kDebugMode && _http is LocalDemoClient;
@@ -240,6 +241,30 @@ class ApiClient {
   }
 
   Future<void> clearLocalSettings() => _prefs.remove(_kLocalSettings);
+
+  /// Documents this device has successfully submitted for review. The server
+  /// stays authoritative, but some deployed backends fail to list documents
+  /// once a row exists; this cache keeps status screens usable in that case.
+  List<Map<String, dynamic>> getCachedDocuments(String scope) {
+    final raw = _prefs.getString('$_kSubmittedDocsPrefix$scope');
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['type'] is String && (e['type'] as String).isNotEmpty)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveCachedDocuments(
+    String scope,
+    List<Map<String, dynamic>> documents,
+  ) => _prefs.setString('$_kSubmittedDocsPrefix$scope', jsonEncode(documents));
 
   /// Emergency contacts saved by an offline/test session.
   List<Map<String, dynamic>> getLocalContacts() {
@@ -937,8 +962,19 @@ class ApiClient {
   }
 
   static Uri resolveUploadUri(String rawUrl, {String? apiBaseUrl}) {
-    final uri = Uri.parse(rawUrl);
-    final base = Uri.parse(apiBaseUrl ?? baseUrl);
+    final uri = Uri.parse(rawUrl.trim());
+    final baseText = (apiBaseUrl ?? baseUrl).trim();
+    // Some servers return an API-relative upload path such as
+    // "/v1/documents/upload?key=...". The API base already contains "/api".
+    if (!uri.hasScheme && uri.host.isEmpty) {
+      var root = baseText;
+      while (root.endsWith('/')) {
+        root = root.substring(0, root.length - 1);
+      }
+      final trimmed = rawUrl.trim();
+      return Uri.parse('$root${trimmed.startsWith('/') ? '' : '/'}$trimmed');
+    }
+    final base = Uri.parse(baseText);
     const localHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
     if (!localHosts.contains(uri.host.toLowerCase())) {
       return uri;

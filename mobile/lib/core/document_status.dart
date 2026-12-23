@@ -13,6 +13,34 @@ class DocumentStatus {
   final int? verifiedCount;
   final int? requiredCount;
 
+  /// Required document types enforced by the partner backend.
+  static const List<String> requiredTypes = [
+    'aadhaar',
+    'pan',
+    'driving_licence',
+    'vehicle_rc',
+    'vehicle_insurance',
+    'selfie',
+  ];
+
+  /// Builds a status view from documents this device submitted successfully.
+  /// Used only when the server cannot list documents after a submission.
+  factory DocumentStatus.fromLocalCache(List<Map<String, dynamic>> cached) {
+    final docs = cached
+        .where(
+          (d) =>
+              d['type'] is String && (d['type'] as String).trim().isNotEmpty,
+        )
+        .map((d) => Map<String, dynamic>.from(d))
+        .toList();
+    final present = docs.map((d) => (d['type'] as String).trim()).toSet();
+    final missing = requiredTypes.where((t) => !present.contains(t)).toList();
+    final verified = docs
+        .where((d) => '${d['status'] ?? ''}'.toLowerCase() == 'verified')
+        .length;
+    return DocumentStatus._(docs, missing, verified, requiredTypes.length);
+  }
+
   factory DocumentStatus.parse(dynamic value) {
     if (value is! Map ||
         value['documents'] is! List ||

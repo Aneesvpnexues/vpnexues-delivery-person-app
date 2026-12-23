@@ -48,8 +48,25 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     _addr = TextEditingController(text: asString(me['address']));
     _addressFocus.addListener(_scheduleAddressReveal);
     _dob = parseDate(me['dateOfBirth']);
-    _blood = asString(me['bloodGroup']);
+    _blood = _normalizeBlood(me['bloodGroup']);
     _loadContacts();
+  }
+
+  static const _bloodGroups = {
+    'A+',
+    'A-',
+    'B+',
+    'B-',
+    'O+',
+    'O-',
+    'AB+',
+    'AB-',
+  };
+
+  static String _normalizeBlood(dynamic raw) {
+    final value = asString(raw).trim();
+    final compact = value.toUpperCase().replaceAll(' ', '');
+    return _bloodGroups.contains(compact) ? compact : value;
   }
 
   @override

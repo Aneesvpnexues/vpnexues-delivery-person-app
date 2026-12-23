@@ -19,6 +19,28 @@ class AppState extends ChangeNotifier {
   Future<DocumentStatus>? _documentStatusRequest;
   int _documentRevision = 0;
 
+  String get _documentCacheScope {
+    final phone = api.getLoginPhone()?.trim() ?? '';
+    if (phone.isNotEmpty) return phone;
+    final id = asString(partner?['id']).trim();
+    if (id.isNotEmpty) return id;
+    return 'default';
+  }
+
+  Future<void> _cacheDocuments(List<Map<String, dynamic>> docs) async {
+    try {
+      await api.saveCachedDocuments(_documentCacheScope, docs);
+    } catch (_) {
+      // Local cache is best-effort; the server remains authoritative.
+    }
+  }
+
+  DocumentStatus? _cachedDocumentStatus() {
+    final cached = api.getCachedDocuments(_documentCacheScope);
+    if (cached.isEmpty) return null;
+    return DocumentStatus.fromLocalCache(cached);
+  }
+
   Future<DocumentStatus> loadDocumentStatus() {
     final existing = _documentStatusRequest;
     if (existing != null) return existing;
@@ -39,6 +61,15 @@ class AppState extends ChangeNotifier {
             debugPrint(
               'Document status GET failed: status=${e.status} category=$category exception=ApiException',
             );
+            if (e.status != 401 && epoch == _sessionEpoch) {
+              final cached = _cachedDocumentStatus();
+              if (cached != null) {
+                debugPrint(
+                  'Document status GET using local submissions fallback.',
+                );
+                return cached;
+              }
+            }
             rethrow;
           }
           if (epoch != _sessionEpoch) {
@@ -56,7 +87,9 @@ class AppState extends ChangeNotifier {
             );
           }
           try {
-            return DocumentStatus.parse(response);
+            final status = DocumentStatus.parse(response);
+            unawaited(_cacheDocuments(status.documents));
+            return status;
           } on FormatException {
             // Log only contract field types. Never log response values or records.
             final shape = response is Map
@@ -66,6 +99,13 @@ class AppState extends ChangeNotifier {
             debugPrint(
               'Document status GET invalid response: shape=$shape exception=FormatException',
             );
+            final cached = _cachedDocumentStatus();
+            if (cached != null) {
+              debugPrint(
+                'Document status GET using local submissions fallback.',
+              );
+              return cached;
+            }
             throw ApiException(
               200,
               'INVALID_DOCUMENT_RESPONSE',
@@ -210,17 +250,26 @@ class AppState extends ChangeNotifier {
     final uploadMap = upload is Map
         ? Map<String, dynamic>.from(upload)
         : <String, dynamic>{};
-    final url = asString(uploadMap['url']).trim();
+    // Accept either field name; some backend versions return only uploadUrl.
+    final url = asString(uploadMap['url']).trim().isNotEmpty
+        ? asString(uploadMap['url']).trim()
+        : asString(uploadMap['uploadUrl']).trim();
     final key = asString(uploadMap['key']).trim();
-    if (url.isEmpty || key.isEmpty) {
+    final uploadUnsupported = uploadMap['unsupported'] == true;
+    if (key.isEmpty || (url.isEmpty && !uploadUnsupported)) {
       throw ApiException(
         502,
         'INVALID_UPLOAD_URL',
         'The server did not return an upload URL.',
       );
     }
-    await api.upload(url, bytes, contentType);
-    checkSession();
+    // Older central-backend builds expose a submit-only fallback: they return
+    // `unsupported: true`, an empty URL and a storage key. There is no byte
+    // upload endpoint in that build, so submit the key directly for review.
+    if (url.isNotEmpty && !uploadUnsupported) {
+      await api.upload(url, bytes, contentType);
+      checkSession();
+    }
     final submitted = await api.post(
       '/v1/documents/$typeKey/submit',
       body: {
@@ -244,10 +293,27 @@ class AppState extends ChangeNotifier {
     if (submitted['documentId'] == null && submitted['document_id'] == null) {
       documentPreviews[typeKey] = Uint8List.fromList(bytes);
     }
+    final saved = Map<String, dynamic>.from(submitted);
+    final trimmedNumber = number?.trim() ?? '';
+    final entry = <String, dynamic>{
+      ...saved,
+      'type': typeKey,
+      if (saved['submittedAt'] == null)
+        'submittedAt': DateTime.now().toUtc().toIso8601String(),
+      if (saved['numberMasked'] == null && trimmedNumber.isNotEmpty)
+        'numberMasked':
+            '**** ${trimmedNumber.length > 4 ? trimmedNumber.substring(trimmedNumber.length - 4) : trimmedNumber}',
+      if (saved['validUntil'] == null && validUntil != null)
+        'validUntil': validUntil.toIso8601String().split('T').first,
+    };
+    final cached = api.getCachedDocuments(_documentCacheScope)
+      ..removeWhere((d) => asString(d['type']) == typeKey)
+      ..insert(0, entry);
+    await _cacheDocuments(cached);
     _documentRevision++;
     _documentStatusRequest = null;
     if (!_disposed) notifyListeners();
-    return Map<String, dynamic>.from(submitted);
+    return saved;
   }
 
   List<Map<String, dynamic>> cities = [];
@@ -273,6 +339,63 @@ class AppState extends ChangeNotifier {
       demoOrders.insert(0, copy);
     }
     _notify();
+  }
+
+  /// Creates a trial order entirely on the device. The deployed backend's
+  /// /v1/demo-order endpoint currently returns only a stub message, so the
+  /// client falls back to this local order to keep the trial flow working.
+  Map<String, dynamic> createLocalDemoOrder() {
+    final now = DateTime.now().toUtc();
+    final stamp = now.microsecondsSinceEpoch;
+    final id = 'demo-$stamp';
+    final code =
+        'TRIAL-${stamp.toString().substring(stamp.toString().length - 5)}';
+    final order = <String, dynamic>{
+      'id': id,
+      'orderCode': code,
+      'status': 'assigned',
+      'isDemo': true,
+      'customerName': 'Priya Sharma',
+      'customerPhone': '+919876543210',
+      'customerPhoneMasked': '+91 ••••• 43210',
+      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
+      'dropLat': 13.0905,
+      'dropLng': 80.2152,
+      'dropInstructions': 'Ring the bell twice. This is a trial order.',
+      'distanceKm': 3.2,
+      'etaMinutes': 18,
+      'payBasePaise': 6000,
+      'payDistancePaise': 2500,
+      'tipPaise': 0,
+      'earningPaise': 8500,
+      'crateCount': 2,
+      'hubName': 'Demo Hub',
+      'pickup': {'name': 'Demo Hub', 'lat': 13.0827, 'lng': 80.2707},
+      'crates': [
+        {
+          'position': 1,
+          'label': 'Vegetables',
+          'weightGrams': 4000,
+          'qrCode': 'DEMO-VEG-001',
+          'trialQr': 'DEMO-VEG-001',
+          'scanned': false,
+        },
+        {
+          'position': 2,
+          'label': 'Fruits & greens',
+          'weightGrams': 2500,
+          'qrCode': 'DEMO-FRUITS-002',
+          'trialQr': 'DEMO-FRUITS-002',
+          'scanned': false,
+        },
+      ],
+      'timeline': [
+        {'status': 'assigned', 'at': now.toIso8601String()},
+      ],
+      'createdAt': now.toIso8601String(),
+    };
+    upsertDemoOrder(order);
+    return order;
   }
 
   void setHomeTabIndex(int index) {

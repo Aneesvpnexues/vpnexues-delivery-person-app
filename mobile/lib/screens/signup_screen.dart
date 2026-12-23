@@ -359,6 +359,7 @@ class _SignupScreenState extends State<SignupScreen> {
             purpose: 'signup',
             verificationId: sent.verificationId,
             resendToken: sent.resendToken,
+            otpService: otpService,
           ),
         ),
       );

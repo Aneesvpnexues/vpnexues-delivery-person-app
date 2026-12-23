@@ -148,6 +148,7 @@ class _LoginScreenState extends State<LoginScreen> {
               purpose: 'login',
               verificationId: sent.verificationId,
               resendToken: sent.resendToken,
+              otpService: otpService,
             ),
           ),
         );

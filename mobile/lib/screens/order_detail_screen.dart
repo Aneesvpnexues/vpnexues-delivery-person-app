@@ -52,18 +52,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     super.initState();
 
     if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
+      _order = _latestDemoOrder();
       _loading = false;
     } else {
       _load();
     }
   }
 
+  Map<String, dynamic> _latestDemoOrder() {
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == asString(widget.demoOrder?['id'])) {
+        return Map<String, dynamic>.from(item);
+      }
+    }
+    return Map<String, dynamic>.from(widget.demoOrder!);
+  }
+
   Future<void> _load() async {
     if (widget.demoOrder != null) {
       if (!mounted) return;
       setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
+        _order = _latestDemoOrder();
         _loading = false;
         _error = null;
       });
@@ -112,7 +121,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
     if (widget.isDemo) {
       if (status == 'assigned') {
-        await DeliveryOrderListener.instance.stopAlert();
         final updatedOrder = Map<String, dynamic>.from(o);
         final updatedTimeline = List<Map<String, dynamic>>.from(
           mapList(o['timeline']).map((event) => Map<String, dynamic>.from(event)),
@@ -130,10 +138,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         setState(() {
           _order = updatedOrder;
         });
+        DeliveryOrderListener.instance.stopAlert();
         showToast(context, 'Demo order accepted.');
       } else if (status == 'accepted' || status == 'at_pickup') {
         await _open(
           PickupQrScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: _order ?? o,
+          ),
+        );
+      } else if (status == 'picked_up') {
+        await _open(
+          TripScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: _order ?? o,
+          ),
+        );
+      } else if (status == 'arrived') {
+        await _open(
+          HandOverScreen(
             state: widget.state,
             orderId: widget.orderId,
             demoOrder: _order ?? o,

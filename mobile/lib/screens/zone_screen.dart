@@ -1339,8 +1339,8 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
+    final city = asString(nestedMap(me['city'])['name']);
+    final hub = asString(nestedMap(me['hub'])['name']);
     final visible = _visibleCities;
     final selectedHub = _hubs.where((h) => asString(h['id']) == _hubId).toList();
     final hubTitle = _hubsLoading

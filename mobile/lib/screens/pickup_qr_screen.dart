@@ -72,27 +72,37 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
 
   Map<String, dynamic> _makeDemoPickupOrder(Map<String, dynamic> source) {
     final local = Map<String, dynamic>.from(source);
-    local['crates'] = [
-      {
-        'position': 1,
-        'label': 'Vegetables',
-        'weightGrams': 4000,
-        'scanned': false,
-        'trialQr': 'DEMO-VEG-001',
-      },
-      {
-        'position': 2,
-        'label': 'Fruits & greens',
-        'weightGrams': 2500,
-        'scanned': false,
-        'trialQr': 'DEMO-FRUITS-002',
-      },
-    ];
-    local['pickup'] = {
-      'name': 'Anna Nagar Hub',
-      'lat': 0,
-      'lng': 0,
-    };
+    final existing = mapList(source['crates']);
+    if (existing.isEmpty) {
+      local['crates'] = [
+        {
+          'position': 1,
+          'label': 'Vegetables',
+          'weightGrams': 4000,
+          'scanned': false,
+          'trialQr': 'DEMO-VEG-001',
+        },
+        {
+          'position': 2,
+          'label': 'Fruits & greens',
+          'weightGrams': 2500,
+          'scanned': false,
+          'trialQr': 'DEMO-FRUITS-002',
+        },
+      ];
+    } else {
+      local['crates'] = existing
+          .map((crate) => Map<String, dynamic>.from(crate))
+          .toList();
+    }
+    final pickup = source['pickup'];
+    if (pickup is! Map || asString(pickup['name']).isEmpty) {
+      local['pickup'] = {
+        'name': 'Anna Nagar Hub',
+        'lat': 0,
+        'lng': 0,
+      };
+    }
     return local;
   }
 
@@ -160,11 +170,13 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       }
 
       if (!mounted) return;
+      final updated = {
+        ...?_order,
+        'crates': crates,
+      };
+      widget.state.upsertDemoOrder(updated);
       setState(() {
-        _order = {
-          ...?_order,
-          'crates': crates,
-        };
+        _order = updated;
         _manual = null;
         _busy = true;
       });
@@ -327,11 +339,13 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
           crates[i]['scannedCode'] = 'MANUAL-TAP';
         }
       }
+      final updated = {
+        ...?_order,
+        'crates': crates,
+      };
+      widget.state.upsertDemoOrder(updated);
       setState(() {
-        _order = {
-          ...?_order,
-          'crates': crates,
-        };
+        _order = updated;
       });
       showToast(context, 'All crates verified.');
       Future<void>.delayed(const Duration(milliseconds: 350), () {
@@ -368,6 +382,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
         'at': DateTime.now().toIso8601String(),
       });
       demoTripOrder['timeline'] = timeline;
+      widget.state.upsertDemoOrder(demoTripOrder);
 
       if (!mounted) return;
       showToast(context, 'Demo pickup confirmed. Trip started.');

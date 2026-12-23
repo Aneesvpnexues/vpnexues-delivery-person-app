@@ -109,14 +109,22 @@ class _OrdersTabState extends State<OrdersTab> {
       setState(() {
         _items
           ..clear()
-          ..addAll(list);
+          ..addAll(_withDemoOrders(list, requestedTab, requestedRange));
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       if (requestedTab != _tab || requestedRange != _range || requestedSession != widget.state.sessionRevision) return;
-      setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      final local = _withDemoOrders(const [], requestedTab, requestedRange);
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(local);
+        _loading = false;
+      });
+      if (local.isEmpty) {
+        showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      }
     } finally {
       _loadingInFlight = false;
       // If filters changed while a request was in flight, reload latest.
@@ -140,18 +148,73 @@ class _OrdersTabState extends State<OrdersTab> {
     }
   }
 
+  List<Map<String, dynamic>> _withDemoOrders(
+    List<Map<String, dynamic>> server,
+    String tab,
+    String range,
+  ) {
+    final List<Map<String, dynamic>> local;
+    if (tab == 'completed') {
+      local = widget.state.demoDeliveredOrdersFor(range);
+    } else if (tab == 'active') {
+      local = widget.state.demoOrders.where((o) {
+        final status = asString(o['status']).toLowerCase();
+        return status != 'delivered' && status != 'cancelled';
+      }).toList();
+    } else {
+      local = const [];
+    }
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final order in [
+      ...local.map((e) => Map<String, dynamic>.from(e)),
+      ...server,
+    ]) {
+      final id = asString(order['id']);
+      if (id.isNotEmpty && !seen.add(id)) continue;
+      out.add(order);
+    }
+    return out;
+  }
+
+  Future<void> _openLocalDemo() async {
+    final demo = widget.state.createLocalDemoOrder();
+    final id = asString(demo['id']);
+    if (!mounted) return;
+    showToast(
+      context,
+      'Demo order created. Use delivery code 7391 to complete it.',
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: id,
+          demoOrder: demo,
+        ),
+      ),
+    );
+    await _load();
+  }
+
   Future<void> _demo() async {
     if (_creatingDemo) return;
     setState(() => _creatingDemo = true);
     try {
-      final res = await widget.state.api.post('/v1/demo-order');
-      final map = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
-      final orderId = asString(map['orderId'], asString(map['id'])).trim();
+      var orderId = '';
+      try {
+        final res = await widget.state.api.post('/v1/demo-order');
+        final map = res is Map
+            ? Map<String, dynamic>.from(res)
+            : <String, dynamic>{};
+        orderId = asString(map['orderId'], asString(map['id'])).trim();
+      } catch (e) {
+        if (e is ApiException && e.status == 401) rethrow;
+        // Older/stub deployments return no order, 404, 501 or are unreachable.
+        // Fall through to the device-local trial order.
+      }
       if (orderId.isEmpty) {
-        if (mounted) {
-         showToast(context, asString(map['message'], 'Could not create a demo order'));
-          await _load();
-        }
+        await _openLocalDemo();
         return;
       }
 
@@ -217,8 +280,19 @@ class _OrdersTabState extends State<OrdersTab> {
       showToast(context, 'This order is missing an ID and cannot be opened.');
       return;
     }
+    Map<String, dynamic>? demo;
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == id) {
+        demo = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: id),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: id,
+        demoOrder: demo,
+      ),
     ));
     await _load();
   }

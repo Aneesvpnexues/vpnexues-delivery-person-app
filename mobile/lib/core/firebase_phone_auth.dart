@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
+import 'firebase_web_options.dart';
 
 /// Result of a real Firebase Phone Authentication sign-in.
 ///
@@ -51,7 +52,12 @@ class LegacyPhoneOtpService {
   final FirebaseAuth? _authOverride;
   bool _autoSignInStarted = false;
   int _requestGeneration = 0;
-  ConfirmationResult? _webConfirmation;
+
+  // Shared across LegacyPhoneOtpService instances: on Web the login/signup
+  // screen sends the code, then a fresh OtpScreen verifies it with its own
+  // service instance. A per-instance confirmation would be null there and
+  // every valid code would be rejected as "invalid or expired".
+  static ConfirmationResult? _webConfirmation;
 
   FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
 
@@ -61,7 +67,7 @@ class LegacyPhoneOtpService {
 
   Future<void> _ensureFirebaseReady() async {
     if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp();
+      await ensureFirebaseAppInitialized();
     }
   }
 
@@ -252,16 +258,27 @@ abstract class PhoneOtpService {
 
 /// Real Firebase Auth implementation for Android phone OTP verification.
 class FirebasePhoneOtpService implements PhoneOtpService {
-  FirebasePhoneOtpService({FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance;
+  FirebasePhoneOtpService({FirebaseAuth? auth}) : _authOverride = auth;
 
-  final FirebaseAuth _auth;
+  final FirebaseAuth? _authOverride;
+
+  FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
+
   bool _autoSignInStarted = false;
   int _requestGeneration = 0;
   ConfirmationResult? _webConfirmation;
 
+  Future<void> _ensureFirebaseReady() async {
+    if (_authOverride != null) return;
+    if (Firebase.apps.isEmpty) {
+      await ensureFirebaseAppInitialized();
+    }
+  }
+
   @override
-  bool get isSignedIn => _auth.currentUser != null;
+  bool get isSignedIn =>
+      _authOverride?.currentUser != null ||
+      (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
 
   @override
   Future<void> sendCode({
@@ -274,6 +291,15 @@ class FirebasePhoneOtpService implements PhoneOtpService {
   }) async {
     final requestGeneration = ++_requestGeneration;
     _autoSignInStarted = false;
+    try {
+      await _ensureFirebaseReady();
+    } catch (error) {
+      logFirebasePhoneAuthFailure(error, stage: 'firebase-init');
+      if (requestGeneration == _requestGeneration) {
+        onError(firebasePhoneOtpMessage(error));
+      }
+      return;
+    }
     if (kIsWeb) {
       try {
         final confirmation = await _auth.signInWithPhoneNumber(
@@ -333,6 +359,7 @@ class FirebasePhoneOtpService implements PhoneOtpService {
     String smsCode,
   ) async {
     try {
+      await _ensureFirebaseReady();
       if (kIsWeb) {
         final confirmation = _webConfirmation;
         if (confirmation == null ||
@@ -500,6 +527,9 @@ String firebasePhoneOtpMessage(
             diagnostic.contains('playintegrity') ||
             diagnostic.contains('play integrity'))) {
       return 'Google Play could not verify this app installation. For a sideloaded build, test from a Play internal-testing track; also check Google Play services and Firebase reCAPTCHA fallback setup.';
+    }
+    if (!web && diagnostic.contains('17499')) {
+      return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
     }
     switch (error.code) {
       case 'invalid-phone-number':

@@ -204,9 +204,15 @@ class _HandOverScreenState extends State<HandOverScreen> {
                   height: 7,
                   child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
                 ),
-                SizedBox(width: 7),
-                Text('At doorstep',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
+                SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'At doorstep',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)),
+                  ),
+                ),
               ],
             ),
           ),
@@ -315,16 +321,21 @@ class _HandOverScreenState extends State<HandOverScreen> {
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               ['Call $who', 'Leave with security', 'Contact support'][i],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               ['Number is masked for privacy', 'Photo proof · needs support approval', 'Average reply under 2 minutes'][i],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
                             ),
                           ],

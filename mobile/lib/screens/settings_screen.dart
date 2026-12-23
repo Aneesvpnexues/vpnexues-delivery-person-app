@@ -70,10 +70,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
-    final hub = me['hub'] is Map
-        ? asString((me['hub'] as Map)['name'], 'No hub')
-        : 'No hub';
+    final city = asString(nestedMap(me['city'])['name']);
+    final hub = asString(nestedMap(me['hub'])['name'], 'No hub');
     final km = asInt(me['deliveryRadiusKm'], 5);
     final navApp = asString(_s?['navigationApp'], 'google_maps');
     final lang = widget.state.locale.languageCode;

@@ -157,7 +157,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   Future<void> _toggleOnline(bool value) async {
     try {
       if (!value) {
-        final hasActiveAcceptedOrder = _orders.any((o) {
+        final hasActiveAcceptedOrder = _bannerOrders().any((o) {
           final s = asString(o['status']);
           return s == 'accepted' ||
               s == 'at_pickup' ||
@@ -332,10 +332,85 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   }
 
   Future<void> _openOrder(Map<String, dynamic> order) async {
+    final id = asString(order['id']);
+    Map<String, dynamic>? demo;
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == id) {
+        demo = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(order['id'])),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: id,
+        demoOrder: demo,
+      ),
     ));
     await _load();
+  }
+
+  /// Active orders for the dashboard banner: trial/demo orders first (they
+  /// update locally on every action), then server orders. Orders already on
+  /// the road are shown before newly assigned ones.
+  List<Map<String, dynamic>> _bannerOrders() {
+    final merged = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final order in [...widget.state.demoOrders, ..._orders]) {
+      final status = asString(order['status']).toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') continue;
+      final id = asString(order['id']);
+      if (id.isNotEmpty && !seen.add(id)) continue;
+      merged.add(Map<String, dynamic>.from(order));
+    }
+    int rank(Map<String, dynamic> order) {
+      switch (asString(order['status']).toLowerCase()) {
+        case 'arrived':
+          return 5;
+        case 'picked_up':
+          return 4;
+        case 'at_pickup':
+          return 3;
+        case 'accepted':
+          return 2;
+        case 'assigned':
+          return 1;
+        default:
+          return 0;
+      }
+    }
+
+    final indexed = merged.asMap().entries.toList()
+      ..sort((a, b) {
+        final byRank = rank(b.value).compareTo(rank(a.value));
+        return byRank != 0 ? byRank : a.key.compareTo(b.key);
+      });
+    return indexed.map((entry) => entry.value).toList();
+  }
+
+  /// Hub name for the banner, with safe fallbacks for orders whose list row
+  /// does not include the hub details.
+  String _bannerHubName(Map<String, dynamic> order) {
+    final hubName = asString(order['hubName']).trim();
+    if (hubName.isNotEmpty) return hubName;
+    final pickup = order['pickup'];
+    if (pickup is Map) {
+      final pickupName = asString(pickup['name']).trim();
+      if (pickupName.isNotEmpty) return pickupName;
+    }
+    final partnerHub = nestedMap(widget.state.partner?['hub']);
+    final partnerHubName = asString(partnerHub['name']).trim();
+    if (partnerHubName.isNotEmpty) return partnerHubName;
+    return 'Pickup hub';
+  }
+
+  /// Number of crates for the banner, using the crate list when the summary
+  /// count is missing (for example on trial orders or order details).
+  int _bannerCrateCount(Map<String, dynamic> order) {
+    final crates = mapList(order['crates']).length;
+    final raw = order['crateCount'];
+    final count = raw == null ? 0 : asInt(raw);
+    return count > 0 ? count : crates;
   }
 
   @override
@@ -343,10 +418,13 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     final l = AppLocalizations.of(context);
     final state = widget.state;
     final partner = state.partner ?? {};
-    final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};
+    final hub = nestedMap(partner['hub']);
     final online = state.online;
-    final next = _orders.isNotEmpty ? _orders.first : null;
-    final queued = _orders.length - 1;
+    final bannerOrders = _bannerOrders();
+    final next = bannerOrders.isNotEmpty ? bannerOrders.first : null;
+    final queued = bannerOrders.length - 1;
+    final hubName = next == null ? '' : _bannerHubName(next);
+    final crateCount = next == null ? 0 : _bannerCrateCount(next);
     final net = state.todayEarningsPaise;
     final available = state.availableBalancePaise;
     final deliveries = state.todayDeliveries;
@@ -627,12 +705,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                 ],
               ),
             ),
-            Pill(x: 44, y: 500.5, w: 175, label: asString(next['hubName']), bg: const Color(0xFF34825A), fg: Colors.white),
+            Pill(x: 44, y: 500.5, w: 175, label: hubName, bg: const Color(0xFF34825A), fg: Colors.white),
             Pill(
               x: 235.75,
               y: 500.5,
               w: 132,
-              label: l.crates(asInt(next['crateCount'])),
+              label: l.crates(crateCount),
               bg: const Color(0xFF34825A),
               fg: Colors.white,
             ),
@@ -1061,7 +1139,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             DTxt(money(asInt(next['earningPaise'])), x: 300, y: 609, w: 75, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(
-              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(asInt(next['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(crateCount)}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
               x: 37,
               y: 668,
               w: 338,

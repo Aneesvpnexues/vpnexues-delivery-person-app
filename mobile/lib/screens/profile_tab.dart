@@ -145,8 +145,8 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
         : asString(method['type']) == 'upi'
             ? scalarText(method['upiVpa'])
             : '${asString(method['bankName'], 'Bank')} •••• ${asString(method['accountLast4'])}';
-    final hub = me['hub'] is Map ? asString((me['hub'] as Map)['name']) : '';
-    final city = me['city'] is Map ? asString((me['city'] as Map)['name']) : '';
+    final hub = asString(nestedMap(me['hub'])['name']);
+    final city = asString(nestedMap(me['city'])['name']);
     final since = parseDate(me['partnerSince'] ?? me['createdAt']);
 
     final stats = [
