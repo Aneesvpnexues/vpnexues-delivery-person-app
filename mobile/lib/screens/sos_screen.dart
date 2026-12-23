@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../core/api_client.dart';
+import '../core/emergency_contact_validation.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -433,10 +434,17 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
   Future<void> _saveContact() async {
     if (_saving) return;
     FocusScope.of(context).unfocus();
-    if (_name.text.trim().isEmpty ||
-        !RegExp(r'^\+?[1-9]\d{9,14}$').hasMatch(_phone.text.trim()) ||
+    final name = _name.text.trim();
+    final phone = EmergencyContactValidation.normalizePhone(_phone.text);
+    if (name.isEmpty ||
+        phone == null ||
         !_relationships.contains(_relationship)) {
-      showToast(context, 'Enter a name and a valid phone number');
+      showToast(
+        context,
+        name.isEmpty
+            ? 'Enter a name and a valid phone number'
+            : 'Enter a valid phone number (e.g. 0712345678 or +94712345678)',
+      );
       return;
     }
     setState(() => _saving = true);
@@ -444,9 +452,9 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
       await widget.state.api.post(
         '/v1/emergency-contacts',
         body: {
-          'name': _name.text.trim(),
+          'name': name,
           'relationship': _relationship,
-          'phone': _phone.text.trim(),
+          'phone': phone,
         },
       );
       if (!mounted) return;
@@ -1203,7 +1211,7 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
                     _SosModalField(
                       label: 'Mobile number',
                       controller: _phone,
-                      placeholder: '10-digit number',
+                      placeholder: 'e.g. 0712345678 or +94712345678',
                       keyboard: TextInputType.phone,
                     ),
                     const SizedBox(height: 18),
