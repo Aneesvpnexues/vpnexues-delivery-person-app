@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -30,10 +33,18 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> {
+class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
   bool _loadingInFlight = false;
+  bool _showMap = false;
+  LatLng? _myLocation;
+  final MapController _mapController = MapController();
+  late final AnimationController _mapReveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+    reverseDuration: const Duration(milliseconds: 360),
+  );
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
@@ -75,6 +86,8 @@ class _HomeTabState extends State<HomeTab> {
     widget.state.removeListener(_onAppStateChanged);
     _unreadPoll?.cancel();
     _orderSub?.cancel();
+    _mapReveal.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
@@ -123,6 +136,21 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _toggleOnline(bool value) async {
     try {
+      if (!value) {
+        final hasActiveAcceptedOrder = _orders.any((o) {
+          final s = asString(o['status']);
+          return s == 'accepted' ||
+              s == 'at_pickup' ||
+              s == 'picked_up' ||
+              s == 'arrived';
+        });
+        if (hasActiveAcceptedOrder) {
+          if (mounted) {
+            showToast(context, 'Complete your active order before going offline.');
+          }
+          return;
+        }
+      }
       if (value && !widget.state.api.isLocalSession) {
         final ok = await _ensureLocationReady();
         if (!ok) return;
@@ -130,7 +158,7 @@ class _HomeTabState extends State<HomeTab> {
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
+        _closeRadarMap();
       } else {
         // Coming online must immediately pull any orders already waiting.
         await _load();
@@ -140,6 +168,58 @@ class _HomeTabState extends State<HomeTab> {
         showToast(context,
             e is ApiException ? e.message : AppLocalizations.of(context).errStatus);
       }
+    }
+  }
+
+  Future<void> _openRadarMap() async {
+    if (!widget.state.online || _loading) return;
+    setState(() => _showMap = true);
+    _mapReveal.forward();
+    await _refreshMyLocation();
+  }
+
+  void _closeRadarMap() {
+    if (!_showMap && _mapReveal.value == 0) return;
+    setState(() => _showMap = false);
+    _mapReveal.reverse();
+  }
+
+  Future<void> _refreshMyLocation() async {
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && mounted) {
+        final point = LatLng(last.latitude, last.longitude);
+        setState(() => _myLocation = point);
+        _moveMapTo(point);
+      }
+    } catch (_) {}
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+      );
+      if (!mounted) return;
+      final point = LatLng(pos.latitude, pos.longitude);
+      setState(() => _myLocation = point);
+      _moveMapTo(point);
+    } catch (_) {
+      // Keep last known location if available.
+    }
+  }
+
+  double _zoomForRadiusKm(int km) {
+    if (km <= 2) return 14.5;
+    if (km <= 3) return 14.0;
+    if (km <= 5) return 13.2;
+    if (km <= 8) return 12.5;
+    return 12.0;
+  }
+
+  void _moveMapTo(LatLng point) {
+    try {
+      final km = asInt(widget.state.partner?['deliveryRadiusKm'], 5);
+      _mapController.move(point, _zoomForRadiusKm(km));
+    } catch (_) {
+      // Map may not be ready yet (first build uses initialCenter).
     }
   }
 
@@ -250,6 +330,17 @@ class _HomeTabState extends State<HomeTab> {
     final net = state.todayEarningsPaise;
     final available = state.availableBalancePaise;
     final deliveries = state.todayDeliveries;
+    final searching = online && next == null && !_loading;
+    if (!searching && (_showMap || _mapReveal.value != 0.0)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_showMap || _mapReveal.value != 0.0) {
+          _mapReveal.stop();
+          _mapReveal.value = 0.0;
+          setState(() => _showMap = false);
+        }
+      });
+    }
 
     return DesignCanvas(
       bottomNav: BottomNav(
@@ -522,6 +613,345 @@ class _HomeTabState extends State<HomeTab> {
               bg: const Color(0xFF34825A),
               fg: Colors.white,
             ),
+          ] else if (online && !_loading) ...[
+            Positioned(
+              left: 20,
+              top: 188,
+              width: 372,
+              height: 352,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(32),
+                child: AnimatedBuilder(
+                  animation: _mapReveal,
+                  builder: (context, _) {
+                    final t = Curves.easeInOutCubic.transform(_mapReveal.value);
+                    final showMapLayer = _mapReveal.value > 0.001;
+                    // Radar animates from its big position to the top-left chip.
+                    const big = Rect.fromLTWH(101, 142, 170, 170);
+                    const small = Rect.fromLTWH(22, 22, 38, 38);
+                    final radarRect = Rect.lerp(big, small, t)!;
+                    return Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        // Map layer (fades in behind).
+                        if (showMapLayer)
+                          Positioned.fill(
+                            child: Opacity(
+                              opacity: t,
+                              child: _myLocation == null
+                                  ? Container(
+                                      color: const Color(0xFF0D5A3A),
+                                      alignment: Alignment.center,
+                                      child: const Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          CircularProgressIndicator(color: Color(0xFFDFEE91)),
+                                          SizedBox(height: 12),
+                                          Text(
+                                            'Getting your location...',
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFFD8E8D9),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : FlutterMap(
+                                      mapController: _mapController,
+                                      options: MapOptions(
+                                        initialCenter: () {
+                                          final hubMap = widget.state.partner?['hub'];
+                                          final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
+                                          final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
+                                          if (hubLat != 0 && hubLng != 0) return LatLng(hubLat, hubLng);
+                                          return _myLocation!;
+                                        }(),
+                                        initialZoom: _zoomForRadiusKm(asInt(widget.state.partner?['deliveryRadiusKm'], 5)),
+                                        interactionOptions: const InteractionOptions(
+                                          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                                        ),
+                                      ),
+                                      children: [
+                                        TileLayer(
+                                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                          userAgentPackageName: 'com.vpnexues.delivery',
+                                        ),
+                                        Builder(builder: (context) {
+                                          final hubMap = widget.state.partner?['hub'];
+                                          final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
+                                          final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
+                                          final hubPoint = (hubLat != 0 && hubLng != 0) ? LatLng(hubLat, hubLng) : null;
+                                          final radiusKm = asInt(widget.state.partner?['deliveryRadiusKm'], 5);
+                                          return CircleLayer(
+                                            circles: [
+                                              if (hubPoint != null)
+                                                CircleMarker(
+                                                  point: hubPoint,
+                                                  radius: radiusKm * 1000,
+                                                  useRadiusInMeter: true,
+                                                  color: const Color(0xFF9CC42C).withValues(alpha: 0.18),
+                                                  borderColor: C.green,
+                                                  borderStrokeWidth: 2.2,
+                                                ),
+                                            ],
+                                          );
+                                        }),
+                                        MarkerLayer(
+                                          markers: [
+                                            () {
+                                              final hubMap = widget.state.partner?['hub'];
+                                              final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
+                                              final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
+                                              if (hubLat == 0 || hubLng == 0) return null;
+                                              return Marker(
+                                                point: LatLng(hubLat, hubLng),
+                                                width: 54,
+                                                height: 64,
+                                                alignment: Alignment.topCenter,
+                                                child: Column(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Container(
+                                                      width: 40,
+                                                      height: 40,
+                                                      decoration: BoxDecoration(
+                                                        color: C.green,
+                                                        shape: BoxShape.circle,
+                                                        border: Border.all(color: Colors.white, width: 3),
+                                                        boxShadow: [
+                                                          BoxShadow(
+                                                            color: C.green.withValues(alpha: 0.35),
+                                                            blurRadius: 10,
+                                                            offset: const Offset(0, 4),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                      child: const Icon(LucideIcons.store, color: Colors.white, size: 18),
+                                                    ),
+                                                    Container(
+                                                      width: 3,
+                                                      height: 10,
+                                                      decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(2)),
+                                                    ),
+                                                    Container(
+                                                      width: 10,
+                                                      height: 4,
+                                                      decoration: BoxDecoration(color: C.green.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(4)),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                            }(),
+                                            if (_myLocation != null)
+                                              Marker(
+                                                point: _myLocation!,
+                                                width: 28,
+                                                height: 28,
+                                                child: Container(
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFF2F8BFF),
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(color: Colors.white, width: 3),
+                                                    boxShadow: const [
+                                                      BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 2)),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                          ].whereType<Marker>().toList(),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        // Scrim behind the small radar chip when map is visible.
+                        if (showMapLayer)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: 120,
+                            child: IgnorePointer(
+                              child: Opacity(
+                                opacity: t,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        const Color(0xFF063A2A).withValues(alpha: 0.88),
+                                        const Color(0xFF063A2A).withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        // Status text (fades out as map opens).
+                        Positioned(
+                          left: 81,
+                          top: 22,
+                          width: 210,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF356D35),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Text(
+                                  'Searching for orders',
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFDFEE91)),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 23,
+                          top: 56,
+                          width: 326,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: Text(
+                                _loading ? l.loadingOrders : l.noOrders,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 28.2 / 22, color: Colors.white),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 33,
+                          top: 92,
+                          width: 306,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: Text(
+                                l.stayOnline,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, height: 19 / 13, color: Color(0xFFCFE3D0)),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Tap/swipe area for opening map (only when mostly closed).
+                        if (t < 0.5)
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: _openRadarMap,
+                              onVerticalDragEnd: (d) {
+                                if ((d.primaryVelocity ?? 0) < -120) _openRadarMap();
+                              },
+                              child: const SizedBox.expand(),
+                            ),
+                          ),
+                        // Small radar chip label (fades in).
+                        Positioned(
+                          left: 14,
+                          top: 14,
+                          child: IgnorePointer(
+                            ignoring: t < 0.5,
+                            child: Opacity(
+                              opacity: ((t - 0.35) / 0.65).clamp(0.0, 1.0),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeRadarMap,
+                                onVerticalDragEnd: (d) {
+                                  if ((d.primaryVelocity ?? 0) > 120) _closeRadarMap();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xCC0A3F2D),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: const Color(0x66DFEE91)),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(width: 38, height: 38),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Searching for orders',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFDFEE91),
+                                        ),
+                                      ),
+                                      SizedBox(width: 4),
+                                      Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFFDFEE91), size: 20),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Locate-me button (fades in with map).
+                        if (showMapLayer)
+                          Positioned(
+                            right: 14,
+                            bottom: 14,
+                            child: Opacity(
+                              opacity: t,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _refreshMyLocation,
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(14),
+                                    boxShadow: sh(4, 10, .12),
+                                  ),
+                                  child: const Icon(LucideIcons.locateFixed, size: 20, color: C.green),
+                                ),
+                              ),
+                            ),
+                          ),
+                        // The radar itself animates from center-big to chip-small.
+                        Positioned(
+                          left: radarRect.left,
+                          top: radarRect.top,
+                          width: radarRect.width,
+                          height: radarRect.height,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: t < 0.5 ? _openRadarMap : _closeRadarMap,
+                            onVerticalDragEnd: (d) {
+                              final v = d.primaryVelocity ?? 0;
+                              if (t < 0.5 && v < -120) _openRadarMap();
+                              if (t >= 0.5 && v > 120) _closeRadarMap();
+                            },
+                            child: const _RadarSearching(),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
           ] else ...[
             Pill(
               x: 131,
@@ -553,12 +983,14 @@ class _HomeTabState extends State<HomeTab> {
               c: const Color(0xFFCFE3D0),
               align: TextAlign.center,
             ),
-            Positioned(
+            const Positioned(
               left: 136,
               top: 340,
               width: 140,
               height: 140,
-              child: const Center(child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91))),
+              child: Center(
+                child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91)),
+              ),
             ),
           ],
 
@@ -667,4 +1099,165 @@ class _HomeTabState extends State<HomeTab> {
       ),
     );
   }
+}
+
+class _RadarSearching extends StatefulWidget {
+  const _RadarSearching();
+
+  @override
+  State<_RadarSearching> createState() => _RadarSearchingState();
+}
+
+class _RadarSearchingState extends State<_RadarSearching>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
+      ..repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduced) {
+      _c
+        ..stop()
+        ..value = 0.25;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        return CustomPaint(
+          painter: _RadarPainter(progress: _c.value),
+          size: Size.infinite,
+        );
+      },
+    );
+  }
+}
+
+class _RadarPainter extends CustomPainter {
+  const _RadarPainter({required this.progress});
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    final angle = progress * 2 * math.pi;
+
+    // Concentric rings.
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    for (var i = 1; i <= 3; i++) {
+      final r = radius * (i / 3);
+      ringPaint.color = const Color(0xFFB9D96A).withValues(alpha: i == 3 ? 0.34 : 0.16);
+      canvas.drawCircle(center, r, ringPaint);
+    }
+
+    // Crosshair guides.
+    final crossPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = const Color(0xFFB9D96A).withValues(alpha: 0.10);
+    canvas.drawLine(Offset(center.dx - radius, center.dy),
+        Offset(center.dx + radius, center.dy), crossPaint);
+    canvas.drawLine(Offset(center.dx, center.dy - radius),
+        Offset(center.dx, center.dy + radius), crossPaint);
+
+    // Sweep wedge.
+    const sweepSpan = math.pi / 2.2;
+    final start = angle - sweepSpan;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final sweepPath = Path()
+      ..moveTo(center.dx, center.dy)
+      ..arcTo(rect, start, sweepSpan, false)
+      ..close();
+    canvas.drawPath(
+      sweepPath,
+      Paint()
+        ..shader = SweepGradient(
+          startAngle: start,
+          endAngle: angle,
+          colors: [
+            const Color(0xFFDFEE91).withValues(alpha: 0.0),
+            const Color(0xFFDFEE91).withValues(alpha: 0.18),
+          ],
+        ).createShader(rect)
+        ..style = PaintingStyle.fill,
+    );
+
+    // Leading edge.
+    final end = Offset(
+      center.dx + radius * math.cos(angle),
+      center.dy + radius * math.sin(angle),
+    );
+    canvas.drawLine(
+      center,
+      end,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFFDFEE91).withValues(alpha: 0.85),
+    );
+
+    // Center dot.
+    final dotRadius = (radius * 0.10).clamp(3.0, 7.0);
+    canvas.drawCircle(
+      center,
+      dotRadius + 4,
+      Paint()..color = const Color(0xFFDFEE91).withValues(alpha: 0.18),
+    );
+    canvas.drawCircle(center, dotRadius, Paint()..color = const Color(0xFFDFEE91));
+
+    // Soft blips that light up after the sweep passes.
+    const blips = <Offset>[
+      Offset(0.70, 0.34),
+      Offset(0.30, 0.66),
+      Offset(0.74, 0.70),
+    ];
+    for (final b in blips) {
+      final pos = Offset(size.width * b.dx, size.height * b.dy);
+      final a = math.atan2(pos.dy - center.dy, pos.dx - center.dx);
+      var diff = (angle - a) % (2 * math.pi);
+      if (diff < 0) diff += 2 * math.pi;
+      final intensity = (1.0 - (diff / (2 * math.pi))).clamp(0.0, 1.0);
+      final pulse = math.pow(intensity, 4).toDouble();
+      if (pulse > 0.04) {
+        final blipR = (radius * 0.04).clamp(1.5, 3.0);
+        canvas.drawCircle(
+          pos,
+          blipR + 3.5,
+          Paint()..color = const Color(0xFFD9F27A).withValues(alpha: 0.08 * pulse),
+        );
+        canvas.drawCircle(
+          pos,
+          blipR,
+          Paint()..color = const Color(0xFFDFEE91).withValues(alpha: 0.18 + 0.75 * pulse),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RadarPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }
