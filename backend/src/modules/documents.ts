@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { one, query, tx } from '../db.js'
-import { ALLOWED_UPLOAD_TYPES, presignUpload, type UploadContentType } from '../aws/s3.js'
+import { ALLOWED_UPLOAD_TYPES, presignUpload, verifyUpload, readUpload, type UploadContentType } from '../aws/s3.js'
 import { AppError, parse } from '../lib/errors.js'
 import { partnerId } from '../lib/auth.js'
 
@@ -24,6 +24,9 @@ export default async function documentRoutes(app: FastifyInstance) {
     const docs = await query(
       `SELECT id, type, status, number_masked, source, valid_until, rejection_reason, submitted_at, reviewed_at,
               (valid_until IS NOT NULL AND valid_until < current_date + 30) AS expiring_soon
+        , (SELECT json_build_object('id', v.id, 'status', v.status, 'rejection_reason', v.rejection_reason, 'valid_until', v.valid_until)
+                 FROM document_versions v WHERE v.document_id = partner_documents.id AND v.status IN ('in_review','rejected') AND v.submitted_at > coalesce(partner_documents.submitted_at, partner_documents.created_at)
+                 ORDER BY v.submitted_at DESC LIMIT 1) AS renewal
        FROM partner_documents WHERE partner_id = $1 ORDER BY type`,
       [partnerId(req)],
     )
@@ -60,6 +63,34 @@ export default async function documentRoutes(app: FastifyInstance) {
     if ((type === 'aadhaar' || type === 'pan') && !b.consent) throw new AppError(400, 'CONSENT_REQUIRED', 'Consent is required for e-KYC')
 
     const doc = await tx(async (db) => {
+      // Serialize all submissions for this partner, including first submissions.
+      await query('SELECT id FROM partners WHERE id = $1 FOR UPDATE', [pid], db)
+      const existing = await one(`SELECT *, valid_until < current_date AS expired FROM partner_documents
+        WHERE partner_id = $1 AND type = $2 FOR UPDATE`, [pid, type], db)
+      if (existing?.status === 'in_review') throw new AppError(409, 'REVIEW_PENDING', 'This document is already in review')
+      const renewal = existing?.status === 'verified' || existing?.status === 'expired'
+      if (renewal && (type !== 'driving_licence' || !existing.expired))
+        throw new AppError(409, 'CORRECTION_REQUIRED', 'Request a correction through support')
+      if (renewal && (!b.validUntil || b.validUntil <= new Date().toISOString().slice(0, 10)))
+        throw new AppError(400, 'INVALID_EXPIRY', 'Enter a future licence expiry date')
+      if (renewal && await one("SELECT id FROM document_versions WHERE document_id = $1 AND status = 'in_review'", [existing.id], db))
+        throw new AppError(409, 'REVIEW_PENDING', 'A renewal is already in review')
+      if (new Set(b.s3Keys).size !== b.s3Keys.length || b.s3Keys.some(k => !/^(front|back|single)-[0-9a-f-]{36}\.(jpg|png|pdf)$/.test(k.split('/').pop()!) || k !== `partners/${pid}/documents/${type}/${k.split('/').pop()}`))
+        throw new AppError(400, 'BAD_S3_KEY', 'Upload a new file first')
+      const used = await one(`SELECT id FROM partner_documents WHERE s3_keys && $1::text[]
+        UNION ALL SELECT id FROM document_versions WHERE s3_keys && $1::text[] LIMIT 1`, [b.s3Keys], db)
+      if (used) throw new AppError(409, 'FILE_ALREADY_SUBMITTED', 'Upload a new file')
+      await Promise.all(b.s3Keys.map(verifyUpload))
+      if (renewal) {
+        const version = await one(`INSERT INTO document_versions (document_id,s3_keys,number_masked,valid_until,status)
+          VALUES ($1,$2,$3,$4,'in_review') RETURNING id,status,valid_until,submitted_at`,
+          [existing.id,b.s3Keys,b.number ? mask(b.number) : null,b.validUntil], db)
+        await query("INSERT INTO document_events (document_id,status,note) VALUES ($1,'in_review','Licence renewal submitted')", [existing.id], db)
+        return { ...version, type, document_id: existing.id }
+      }
+      if (existing) await query(`INSERT INTO document_versions (document_id,s3_keys,number_masked,valid_until,status,rejection_reason,submitted_at,reviewed_at,reviewed_by)
+        SELECT id,s3_keys,number_masked,valid_until,status,rejection_reason,coalesce(submitted_at,created_at),reviewed_at,reviewed_by
+        FROM partner_documents WHERE id = $1`, [existing.id], db)
       const d = await one(
         `INSERT INTO partner_documents (partner_id, type, status, number_masked, s3_keys, valid_until, submitted_at, rejection_reason)
          VALUES ($1, $2, 'in_review', $3, $4, $5, now(), NULL)
@@ -77,8 +108,12 @@ export default async function documentRoutes(app: FastifyInstance) {
   })
 
   /** Delete an uploaded document so the partner can re-upload. */
-  app.delete('/documents/:type', async (req) => {
-    const { type } = parse(z.object({ type: z.enum(docTypes) }), req.params)
+  app.delete('/documents/:idOrType', async (req) => {
+    const raw = String((req.params as { idOrType?: string }).idOrType ?? '')
+    if (z.uuid().safeParse(raw).success) {
+      throw new AppError(409, 'DOCUMENT_IMMUTABLE', 'Submitted documents cannot be deleted')
+    }
+    const { type } = parse(z.object({ type: z.enum(docTypes) }), { type: raw })
     const pid = partnerId(req)
     await tx(async (db) => {
       await query(`DELETE FROM document_events WHERE document_id IN (SELECT id FROM partner_documents WHERE partner_id = $1 AND type = $2)`, [pid, type], db)
@@ -88,6 +123,31 @@ export default async function documentRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  app.get('/documents/:id/files', async req => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const d = await one<{s3_keys: string[]}>('SELECT s3_keys FROM partner_documents WHERE id=$1 AND partner_id=$2', [id, partnerId(req)])
+    if (!d) throw new AppError(404,'NOT_FOUND','Document not found')
+    return Promise.all(d.s3_keys.map(readUpload))
+  })
+
+  app.post('/documents/:id/correction', async (req, reply) => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const b = parse(z.object({ reason: z.string().trim().min(3).max(80), description: z.string().trim().min(3).max(1000) }), req.body)
+    if (/\d[\d\s-]{5,}\d|\b[A-Z]{5}\d{4}[A-Z]\b/i.test(b.reason + ' ' + b.description))
+      throw new AppError(400, 'SENSITIVE_NUMBER', 'Remove document numbers from the request')
+    const ticket = await tx(async db => {
+      await query('SELECT id FROM partners WHERE id=$1 FOR UPDATE', [partnerId(req)], db)
+      const doc = await one("SELECT id FROM partner_documents WHERE id = $1 AND partner_id = $2 AND status = 'verified' FOR UPDATE", [id, partnerId(req)], db)
+      if (!doc) throw new AppError(404, 'NOT_FOUND', 'Verified document not found')
+      const existing = await one("SELECT id,status FROM support_tickets WHERE document_id = $1 AND status IN ('open','waiting_on_partner')", [id], db)
+      if (existing) return existing
+      const t = await one("INSERT INTO support_tickets (partner_id,document_id,topic) VALUES ($1,$2,'Document correction') RETURNING id,status", [partnerId(req),id], db)
+      await query("INSERT INTO support_messages (ticket_id,sender,body) VALUES ($1,'partner',$2)", [t!.id, b.reason + '\n' + b.description], db)
+      return t
+    })
+    reply.status(201)
+    return ticket
+  })
   /** My vehicle screen. */
   app.get('/vehicle', async (req) => (await one(`SELECT * FROM vehicles WHERE partner_id = $1`, [partnerId(req)])) ?? null)
 

@@ -40,9 +40,10 @@ public class AdminService {
     private final ObjectMapper mapper;
     private final IpRateLimiter ipRateLimiter;
     private final String dummyHash;
+    private final StorageService storage;
 
     public AdminService(Db db, CurrentUser current, JwtService jwt, PasswordEncoder encoder,
-                        ObjectMapper mapper, IpRateLimiter ipRateLimiter) {
+                        ObjectMapper mapper, IpRateLimiter ipRateLimiter, StorageService storage) {
         this.db = db;
         this.current = current;
         this.jwt = jwt;
@@ -50,6 +51,7 @@ public class AdminService {
         this.mapper = mapper;
         this.ipRateLimiter = ipRateLimiter;
         this.dummyHash = encoder.encode("admin-login-timing-equaliser");
+        this.storage = storage;
     }
 
     private static String uuid(String id) {
@@ -226,11 +228,57 @@ public class AdminService {
                         "JOIN partners p ON p.id = d.partner_id WHERE d.status = ?::document_status ORDER BY d.submitted_at NULLS LAST LIMIT 100", s);
     }
 
+    public List<Map<String,Object>> renewalFiles(String id) {
+        Map<String,Object> version = db.one("SELECT s3_keys FROM document_versions WHERE id=?", uuid(id));
+        if (version == null) throw ApiException.notFound("Document version");
+        @SuppressWarnings("unchecked") List<Object> keys = (List<Object>) version.get("s3Keys");
+        return keys.stream().map(k -> {
+            String key = k.toString();
+            String mime = key.endsWith(".jpg") ? "image/jpeg" : key.endsWith(".png") ? "image/png" : "application/pdf";
+            return Json.map("contentType", mime, "data", java.util.Base64.getEncoder().encodeToString(storage.read(key)));
+        }).toList();
+    }
+
+    public List<Map<String,Object>> renewalQueue() {
+        return db.query("SELECT v.id,v.document_id,v.valid_until,v.s3_keys,v.submitted_at,d.type,d.partner_id FROM document_versions v JOIN partner_documents d ON d.id=v.document_id WHERE v.status='in_review' ORDER BY v.submitted_at LIMIT 100");
+    }
+
+    public Map<String,Object> reviewRenewal(String id, Dtos.DocReview b) {
+        String vid = uuid(id);
+        boolean approve = "approve".equalsIgnoreCase(b.decision()) || "verified".equalsIgnoreCase(b.decision());
+        if (!approve && !"reject".equalsIgnoreCase(b.decision()) && !"rejected".equalsIgnoreCase(b.decision()))
+            throw ApiException.badRequest("INVALID_DECISION", "Choose approve or reject");
+        if (!approve && (b.reason() == null || b.reason().trim().length() < 3))
+            throw ApiException.badRequest("REASON_REQUIRED", "Provide a rejection reason");
+        return db.inTx(() -> {
+            db.one("SELECT p.id FROM partners p JOIN partner_documents d ON d.partner_id=p.id JOIN document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF p", vid);
+            Map<String,Object> v = db.one("SELECT * FROM document_versions WHERE id=? FOR UPDATE", vid);
+            if (v == null || !"in_review".equals(v.get("status")))
+                throw ApiException.conflict("REVIEW_CLOSED", "This review is closed");
+            Object did = v.get("documentId");
+            Map<String,Object> d = db.one("SELECT * FROM partner_documents WHERE id=? FOR UPDATE", did);
+            if (d == null || !Set.of("verified", "expired").contains(String.valueOf(d.get("status"))) || !"driving_licence".equals(d.get("type")))
+                throw ApiException.conflict("DOCUMENT_CHANGED", "Document changed");
+            String status = approve ? "verified" : "rejected";
+            String actor = current.admin().id();
+            if (approve) {
+                db.update("INSERT INTO document_versions(document_id,s3_keys,number_masked,valid_until,status,submitted_at,reviewed_at,reviewed_by) SELECT id,s3_keys,number_masked,valid_until,status,coalesce(submitted_at,created_at),reviewed_at,reviewed_by FROM partner_documents WHERE id=?", did);
+                db.update("UPDATE partner_documents d SET status='verified',s3_keys=v.s3_keys,number_masked=v.number_masked,valid_until=v.valid_until,submitted_at=v.submitted_at,reviewed_at=now(),reviewed_by=?,rejection_reason=NULL FROM document_versions v WHERE d.id=? AND v.id=?", actor,did,vid);
+            }
+            db.update("UPDATE document_versions SET status=?::document_status,rejection_reason=?,reviewed_at=now(),reviewed_by=? WHERE id=?", status,approve ? null : b.reason(),actor,vid);
+            db.update("INSERT INTO document_events(document_id,status,note) VALUES (?,?::document_status,?)", did,status,"Licence renewal "+status);
+            audit("document.renewal."+status,"document",did.toString(),Json.map("versionId",vid));
+            return Json.map("id",vid,"status",status);
+        });
+    }
+
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> reviewDocument(String id, Dtos.DocReview b) {
         String did = uuid(id);
+        db.one("SELECT p.id FROM partners p JOIN partner_documents d ON d.partner_id=p.id WHERE d.id=? FOR UPDATE OF p", did);
         Map<String, Object> d = db.one("SELECT id, partner_id, type, status FROM partner_documents WHERE id = ? FOR UPDATE", did);
         if (d == null) throw ApiException.notFound("Document");
-        if (!Set.of("in_review", "pending_upload", "rejected").contains(String.valueOf(d.get("status")))) {
+        if (!Set.of("in_review").contains(String.valueOf(d.get("status")))) {
             throw ApiException.conflict("ALREADY_REVIEWED", "This document has already been reviewed");
         }
         boolean approve = "approve".equalsIgnoreCase(b.decision()) || "verified".equalsIgnoreCase(b.decision());
@@ -247,7 +295,7 @@ public class AdminService {
         }
         String status = approve ? "verified" : "rejected";
         LocalDate valid = validUntil;
-        String pid = d.get("partner_id").toString();
+        String pid = d.get("partnerId").toString();
         String adminId = current.admin().id();
         db.inTx(() -> {
             db.update("UPDATE partner_documents SET status = ?::document_status, rejection_reason = ?, valid_until = COALESCE(?, valid_until), " +
@@ -256,9 +304,9 @@ public class AdminService {
             db.update("INSERT INTO document_events (document_id, status, note) VALUES (?, ?::document_status, ?)",
                     did, status, approve ? null : b.reason());
             if (approve) {
-                db.update("UPDATE partners SET kyc_status = 'verified' WHERE id = ? AND NOT EXISTS (" +
-                        "SELECT 1 FROM partner_documents WHERE partner_id = ? AND type = ANY(?::document_type[]) AND status <> 'verified')",
-                        pid, pid, DocumentService.pgTextArray(DocumentService.REQUIRED_DOCS));
+                db.update("UPDATE partners SET kyc_status = 'verified' WHERE id = ? AND " +
+                        "(SELECT count(*) FROM partner_documents WHERE partner_id = ? AND type = ANY(?::document_type[]) AND status = 'verified') = ?",
+                        pid, pid, DocumentService.pgTextArray(DocumentService.REQUIRED_DOCS), DocumentService.REQUIRED_DOCS.size());
             }
         });
         audit(approve ? "document.approve" : "document.reject", "document", did,

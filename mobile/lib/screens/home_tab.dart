@@ -45,12 +45,14 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     duration: const Duration(milliseconds: 420),
     reverseDuration: const Duration(milliseconds: 360),
   );
+  late int _session;
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionRevision;
     widget.state.addListener(_onAppStateChanged);
     _load();
     // Keep the bell badge, active orders, and today's earnings fresh.
@@ -60,16 +62,32 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         _load();
       }
     });
-    _orderSub = DeliveryOrderListener.instance.stream.listen((req) {
+    _orderSub = DeliveryOrderListener.instance.stream.listen((req) async {
       if (!mounted) return;
-      Navigator.of(context).push(
+      final view = await Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => NewOrderAlertScreen(request: req)),
       );
+      if (!mounted || view != true) return;
+      // Open the authenticated order detail only for an API order identifier.
+      final id = req.orderId.trim();
+      if (RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(id)) {
+        await _openOrder({'id': id});
+      } else {
+        await _load();
+        if (mounted) showToast(context, 'Check Orders for your assigned order.');
+      }
     });
   }
 
   void _onAppStateChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_session != widget.state.sessionRevision) {
+      _session = widget.state.sessionRevision;
+      setState(() { _orders.clear(); _loading = false; });
+      if (widget.state.loggedIn) _load();
+      return;
+    }
+    setState(() {});
   }
 
   @override
@@ -94,6 +112,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   Future<void> _load() async {
     if (_loadingInFlight) return;
     _loadingInFlight = true;
+    final session = widget.state.sessionRevision;
     try {
       if (widget.state.loggedIn) {
         try {
@@ -102,7 +121,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
           ]);
           final ordersRes = results[1];
-          if (ordersRes is List && mounted) {
+          if (ordersRes is List && mounted && session == widget.state.sessionRevision) {
             _orders
               ..clear()
               ..addAll(
@@ -115,10 +134,11 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
           // Keep last known orders/earnings if offline.
         }
       }
-      if (!mounted) return;
+      if (!mounted || session != widget.state.sessionRevision) return;
       setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
+      if (mounted && widget.state.loggedIn && session != widget.state.sessionRevision) _load();
     }
   }
 

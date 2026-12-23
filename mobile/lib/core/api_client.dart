@@ -987,6 +987,7 @@ class ApiClient {
             headers: {
               if (sameOrigin && accessToken != null) 'Authorization': 'Bearer $accessToken',
               'Content-Type': contentType,
+              if (!sameOrigin) 'If-None-Match': '*',
             },
             body: bytes,
           )

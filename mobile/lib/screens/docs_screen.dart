@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Text;
@@ -208,9 +209,131 @@ class _DocsScreenState extends State<DocsScreen> {
     if (mounted) await _load();
   }
 
+  bool _expired(Map<String, dynamic> d) {
+    final date = DateTime.tryParse(asString(d['validUntil']));
+    final now = DateTime.now();
+    return date != null &&
+        DateTime(
+          date.year,
+          date.month,
+          date.day,
+        ).isBefore(DateTime(now.year, now.month, now.day));
+  }
+
+  Future<void> _view(Map<String, dynamic> d) async {
+    try {
+      final result = await widget.state.api.get(
+        '/v1/documents/${d['id']}/files',
+      );
+      if (!mounted) return;
+      if (result is! List || result.isEmpty) throw const FormatException();
+      final images = result
+          .whereType<Map>()
+          .where((f) => f['contentType'] != 'application/pdf')
+          .map((f) => base64Decode(f['data'] as String))
+          .toList();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final bytes in images)
+                  InteractiveViewer(child: Image.memory(bytes)),
+                if (images.length < result.length)
+                  const Text('PDF preview is unavailable in this viewer.'),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        showToast(context, 'Could not load the document. Please retry.');
+      }
+    }
+  }
+
+  Future<void> _openDocument(String type, Map<String, dynamic>? d) async {
+    if (d == null || widget.state.api.isLocalSession) {
+      return _upload(type, d);
+    }
+    final status = asString(d['status']);
+    final renewal = d['renewal'];
+    final pending = renewal is Map && renewal['status'] == 'in_review';
+    final canRenew =
+        type == 'driving_licence' &&
+        (status == 'verified' || status == 'expired') &&
+        _expired(d) &&
+        !pending;
+    if (status == 'rejected' || status == 'pending_upload') {
+      return _upload(type, d);
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(docLabel(type)),
+              subtitle: Text(DocsScreen.subFor(d)),
+            ),
+            ListTile(
+              title: const Text('View document'),
+              onTap: () => Navigator.pop(ctx, 'view'),
+            ),
+            if (status == 'verified')
+              ListTile(
+                title: const Text('Request correction'),
+                onTap: () => Navigator.pop(ctx, 'correction'),
+              ),
+            if (canRenew)
+              ListTile(
+                title: const Text('Renew licence'),
+                onTap: () => Navigator.pop(ctx, 'renew'),
+              ),
+            if (pending) const ListTile(title: Text('Renewal in review')),
+            if (renewal is Map && renewal['status'] == 'rejected')
+              ListTile(
+                title: const Text('Renewal rejected'),
+                subtitle: Text(asString(renewal['rejectionReason'])),
+              ),
+            if (status == 'in_review') const ListTile(title: Text('In review')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'view') {
+      await _view(d);
+      return;
+    }
+    if (action == 'renew') {
+      await _upload(type, d);
+      return;
+    }
+    if (action == 'correction') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (_) => _CorrectionDialog(
+          state: widget.state,
+          documentId: asString(d['id']),
+        ),
+      );
+      if (confirmed == true && mounted) await _load(afterChange: true);
+    }
+  }
+
   Future<void> _upload(String type, Map<String, dynamic>? existing) async {
     final saved = widget.state.getLocalDocument(type) ?? existing;
-    final hadLocalSelection = widget.state.api.isLocalSession &&
+    final hadLocalSelection =
+        widget.state.api.isLocalSession &&
         widget.state.getLocalDocument(type) != null;
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -259,6 +382,7 @@ class _DocsScreenState extends State<DocsScreen> {
         .where(
           (d) =>
               asBool(d['expiringSoon']) ||
+              (asString(d['type']) == 'driving_licence' && _expired(d)) ||
               ['rejected', 'expired'].contains(asString(d['status'])),
         )
         .toList();
@@ -555,9 +679,9 @@ class _DocsScreenState extends State<DocsScreen> {
       final message = hasAttention
           ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected'
                 ? 'was not approved'
-                : asString(attention.first['status']) == 'expired'
+                : (asString(attention.first['status']) == 'expired' || _expired(attention.first))
                 ? 'has expired'
-                : 'expires soon'}. Update it to keep receiving orders.'
+                : 'expires soon'}. View the document for details.'
           : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.';
 
       return Container(
@@ -590,7 +714,7 @@ class _DocsScreenState extends State<DocsScreen> {
             ),
             const SizedBox(width: 10),
             ElevatedButton(
-              onPressed: () => _upload(targetType, byType[targetType]),
+              onPressed: () => _openDocument(targetType, byType[targetType]),
               style: ElevatedButton.styleFrom(
                 backgroundColor: C.yellow,
                 foregroundColor: const Color(0xFF3A3E34),
@@ -605,7 +729,7 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               child: Text(
-                hasAttention ? 'UPDATE' : 'UPLOAD',
+                hasAttention ? 'VIEW' : 'UPLOAD',
                 style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12.5,
@@ -652,13 +776,18 @@ class _DocsScreenState extends State<DocsScreen> {
     final tone = _thumbs[
       gridIndex >= 0 ? _grid[gridIndex].$2 : index % _thumbs.length
     ];
-    final p = DocsScreen.pillFor(d);
+    final basePill = DocsScreen.pillFor(d);
+    final p = d?['renewal'] is Map && d!['renewal']['status'] == 'in_review'
+        ? ('Renewal pending', pillInfo.bg, pillInfo.fg)
+        : d != null && type == 'driving_licence' && _expired(d)
+        ? ('Expired', pillBad.bg, pillBad.fg)
+        : basePill;
 
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
-        onTap: () => _upload(type, d),
+        onTap: () => _openDocument(type, d),
         borderRadius: BorderRadius.circular(24),
         child: Container(
           padding: const EdgeInsets.all(10),
@@ -751,4 +880,97 @@ class _DocsScreenState extends State<DocsScreen> {
       ),
     );
   }
+}
+
+class _CorrectionDialog extends StatefulWidget {
+  const _CorrectionDialog({required this.state, required this.documentId});
+  final AppState state;
+  final String documentId;
+  @override
+  State<_CorrectionDialog> createState() => _CorrectionDialogState();
+}
+
+class _CorrectionDialogState extends State<_CorrectionDialog> {
+  final reason = TextEditingController();
+  final description = TextEditingController();
+  bool busy = false;
+  String? error;
+  @override
+  void dispose() {
+    reason.dispose();
+    description.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (busy) return;
+    if (reason.text.trim().length < 3 || description.text.trim().length < 3) {
+      setState(() => error = 'Enter a reason and description.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final session = widget.state.sessionRevision;
+    try {
+      final result = await widget.state.api.post(
+        '/v1/documents/${widget.documentId}/correction',
+        body: {
+          'reason': reason.text.trim(),
+          'description': description.text.trim(),
+        },
+      );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      if (result is! Map || result['id'] == null || result['status'] == null) {
+        throw const FormatException();
+      }
+      final message = 'Ticket ${result['id']} · ${result['status']}';
+      showToast(context, message);
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => error = 'Could not create the ticket. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Request correction'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Do not include Aadhaar, PAN or licence numbers.'),
+          TextField(
+            controller: reason,
+            maxLength: 80,
+            decoration: const InputDecoration(labelText: 'Reason'),
+          ),
+          TextField(
+            controller: description,
+            maxLength: 1000,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Description'),
+          ),
+          if (error != null) Text(error!),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(
+        onPressed: busy ? null : submit,
+        child: Text(busy ? 'Submitting…' : 'Submit'),
+      ),
+    ],
+  );
 }
