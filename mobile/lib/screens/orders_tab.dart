@@ -161,6 +161,12 @@ class _OrdersTabState extends State<OrdersTab> {
         final status = asString(o['status']).toLowerCase();
         return status != 'delivered' && status != 'cancelled';
       }).toList();
+    } else if (tab == 'upcoming') {
+      // Upcoming shows only orders that are still pending delivery.
+      local = widget.state.demoOrders.where((o) {
+        final status = asString(o['status']).toLowerCase();
+        return status != 'delivered' && status != 'cancelled';
+      }).toList();
     } else {
       local = const [];
     }
@@ -172,9 +178,28 @@ class _OrdersTabState extends State<OrdersTab> {
     ]) {
       final id = asString(order['id']);
       if (id.isNotEmpty && !seen.add(id)) continue;
+      if (!_statusMatchesTab(order, tab)) continue;
       out.add(order);
     }
     return out;
+  }
+
+  bool _statusMatchesTab(Map<String, dynamic> order, String tab) {
+    final status = asString(order['status']).toLowerCase().trim();
+    final isDelivered = status == 'delivered';
+    final isCancelled = status == 'cancelled';
+    switch (tab) {
+      case 'completed':
+        // Delivered orders must appear only in Completed.
+        return isDelivered || isCancelled;
+      case 'upcoming':
+        // Upcoming must never show delivered (or cancelled) orders.
+        return !isDelivered && !isCancelled;
+      case 'active':
+        return !isDelivered && !isCancelled;
+      default:
+        return true;
+    }
   }
 
   Future<void> _openLocalDemo() async {
@@ -525,9 +550,17 @@ class _OrdersTabState extends State<OrdersTab> {
                   children: [
                     Text(
                       [
-                        (_items.where((o) => o['status'] == 'delivered').length)
+                        (_items
+                                .where((o) =>
+                                    asString(o['status']).toLowerCase() ==
+                                    'delivered')
+                                .length)
                             .toString(),
-                        (_items.where((o) => o['status'] == 'cancelled').length)
+                        (_items
+                                .where((o) =>
+                                    asString(o['status']).toLowerCase() ==
+                                    'cancelled')
+                                .length)
                             .toString(),
                         asDouble(widget.state.partner?['rating'])
                             .toStringAsFixed(1),
@@ -684,7 +717,7 @@ class _OrdersTabState extends State<OrdersTab> {
                         const Divider(height: 1, color: C.tint5),
                     itemBuilder: (_, i) {
                       final d = filtered[i];
-                      final ok = d['status'] == 'delivered';
+                      final ok = asString(d['status']).toLowerCase() == 'delivered';
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         child: Row(
