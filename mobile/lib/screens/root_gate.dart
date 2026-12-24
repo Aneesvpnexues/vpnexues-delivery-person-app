@@ -1,8 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
+import '../i18n/tr_text.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'home_shell.dart';

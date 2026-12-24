@@ -188,7 +188,7 @@ class _AboutScreenState extends State<AboutScreen> {
       Future<dynamic> submit(String path) {
         return widget.state.api.post(
           path,
-          body: {'stars': stars, 'appVersion': '0.1.0'},
+          body: {'stars': stars, 'appVersion': '1.0.0'},
         );
       }
 
