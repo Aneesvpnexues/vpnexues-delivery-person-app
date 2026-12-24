@@ -159,7 +159,7 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
     ];
 
     return Scaffold(
-      backgroundColor: C.bg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
         children: [
           Positioned.fill(
@@ -316,21 +316,21 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                 children: [
                   Text(
                     l.logoutTitle,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
-                      color: C.ink,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     l.logoutBody,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
-                      color: C.muted,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       height: 19 / 13,
                     ),
                   ),
@@ -799,12 +799,15 @@ class _MenuCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isDark ? scheme.surface : Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: C.line),
-        boxShadow: sh(8, 20, .04),
+        border: Border.all(color: isDark ? scheme.outline : C.line),
+        boxShadow: isDark ? const [] : sh(8, 20, .04),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
@@ -814,12 +817,12 @@ class _MenuCard extends StatelessWidget {
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0)
-                  const Divider(
+                  Divider(
                     height: 1,
                     thickness: 1,
                     indent: 16,
                     endIndent: 16,
-                    color: C.tint5,
+                    color: isDark ? scheme.outline : C.tint5,
                   ),
                 InkWell(
                   onTap: rows[i].onTap,
@@ -833,11 +836,16 @@ class _MenuCard extends StatelessWidget {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: rows[i].tileBg ?? const Color(0xFFEEF5DB),
+                              color: rows[i].tileBg ??
+                                  (isDark
+                                      ? scheme.surfaceContainerHighest
+                                      : const Color(0xFFEEF5DB)),
                               borderRadius: BorderRadius.circular(13),
                               border: Border.all(
                                 color: rows[i].tileBg == null
-                                    ? const Color(0xFFD9E8BE)
+                                    ? (isDark
+                                        ? scheme.outline
+                                        : const Color(0xFFD9E8BE))
                                     : const Color(0xFFF3C4BE),
                               ),
                             ),
@@ -845,7 +853,8 @@ class _MenuCard extends StatelessWidget {
                             child: Icon(
                               rows[i].icon,
                               size: 18,
-                              color: rows[i].iconColor ?? C.green,
+                              color: rows[i].iconColor ??
+                                  (isDark ? scheme.primary : C.green),
                             ),
                           ),
                           const SizedBox(width: 14),
@@ -854,11 +863,11 @@ class _MenuCard extends StatelessWidget {
                               rows[i].title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
-                                color: C.ink,
+                                color: isDark ? scheme.onSurface : C.ink,
                               ),
                             ),
                           ),
@@ -872,20 +881,24 @@ class _MenuCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.right,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w500,
-                                  color: C.muted,
+                                  color: isDark
+                                      ? scheme.onSurfaceVariant
+                                      : C.muted,
                                 ),
                               ),
                             ),
                           ],
                           const SizedBox(width: 6),
-                          const Icon(
+                          Icon(
                             LucideIcons.chevronRight,
                             size: 16,
-                            color: Color(0xFF8A988F),
+                            color: isDark
+                                ? scheme.onSurfaceVariant
+                                : const Color(0xFF8A988F),
                           ),
                         ],
                       ),

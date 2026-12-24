@@ -25,6 +25,7 @@ class _MoneyTabState extends State<MoneyTab> {
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  bool _wasActive = false;
   final Set<String> _loadingRanges = {};
   Timer? _poll;
 
@@ -41,6 +42,7 @@ class _MoneyTabState extends State<MoneyTab> {
   @override
   void initState() {
     super.initState();
+    _wasActive = widget.state.homeTabIndex == 2;
     widget.state.addListener(_onAppStateChanged);
     _load();
     _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
@@ -63,14 +65,22 @@ class _MoneyTabState extends State<MoneyTab> {
   }
 
   void _onAppStateChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final active = widget.state.homeTabIndex == 2;
+    final becameActive = active && !_wasActive;
+    _wasActive = active;
+    setState(() {});
+    // Pull fresh earnings whenever the partner opens the Earnings tab. `force`
+    // supersedes any poll that started before the last delivery completed.
+    if (becameActive) _load(force: true);
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) async {
     final range = _range;
-    if (!_loadingRanges.add(range)) return;
+    if (!force && !_loadingRanges.add(range)) return;
+    _loadingRanges.add(range);
     try {
-      await widget.state.refreshEarnings(range: range);
+      await widget.state.refreshEarnings(range: range, force: force);
     } finally {
       _loadingRanges.remove(range);
       if (mounted && range == _range) setState(() => _loading = false);
@@ -318,7 +328,21 @@ class _MoneyTabState extends State<MoneyTab> {
               builder: (_) => TransactionsScreen(state: widget.state),
             )),
           ),
-          DBox(x: 20, y: 102, w: 372, h: 56, r: 28, bg: Colors.white, border: Border.all(color: C.line)),
+          DBox(
+            x: 20,
+            y: 102,
+            w: 372,
+            h: 56,
+            r: 28,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+          ),
           AnimatedPositioned(
             duration: const Duration(milliseconds: 200),
             left: 24 + _periods.indexWhere((p) => p.$2 == _range) * (364 / _periods.length),
@@ -343,7 +367,7 @@ class _MoneyTabState extends State<MoneyTab> {
                     _loading = _loadingRanges.contains(_range) ||
                         widget.state.earningsFor(_range) == null;
                   });
-                  _load();
+                  _load(force: true);
                 },
                 child: Center(
                   child: Text(
@@ -404,7 +428,24 @@ class _MoneyTabState extends State<MoneyTab> {
               ),
             ),
 
-          DBox(x: 20, y: 391, w: 372, h: 167, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DBox(
+            x: 20,
+            y: 391,
+            w: 372,
+            h: 167,
+            r: 24,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
+          ),
           DTxt(chartTitle, x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
           DTxt(chartSubtitle, x: 245, y: 410, w: 130, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
           ...() {
@@ -460,7 +501,24 @@ class _MoneyTabState extends State<MoneyTab> {
             const DTxt('No earnings in this period yet',
                 x: 37, y: 448, w: 338, s: 12, wt: FontWeight.w500, lh: 16, c: C.muted, align: TextAlign.center),
 
-          DBox(x: 20, y: 564, w: 372, h: 156, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DBox(
+            x: 20,
+            y: 564,
+            w: 372,
+            h: 156,
+            r: 24,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
+          ),
           const DTxt('Every rupee, explained', x: 37, y: 580, s: 16, wt: FontWeight.w700, lh: 22.4),
           if (total == 0)
             DBox(x: 37, y: 606, w: 338, h: 12, r: 6, bg: const Color(0xFFE2EADC))
@@ -510,7 +568,7 @@ class _MoneyTabState extends State<MoneyTab> {
                 onDone: () {
                   setState(() => _withdraw = false);
                   showToast(context, 'Instant payout requested');
-                  _load();
+                  _load(force: true);
                 },
                 onCancel: () => setState(() => _withdraw = false),
               ),

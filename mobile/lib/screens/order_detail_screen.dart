@@ -88,14 +88,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         _loading = false;
         _error = null;
       });
-
-      if (order != null &&
-          asString(order['id']) == widget.orderId &&
-          widget.state.demoOrders.any(
-            (item) => asString(item['id']) == widget.orderId,
-          )) {
-        widget.state.upsertDemoOrder(order);
-      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -337,21 +329,25 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           DImg('assets/art/map-details.png', x: 0, y: 0, w: 412, h: 232),
           Positioned(
             left: 20,
-            top: 48,
+            top: 52,
             width: 48,
             height: 48,
             child: Material(
-              color: Colors.white,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.surface
+                  : Colors.white,
               shape: const CircleBorder(),
               elevation: 3,
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: _goHome,
-                child: const Center(
+                child: Center(
                   child: Icon(
                     LucideIcons.arrowLeft,
                     size: 20,
-                    color: C.green,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Theme.of(context).colorScheme.primary
+                        : C.green,
                   ),
                 ),
               ),
@@ -359,7 +355,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           Pill(
             x: 257,
-            y: 60,
+            y: 62,
             w: 135,
             label: statusLabel(status),
             bg: C.green,
@@ -370,8 +366,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             y: 190,
             w: 121,
             label: '${asDouble(o['distanceKm'])} km${asInt(o['etaMinutes']) > 0 ? ' · ${asInt(o['etaMinutes'])} min' : ''}',
-            bg: Colors.white,
-            fg: const Color(0xFF3A4A40),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            fg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.onSurface
+                : const Color(0xFF3A4A40),
             dot: const Color(0xFF555555),
           ),
           Positioned(
@@ -433,7 +433,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             w: 372,
             h: 262,
             r: 24,
-            bg: Colors.white,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
             border: Border.all(color: C.line),
             shadow: sh(8, 20, .04),
           ),
@@ -467,7 +469,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 w: 14,
                 h: 14,
                 r: 7,
-                bg: Colors.white,
+                bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
                 border: Border.all(color: C.green, width: 4),
               ),
             ] else if (i < current || status == 'delivered') ...[
@@ -494,7 +498,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 w: 12,
                 h: 12,
                 r: 6,
-                bg: Colors.white,
+                bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
                 border: Border.all(
                   color: const Color(0xFFC9D6C9),
                   width: 2,
@@ -529,7 +535,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             w: 372,
             h: 86,
             r: 24,
-            bg: Colors.white,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
             border: Border.all(color: C.line),
             shadow: sh(8, 20, .04),
           ),

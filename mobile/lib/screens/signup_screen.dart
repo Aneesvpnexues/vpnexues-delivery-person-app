@@ -685,11 +685,15 @@ class _SignupScreenState extends State<SignupScreen> {
       Validators.maxNationalDigits(_selectedCountryCode);
 
   Widget _buildMobileField() {
-    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final fullDigits =
-        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\D'), '');
+    final rawDigits = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    final nationalDigits =
+        rawDigits.startsWith('0') ? rawDigits.substring(1) : rawDigits;
+    final codeDigits = _selectedCountryCode.replaceAll(RegExp(r'\D'), '').length;
+    final minNationalDigits = (8 - codeDigits).clamp(1, 15).toInt();
+    final maxNationalDigits = _maxNationalNumberDigits;
     final hasError = _submittedOnce &&
-        (fullDigits.length < 8 || fullDigits.length > 15);
+        (nationalDigits.length < minNationalDigits ||
+            nationalDigits.length > maxNationalDigits);
 
     return Column(
       key: _mobileKey,
@@ -717,7 +721,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 width: 82,
                 child: CountryCodePicker(
                   initialSelection: _selectedCountryIso,
-                  favorite: const ['+91', 'IN'],
+                  favorite: const ['+91', '+94', '+1', '+44'],
                   showCountryOnly: false,
                   showOnlyCountryWhenClosed: false,
                   showFlag: true,
@@ -889,9 +893,9 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
         if (hasError) ...[
           const SizedBox(height: 4),
-          const Text(
-            'Enter a valid mobile number with 8–15 digits including the country code.',
-            style: TextStyle(
+          Text(
+            'Enter a valid mobile number ($minNationalDigits–$maxNationalDigits digits, without the country code).',
+            style: const TextStyle(
               fontFamily: 'Inter',
               fontSize: 11,
               color: Color(0xFFB3261E),

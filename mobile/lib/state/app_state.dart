@@ -324,6 +324,92 @@ class AppState extends ChangeNotifier {
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
 
+  /// Real deliveries whose credits have not yet appeared in the server's
+  /// earnings summary, keyed by order id. Keeps Home and Earnings correct the
+  /// instant an order is handed over even if the summary request fails, races,
+  /// or hits an older backend that has not written wallet_ledger rows yet.
+  final Map<String, Map<String, dynamic>> _pendingDeliveryCredits = {};
+
+  /// Records the pay from a completed real order and shows it immediately in
+  /// every loaded earnings range. Once a fresh server summary includes the
+  /// credit, the pending entry is removed so nothing is ever double-counted.
+  void recordDeliveryCredit(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    if (id.isEmpty) return;
+    final at = _demoDeliveredAt(order) ?? DateTime.now().toUtc();
+    final base = asInt(order['payBasePaise']);
+    final distance = asInt(order['payDistancePaise']);
+    final tip = asInt(order['tipPaise']);
+    final earning = base + distance + tip;
+    if (earning <= 0) return;
+    // Remember the server totals before this delivery for every loaded range
+    // so we can tell whether a fresh summary has already credited this order.
+    final before = <String, int>{
+      'today': asInt(_earningsBase['today']?['netPaise']),
+    };
+    for (final entry in _earningsBase.entries) {
+      before[entry.key] = asInt(entry.value['netPaise']);
+    }
+    _pendingDeliveryCredits[id] = {
+      'deliveredAt': at.toUtc().toIso8601String(),
+      'basePaise': base,
+      'distancePaise': distance,
+      'tipPaise': tip,
+      'earningPaise': earning,
+      'baseBeforeRange': before,
+    };
+    _applyDemoOrdersToEarnings();
+    _notify();
+  }
+
+  bool _creditInRange(Map<String, dynamic> credit, String range) {
+    final parsed = DateTime.tryParse(asString(credit['deliveredAt']));
+    if (parsed == null) return false;
+    final date = _istDate(parsed);
+    final today = _istDate(DateTime.now());
+    switch (range) {
+      case 'today':
+        return date == today;
+      case 'yesterday':
+        return date == DateTime(today.year, today.month, today.day - 1);
+      case 'week':
+        final weekStart = DateTime(
+          today.year,
+          today.month,
+          today.day - (today.weekday - 1),
+        );
+        return !date.isBefore(weekStart) && !date.isAfter(today);
+      case 'month':
+        return date.year == today.year && date.month == today.month;
+      case 'year':
+        return date.year == today.year;
+      case 'all':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  int _expectedServerNet(Map<String, dynamic> credit, String range) {
+    final before = credit['baseBeforeRange'];
+    final base = before is Map ? asInt(before[range]) : 0;
+    return base + asInt(credit['earningPaise']);
+  }
+
+  /// Drop pending credits once a fresh server summary reflects them.
+  void _reconcilePendingCredits(
+    String range,
+    Map<String, dynamic> serverSummary,
+  ) {
+    if (_pendingDeliveryCredits.isEmpty) return;
+    final serverNet = asInt(serverSummary['netPaise']);
+    _pendingDeliveryCredits.removeWhere(
+      (_, credit) =>
+          _creditInRange(credit, range) &&
+          serverNet >= _expectedServerNet(credit, range),
+    );
+  }
+
   // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
   final List<Map<String, dynamic>> demoOrders = [];
 
@@ -338,6 +424,7 @@ class AppState extends ChangeNotifier {
     } else {
       demoOrders.insert(0, copy);
     }
+    _applyDemoOrdersToEarnings();
     _notify();
   }
 
@@ -419,16 +506,22 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Current IST wall-clock date, matching the backend's day boundaries.
+  static DateTime _istDate(DateTime at) {
+    final ist = at.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateTime(ist.year, ist.month, ist.day);
+  }
+
   List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final today = _istDate(DateTime.now());
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final weekStart =
+        DateTime(today.year, today.month, today.day - (today.weekday - 1));
     return demoOrders.where((order) {
       if (asString(order['status']).toLowerCase() != 'delivered') return false;
       final deliveredAt = _demoDeliveredAt(order);
       if (deliveredAt == null) return false;
-      final date = DateTime(deliveredAt.year, deliveredAt.month, deliveredAt.day);
+      final date = _istDate(deliveredAt);
       switch (range) {
         case 'today':
           return date == today;
@@ -437,9 +530,9 @@ class AppState extends ChangeNotifier {
         case 'week':
           return !date.isBefore(weekStart) && !date.isAfter(today);
         case 'month':
-          return date.year == now.year && date.month == now.month;
+          return date.year == today.year && date.month == today.month;
         case 'year':
-          return date.year == now.year;
+          return date.year == today.year;
         case 'all':
           return true;
         default:
@@ -492,18 +585,136 @@ class AppState extends ChangeNotifier {
     return 0;
   }
 
+  final Map<String, Map<String, dynamic>> _earningsBase = {};
+
+  /// Re-applies local/demo and pending delivered orders on top of the last
+  /// server summary for every range already loaded.
+  void _applyDemoOrdersToEarnings() {
+    for (final entry in _earningsBase.entries) {
+      earningsByRange[entry.key] = _withDemoOrderEarnings(
+        entry.key,
+        entry.value,
+      );
+    }
+  }
+
+  /// Adds on-device demo deliveries and just-completed real orders to a server
+  /// (or local-demo) earnings summary so totals, the hourly graph and the
+  /// breakdown all update immediately.
+  Map<String, dynamic> _withDemoOrderEarnings(
+    String range,
+    Map<String, dynamic> base,
+  ) {
+    final out = Map<String, dynamic>.from(base);
+    // Only on-device trial orders are added here: server demo orders are
+    // credited to wallet_ledger and already included in the server summary.
+    final orders = demoDeliveredOrdersFor(range)
+        .where(
+          (o) =>
+              o['isDemo'] == true || asString(o['id']).startsWith('demo-'),
+        )
+        .toList();
+    final localDemoAll = demoOrders
+        .where(
+          (o) =>
+              asString(o['status']).toLowerCase() == 'delivered' &&
+              (o['isDemo'] == true || asString(o['id']).startsWith('demo-')),
+        )
+        .toList();
+    final pendingInRange = _pendingDeliveryCredits.values
+        .where((c) => _creditInRange(c, range))
+        .toList();
+    if (orders.isEmpty && pendingInRange.isEmpty && localDemoAll.isEmpty) {
+      return out;
+    }
+    var basePaise = 0;
+    var distancePaise = 0;
+    var extrasPaise = 0;
+    var netPaise = 0;
+    final byHour = <int, int>{};
+    for (final row in mapList(base['byHour'])) {
+      final hour = asInt(row['hour']);
+      byHour[hour] = (byHour[hour] ?? 0) + asInt(row['paise']);
+    }
+    void addCredit(
+      int basePay,
+      int distancePay,
+      int extrasPay,
+      DateTime? at,
+    ) {
+      basePaise += basePay;
+      distancePaise += distancePay;
+      extrasPaise += extrasPay;
+      netPaise += basePay + distancePay + extrasPay;
+      if (at != null) {
+        final ist = at.toUtc().add(const Duration(hours: 5, minutes: 30));
+        byHour[ist.hour] =
+            (byHour[ist.hour] ?? 0) + basePay + distancePay + extrasPay;
+      }
+    }
+
+    for (final order in orders) {
+      addCredit(
+        asInt(order['payBasePaise']),
+        asInt(order['payDistancePaise']),
+        asInt(order['tipPaise']),
+        _demoDeliveredAt(order),
+      );
+    }
+    for (final credit in pendingInRange) {
+      addCredit(
+        asInt(credit['basePaise']),
+        asInt(credit['distancePaise']),
+        asInt(credit['tipPaise']),
+        DateTime.tryParse(asString(credit['deliveredAt'])),
+      );
+    }
+    final lifetimeDemo = localDemoAll.fold<int>(
+      0,
+      (sum, o) => sum + demoOrderEarning(o),
+    );
+    final lifetimePending = _pendingDeliveryCredits.values.fold<int>(
+      0,
+      (sum, c) => sum + asInt(c['earningPaise']),
+    );
+    out['netPaise'] = asInt(base['netPaise']) + netPaise;
+    out['basePaise'] = asInt(base['basePaise']) + basePaise;
+    out['distancePaise'] = asInt(base['distancePaise']) + distancePaise;
+    out['extrasPaise'] = asInt(base['extrasPaise']) + extrasPaise;
+    out['deliveries'] =
+        asInt(base['deliveries']) + orders.length + pendingInRange.length;
+    out['availableBalancePaise'] =
+        asInt(base['availableBalancePaise']) + lifetimeDemo + lifetimePending;
+    final hours = byHour.keys.toList()..sort();
+    out['byHour'] = [
+      for (final hour in hours) {'hour': hour, 'paise': byHour[hour]},
+    ];
+    return out;
+  }
+
   void setEarningsSummary(String range, Map<String, dynamic> summary) {
-    earningsByRange[range] = Map<String, dynamic>.from(summary);
+    final base = Map<String, dynamic>.from(summary);
+    _reconcilePendingCredits(range, base);
+    _earningsBase[range] = base;
+    earningsByRange[range] = _withDemoOrderEarnings(range, base);
     _notify();
   }
 
   final Map<String, Future<Map<String, dynamic>?>> _earningsRequests = {};
+  final Map<String, int> _earningsRequestSeq = {};
 
-  Future<Map<String, dynamic>?> refreshEarnings({String range = 'today'}) {
+  Future<Map<String, dynamic>?> refreshEarnings({
+    String range = 'today',
+    bool force = false,
+  }) {
     final existing = _earningsRequests[range];
-    if (existing != null) return existing;
+    if (!force && existing != null) return existing;
+    // `force` starts a fresh request; an older in-flight response (for example
+    // one started before a delivery finished) must not overwrite newer figures.
+    final seq = (_earningsRequestSeq[range] ?? 0) + 1;
+    _earningsRequestSeq[range] = seq;
     late final Future<Map<String, dynamic>?> request;
-    request = _fetchEarnings(range).whenComplete(() {
+    request = _fetchEarnings(range, seq).whenComplete(() {
       if (identical(_earningsRequests[range], request)) {
         _earningsRequests.remove(range);
       }
@@ -512,7 +723,7 @@ class AppState extends ChangeNotifier {
     return request;
   }
 
-  Future<Map<String, dynamic>?> _fetchEarnings(String range) async {
+  Future<Map<String, dynamic>?> _fetchEarnings(String range, int seq) async {
     if (!loggedIn) return earningsByRange[range];
     final epoch = _sessionEpoch;
     try {
@@ -521,20 +732,34 @@ class AppState extends ChangeNotifier {
         query: {'range': range},
       );
       if (epoch != _sessionEpoch) return null;
+      if (seq != _earningsRequestSeq[range]) return earningsByRange[range];
       if (res is Map) {
-        final map = Map<String, dynamic>.from(res);
-        earningsByRange[range] = map;
+        final base = Map<String, dynamic>.from(res);
+        _reconcilePendingCredits(range, base);
+        _earningsBase[range] = base;
+        final merged = _withDemoOrderEarnings(range, base);
+        earningsByRange[range] = merged;
         _notify();
-        return map;
+        return merged;
       }
     } catch (_) {}
+    if (epoch != _sessionEpoch) return null;
+    if (seq != _earningsRequestSeq[range]) return earningsByRange[range];
+    final base = _earningsBase[range];
+    if (base != null) {
+      final merged = _withDemoOrderEarnings(range, base);
+      earningsByRange[range] = merged;
+      return merged;
+    }
     return earningsByRange[range];
   }
 
-  Future<void> refreshAllEarnings() async {
+  Future<void> refreshAllEarnings({bool force = false}) async {
     if (!loggedIn) return;
     final ranges = <String>{'today', ...earningsByRange.keys};
-    await Future.wait(ranges.map((r) => refreshEarnings(range: r)));
+    await Future.wait(
+      ranges.map((r) => refreshEarnings(range: r, force: force)),
+    );
   }
 
   bool _disposed = false;
@@ -678,6 +903,7 @@ class AppState extends ChangeNotifier {
     );
     _clearSessionState();
     earningsByRange.clear();
+    _earningsBase.clear();
     localDocuments.clear();
     demoOrders.clear();
     _notify();
@@ -710,7 +936,9 @@ class AppState extends ChangeNotifier {
     payoutDraftPrimary = true;
     payoutDraftBackup = true;
     demoOrders.clear();
+    _pendingDeliveryCredits.clear();
     earningsByRange.clear();
+    _earningsBase.clear();
     _earningsRequests.clear();
   }
 
@@ -1288,6 +1516,7 @@ class AppState extends ChangeNotifier {
         });
     _clearSessionState();
     earningsByRange.clear();
+    _earningsBase.clear();
     localDocuments.clear();
     demoOrders.clear();
     offline = false;

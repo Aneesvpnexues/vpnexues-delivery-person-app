@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Download, Minus, Package, ReceiptText, Search, Star, type LucideIcon } from 'lucide-react'
 import { BottomNav, Box, Btn, C, Field, Header, P, Pill, RoundBtn, Screen, T, Tile, card, toast } from '../components/kit'
-import { date, inr, signedInr, time, useApi } from '../api/session'
-import type { EarningsSummary } from '../api/types'
+import { date, inr, signedInr, time, useApi, useEarningsSummary } from '../api/session'
 
 /* ---------------- Earnings ---------------- */
 const PERIODS = { Today: 'today', Weekly: 'week', Monthly: 'month', Yearly: 'year' } as const
@@ -15,17 +14,19 @@ export function Earnings() {
   const [p, setP] = useState<Period>('Today')
   const [nowIso] = useState(() => new Date().toISOString())
   const [nowYear] = useState(() => new Date().getFullYear())
-  const sum = useApi<EarningsSummary>(`/v1/earnings/summary?range=${PERIODS[p]}`)
-  const d = sum.data
+  // Automatically reloads on delivery and when returning to the foreground.
+  const sum = useEarningsSummary(PERIODS[p])
+  const d = sum.summary
   const names = Object.keys(PERIODS) as Period[]
   const split = [d?.base_paise ?? 0, d?.distance_paise ?? 0, d?.extras_paise ?? 0]
   const total = split[0] + split[1] + split[2]
   const w = split.map((v) => (total ? Math.max(v ? 6 : 0, Math.round((v / total) * 326)) : 0))
-  // Today's earnings in 2-hour buckets from 7 AM.
+  // Range earnings in 2-hour buckets from 7 AM.
   const buckets = HOURS.map((h) => (d?.byHour ?? []).filter((x) => x.hour >= h && x.hour < h + 2).reduce((a, x) => a + x.paise, 0))
   const peak = Math.max(...buckets, 1)
   const hot = buckets.indexOf(Math.max(...buckets))
   const avg = d && d.deliveries ? Math.round((d.base_paise + d.distance_paise) / d.deliveries) : 0
+  const chartTitle = p === 'Today' ? 'Today by hour' : p === 'Weekly' ? 'This week by hour' : p === 'Monthly' ? 'This month by hour' : 'This year by hour'
   const tag = p === 'Today' ? `TODAY · ${date(nowIso, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()}`
     : p === 'Weekly' ? 'THIS WEEK' : p === 'Monthly' ? date(nowIso, { month: 'long', year: 'numeric' }).toUpperCase() : `YEAR ${nowYear}`
   return (
@@ -51,7 +52,7 @@ export function Earnings() {
       ))}
 
       <div style={{ position: 'absolute', left: 20, top: 391, width: 372, height: 167, ...card }} />
-      <T x={37} y={408} s={16} wt={700} lh={22.4}>Today by hour</T>
+      <T x={37} y={408} s={16} wt={700} lh={22.4}>{chartTitle}</T>
       <T x={255} y={410} w={120} s={12} wt={600} lh={17} c={C.muted} align="right">7 AM – 9 PM</T>
       {buckets.map((v, i) => {
         const h = v ? Math.max(8, Math.round((v / peak) * 82)) : 3
@@ -106,7 +107,7 @@ export function Transactions() {
   const [search, setSearch] = useState('')
   const [nowIso] = useState(() => new Date().toISOString())
   const list = useApi<{ items: Txn[]; nextCursor: number | null }>(`/v1/transactions?filter=${cat}&limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`)
-  const month = useApi<EarningsSummary>('/v1/earnings/summary?range=month')
+  const month = useEarningsSummary('month')
   const payouts = useApi<{ amount_paise: number; requested_at: string; status: string }[]>('/v1/payouts')
   const thisMonth = nowIso.slice(0, 7)
   const paidOut = (payouts.data ?? []).filter((x) => x.requested_at.slice(0, 7) === thisMonth && x.status !== 'failed').reduce((a, x) => a + x.amount_paise, 0)
@@ -127,7 +128,7 @@ export function Transactions() {
           </button>
         ))}
       </div>
-      {[[`In · ${monthName}`, '+' + inr(month.data?.net_paise ?? 0), C.accent], [`Paid out · ${monthName}`, inr(paidOut), C.ink]].map(([l, v, c], i) => (
+      {[[`In · ${monthName}`, '+' + inr(month.summary?.net_paise ?? 0), C.accent], [`Paid out · ${monthName}`, inr(paidOut), C.ink]].map(([l, v, c], i) => (
         <div key={l} style={{ position: 'absolute', left: 20 + i * 191, top: 227, width: 181, height: 71, padding: '12px 14px', ...card, borderRadius: 22, boxShadow: 'none' }}>
           <p style={{ font: '600 11px/15.4px Inter', color: C.muted }}>{l}</p>
           <p style={{ font: '700 17px/24px Inter', color: c, marginTop: 3 }}>{v}</p>

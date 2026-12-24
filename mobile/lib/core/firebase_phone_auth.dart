@@ -521,6 +521,8 @@ String firebasePhoneOtpMessage(
     if (raw.split(RegExp(r'\s+')).length >= 3) return raw;
     return 'Phone verification failed. Please try again.';
   }
+  const temporaryVerificationUnavailable =
+      'We could not send a verification code right now. Please check your mobile number and connection, and try again in a few minutes.';
   final diagnostic = (error.message ?? '').toLowerCase();
     if (!web &&
         (diagnostic.contains('18002') ||
@@ -529,11 +531,11 @@ String firebasePhoneOtpMessage(
       return 'Google Play could not verify this app installation. For a sideloaded build, test from a Play internal-testing track; also check Google Play services and Firebase reCAPTCHA fallback setup.';
     }
     if (!web && diagnostic.contains('17499')) {
-      return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
+      return temporaryVerificationUnavailable;
     }
     switch (error.code) {
       case 'invalid-phone-number':
-        return 'Enter a valid mobile number with country code.';
+        return 'Please check your selected country code and enter a valid mobile number.';
       case 'operation-not-allowed':
         return 'Phone sign-in is not enabled in Firebase Console.';
       case 'unauthorized-domain':
@@ -586,7 +588,7 @@ String firebasePhoneOtpMessage(
             (diagnostic.contains('17499') ||
                 diagnostic.contains('error code: 39') ||
                 diagnostic.contains('error code:39'))) {
-          return 'Firebase returned an internal phone-verification error. Try again later; if it repeats, check Play services, the app distribution path, and Firebase Authentication diagnostics.';
+          return temporaryVerificationUnavailable;
         }
         return 'Firebase could not classify the phone-verification failure. Check Play Integrity or reCAPTCHA app verification and retry later.';
       case 'credential-already-in-use':

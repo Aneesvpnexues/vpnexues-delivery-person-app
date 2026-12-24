@@ -159,15 +159,19 @@ export default async function orderRoutes(app: FastifyInstance) {
         ['delivery_distance', o.pay_distance_paise, `Distance pay · ${o.distance_km} km`],
         ['tip', o.tip_paise, `Customer tip · ${o.order_code}`],
       ].filter(([, amt]) => (amt as number) > 0)
+      let creditedPaise = 0
       for (const [type, amt, desc] of credits) {
-        await query(`INSERT INTO wallet_ledger (partner_id, type, amount_paise, order_id, description) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+        const inserted = await query<{ amount_paise: number }>(
+          `INSERT INTO wallet_ledger (partner_id, type, amount_paise, order_id, description) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (order_id, type) WHERE order_id IS NOT NULL DO NOTHING RETURNING amount_paise`,
           [pid, type, amt, id, desc], db)
+        creditedPaise += inserted.reduce((sum, row) => sum + Number(row.amount_paise), 0)
       }
-      return { ok: true as const, earnedPaise: o.pay_base_paise + o.pay_distance_paise + o.tip_paise }
+      return { ok: true as const, earnedPaise: o.pay_base_paise + o.pay_distance_paise + o.tip_paise, creditedPaise }
     })
     // Wrong-code counter must persist, so the 400 is raised after the transaction commits.
     if (!result.ok) throw new AppError(400, 'CODE_INVALID', 'That code is not correct. Ask the customer to check their app')
-    return { status: 'delivered', earnedPaise: result.earnedPaise }
+    return { status: 'delivered', earnedPaise: result.earnedPaise, creditedPaise: result.creditedPaise }
   })
 
   /** "How was the drop-off?" after delivery. */

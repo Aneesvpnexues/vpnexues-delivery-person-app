@@ -91,7 +91,14 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final digit = v.replaceAll(RegExp(r'\D'), '');
     _controllers[i].text = digit.isEmpty ? '' : digit.substring(digit.length - 1);
     _controllers[i].selection = TextSelection.collapsed(offset: _controllers[i].text.length);
-    if (digit.isNotEmpty && i < 3) _nodes[i + 1].requestFocus();
+    if (digit.isEmpty) return;
+    if (i < 3) {
+      _nodes[i + 1].requestFocus();
+    } else {
+      // The last digit is in: dismiss the keyboard so it cannot cover the
+      // confirm button at the bottom of the screen.
+      _nodes[i].unfocus();
+    }
   }
 
   Future<void> _confirm() async {
@@ -156,6 +163,16 @@ class _HandOverScreenState extends State<HandOverScreen> {
     setState(() => _busy = true);
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/deliver', body: {'code': code});
+      // Show the earnings from this delivery immediately on Home and Earnings,
+      // before the summary request finishes (and even if it fails or is stale).
+      final order = _order;
+      if (order != null) {
+        widget.state.recordDeliveryCredit({
+          ...order,
+          'status': 'delivered',
+          'deliveredAt': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => DeliveredScreen(state: widget.state, orderId: widget.orderId),

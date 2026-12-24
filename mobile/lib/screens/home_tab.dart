@@ -529,23 +529,27 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                         _today(l),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             height: 16.8 / 12,
-                            color: C.muted),
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.onSurfaceVariant
+                                : C.muted),
                       ),
                       Text(
                         '${_greeting(l)},\n${firstName(state.name)}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                             height: 22.5 / 18,
-                            color: C.ink),
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.onSurface
+                                : C.ink),
                       ),
                     ],
                   ),
@@ -579,10 +583,26 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                   child: Container(
                     width: 48,
                     height: 48,
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: sh(4, 12, .05)),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Theme.of(context).colorScheme.surface
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: sh(4, 12, .05),
+                    ),
                     child: Stack(
                       children: [
-                        const Positioned(left: 14, top: 14, child: Icon(LucideIcons.bell, size: 20, color: C.green)),
+                        Positioned(
+                          left: 14,
+                          top: 14,
+                          child: Icon(
+                            LucideIcons.bell,
+                            size: 20,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.primary
+                                : C.green,
+                          ),
+                        ),
                         if (state.unread > 0)
                           const Positioned(
                             left: 29,
@@ -1047,7 +1067,9 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                                       width: 42,
                                       height: 42,
                                       decoration: BoxDecoration(
-                                        color: Colors.white,
+                                        color: Theme.of(context).brightness == Brightness.dark
+                                            ? Theme.of(context).colorScheme.surface
+                                            : Colors.white,
                                         borderRadius: BorderRadius.circular(14),
                                         boxShadow: sh(4, 10, .12),
                                       ),
@@ -1062,7 +1084,9 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                                       width: 42,
                                       height: 42,
                                       decoration: BoxDecoration(
-                                        color: Colors.white,
+                                        color: Theme.of(context).brightness == Brightness.dark
+                                            ? Theme.of(context).colorScheme.surface
+                                            : Colors.white,
                                         borderRadius: BorderRadius.circular(14),
                                         boxShadow: sh(4, 10, .12),
                                       ),
@@ -1153,7 +1177,22 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
           ],
 
           // secondary card
-          DBox(x: 20, y: 556, w: 372, h: 157, r: 24, bg: Colors.white, shadow: sh(8, 22, .05)),
+          DBox(
+            x: 20,
+            y: 556,
+            w: 372,
+            h: 157,
+            r: 24,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Theme.of(context).brightness == Brightness.dark
+                ? Border.all(color: Theme.of(context).colorScheme.outline)
+                : null,
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 22, .05),
+          ),
           if (next != null) ...[
             // Stops before the status pill at x 240.
             Positioned(
@@ -1179,7 +1218,23 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
             DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
             DTxt(asString(next['dropAddress']), x: 85, y: 629, w: 215, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
-            DTxt(money(asInt(next['earningPaise'])), x: 300, y: 609, w: 75, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
+            DTxt(
+              money(
+                asInt(next['earningPaise']) > 0
+                    ? asInt(next['earningPaise'])
+                    : (asInt(next['payBasePaise']) +
+                        asInt(next['payDistancePaise']) +
+                        asInt(next['tipPaise'])),
+              ),
+              x: 300,
+              y: 609,
+              w: 75,
+              s: 17,
+              wt: FontWeight.w700,
+              lh: 23.8,
+              c: C.accent,
+              align: TextAlign.right,
+            ),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(
               '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(crateCount)}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
@@ -1202,7 +1257,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   l.yourDaySoFar,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.ink),
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ),

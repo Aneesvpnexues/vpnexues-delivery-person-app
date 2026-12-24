@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { AtSign, Check, ChevronRight, Landmark, Lock, Plus, Star, Trash2, TriangleAlert, Zap } from 'lucide-react'
 import { Box, Btn, C, Field, Header, Ic, LinkText, Modal, P, Pill, Screen, Steps, T, Tile, Toggle, card, pill, toast } from '../components/kit'
 import { api, showError } from '../api/client'
-import { date, inr, useApi, useSession } from '../api/session'
-import type { DocumentsResponse, EarningsSummary, PayoutMethod } from '../api/types'
+import { date, inr, useApi, useEarningsSummary, useSession } from '../api/session'
+import type { DocumentsResponse, PayoutMethod } from '../api/types'
 import { accountError, ifscError, nameError, upiError } from '../lib/validate'
 
 const hero = 'linear-gradient(125deg,#063a2a 0%,#1f7945 100%)'
@@ -17,21 +17,21 @@ const MIN = 10000
 /* ---------------- Bank payout ---------------- */
 export function BankPayout() {
   const nav = useNavigate()
-  const sum = useApi<EarningsSummary>('/v1/earnings/summary?range=week')
+  const sum = useEarningsSummary('week')
   const methods = useApi<PayoutMethod[]>('/v1/payout-methods')
   const [instant, setInstant] = useState(true)
   const [amount, setAmount] = useState(0)
   const [busy, setBusy] = useState(false)
   // One key per payout attempt: retries after a network error reuse it, so the server never pays twice.
   const [idem, setIdem] = useState(() => crypto.randomUUID())
-  const balance = sum.data?.availableBalancePaise ?? 0
+  const balance = sum.summary?.availableBalancePaise ?? 0
   const max = Math.max(0, balance - FEE)
   const primary = methods.data?.find((m) => m.is_primary)
   const fee = instant ? FEE : 0
   const fmt = (paise: number) => (paise / 100).toLocaleString('en-IN')
 
   const transfer = async () => {
-    if (!instant) return toast(`Your balance is paid automatically on ${date(sum.data?.nextWeeklyPayoutAt, { weekday: 'long', day: 'numeric', month: 'short' })}`)
+    if (!instant) return toast(`Your balance is paid automatically on ${date(sum.summary?.nextWeeklyPayoutAt, { weekday: 'long', day: 'numeric', month: 'short' })}`)
     if (!primary) return toast('Add a bank account or UPI ID first')
     if (amount < MIN) return toast(`Minimum instant payout is ${inr(MIN)}`)
     if (amount > max) return toast(`You can withdraw up to ${inr(max)} (after the ${inr(FEE)} fee)`)
@@ -62,7 +62,7 @@ export function BankPayout() {
       <Box x={20} y={102} w={372} h={114} r={28} bg={hero} shadow="0 15px 25px rgba(9,83,52,.2)" />
       <T x={38} y={121} s={12} wt={700} lh={16.8} c="#cfe3d0">Available to withdraw</T>
       <T x={38} y={140} s={28} wt={700} lh={40} c="#fff">{sum.loading && !sum.data ? '…' : inr(balance, true)}</T>
-      <T x={38} y={187} s={12} lh={16.8} c="#cfe3d0">{`Auto-payout ${date(sum.data?.nextWeeklyPayoutAt, { weekday: 'short', day: 'numeric', month: 'short' }) || 'every Monday'}`}</T>
+      <T x={38} y={187} s={12} lh={16.8} c="#cfe3d0">{`Auto-payout ${date(sum.summary?.nextWeeklyPayoutAt, { weekday: 'short', day: 'numeric', month: 'short' }) || 'every Monday'}`}</T>
 
       {opt(231, 69, !instant, 'Weekly payout', 'Free · lands Monday by 6 PM', <Pill x={314} y={245} w={62} label="Free" {...pill.ok} />, () => setInstant(false))}
       {opt(314, 70, instant, 'Instant payout', `Within 30 min · min ${inr(MIN)}`, <Pill x={294} y={328} w={82} label={`${inr(FEE)} fee`} {...pill.warn} />, () => setInstant(true))}
