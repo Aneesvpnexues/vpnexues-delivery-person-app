@@ -396,6 +396,13 @@ class _DocsScreenState extends State<DocsScreen> {
               ),
         )
         .toList();
+    // Driving licence is mandatory, even when the server does not list it.
+    if (_data != null &&
+        _data!.requiredCount == null &&
+        byType['driving_licence'] == null &&
+        !missing.contains('driving_licence')) {
+      missing.add('driving_licence');
+    }
     final nextType = missing.isNotEmpty ? missing.first : 'aadhaar';
 
     // Use the standard grid unless the backend reports document types outside
@@ -457,6 +464,7 @@ class _DocsScreenState extends State<DocsScreen> {
                       attention: attention,
                       missing: missing,
                       byType: byType,
+                      notAdded: types.where((t) => byType[t] == null).toList(),
                     ),
                     const SizedBox(height: 14),
 
@@ -556,7 +564,7 @@ class _DocsScreenState extends State<DocsScreen> {
                                 crossAxisSpacing: 12,
                                 mainAxisSpacing: 12,
                                 mainAxisExtent:
-                                    (constraints.maxWidth < 360 ? 224 : 200) +
+                                    200 +
                                     90 * math.max(0.0, textScale - 1),
                               ),
                           itemBuilder: (_, i) =>
@@ -670,6 +678,7 @@ class _DocsScreenState extends State<DocsScreen> {
     required List attention,
     required List<String> missing,
     required Map<String, Map<String, dynamic>> byType,
+    required List<String> notAdded,
   }) {
     if (attention.isNotEmpty || missing.isNotEmpty) {
       final hasAttention = attention.isNotEmpty;
@@ -701,15 +710,31 @@ class _DocsScreenState extends State<DocsScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  height: 19 / 13,
-                  color: Color(0xFF795109),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 19 / 13,
+                      color: Color(0xFF795109),
+                    ),
+                  ),
+                  // Also list the other documents that have not been added.
+                  if (notAdded.any((t) => !missing.contains(t)))
+                    Text(
+                      'Documents not added yet: ${notAdded.where((t) => !missing.contains(t)).map((t) => tr(context, docLabel(t))).join(', ')}.',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        height: 17 / 12,
+                        color: Color(0xFF795109),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 10),
@@ -757,7 +782,9 @@ class _DocsScreenState extends State<DocsScreen> {
             child: Text(
               _loading
                   ? 'Loading your documents…'
-                  : 'No missing documents reported.',
+                  : notAdded.isEmpty
+                      ? 'No missing documents reported.'
+                      : 'Documents not added yet: ${notAdded.map((t) => tr(context, docLabel(t))).join(', ')}.',
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
@@ -836,6 +863,29 @@ class _DocsScreenState extends State<DocsScreen> {
                           decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
                         ),
                       ),
+                    if (type == 'driving_licence')
+                      Positioned(
+                        right: 8,
+                        top: 6,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            child: Text(
+                              'Mandatory',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: C.green,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (d == null)
                       const Positioned(
                         right: 10,
@@ -850,26 +900,37 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               const SizedBox(height: 9),
-              Text(
-                docLabel(type),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: C.ink,
+              SizedBox(
+                height: 20,
+                width: double.infinity,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    docLabel(type),
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                DocsScreen.subFor(d),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  color: C.muted,
+              SizedBox(
+                height: 34,
+                child: Text(
+                  DocsScreen.subFor(d),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    height: 1.35,
+                    color: C.muted,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -950,13 +1011,13 @@ class _CorrectionDialogState extends State<_CorrectionDialog> {
           TextField(
             controller: reason,
             maxLength: 80,
-            decoration: const InputDecoration(labelText: 'Reason'),
+            decoration: InputDecoration(labelText: tr(context, 'Reason')),
           ),
           TextField(
             controller: description,
             maxLength: 1000,
             maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Description'),
+            decoration: InputDecoration(labelText: tr(context, 'Description')),
           ),
           if (error != null) Text(error!),
         ],

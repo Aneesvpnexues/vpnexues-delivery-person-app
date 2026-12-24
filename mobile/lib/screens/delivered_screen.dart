@@ -166,7 +166,9 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             left: 10,
             top: 280,
             width: 392,
-            child: Text.rich(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text.rich(
               TextSpan(children: [
                 TextSpan(text: tr(context, 'Fresh, and ')),
                 TextSpan(
@@ -189,17 +191,20 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
                 color: C.ink,
               ),
             ),
+            ),
           ),
-          DTxt(
-            '#${asString(o?['orderCode'])} handed to ${asString(o?['customerName'])}${tripMin != null ? ' · $tripMin min trip' : ''}',
-            x: 20,
-            y: 331,
-            w: 372,
-            s: 13.5,
-            wt: FontWeight.w500,
-            lh: 20,
-            c: C.muted,
-            align: TextAlign.center,
+          Positioned(
+            left: 20,
+            top: 331,
+            width: 372,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '#${asString(o?['orderCode'])} handed to ${asString(o?['customerName'])}${tripMin != null ? ' · $tripMin min trip' : ''}',
+                maxLines: 1,
+                style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w500, height: 20 / 13.5, color: C.muted),
+              ),
+            ),
           ),
           DBox(x: 20, y: 372, w: 372, h: 187, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           DBox(
@@ -218,7 +223,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             'Distance pay · ${asDouble(o?['distanceKm'])} km${tip > 0 ? ' · tip ${money(tip)}' : ''}',
             x: 37,
             y: 481,
-            w: 130,
+            w: 260,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
@@ -245,35 +250,48 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
           DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
           const DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617, w: 338, s: 12, lh: 17, c: C.muted),
           const DTxt('How was the drop-off?', x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2),
-          for (var i = 0; i < 3; i++)
-            Positioned(
-              left: [20, 132, 240][i].toDouble(),
-              top: 689,
-              child: GestureDetector(
-                onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
-                child: IntrinsicWidth(
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
-                    ),
-                    child: Text(
-                      ['Smooth', 'Hard to find', 'Long wait'][i],
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+          Positioned(
+            left: 20,
+            top: 689,
+            width: 372,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    Padding(
+                      padding: EdgeInsets.only(right: i < 2 ? 12 : 0),
+                      child: GestureDetector(
+                        onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
+                        child: IntrinsicWidth(
+                          child: Container(
+                            height: 40,
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
+                              borderRadius: BorderRadius.circular(20),
+                              border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
+                            ),
+                            child: Text(
+                              ['Smooth', 'Hard to find', 'Long wait'][i],
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                ],
               ),
             ),
+          ),
           Btn(y: 781, label: 'BACK TO ORDERS', onTap: _backToOrders),
           DTxt('Back to home', x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
         ],

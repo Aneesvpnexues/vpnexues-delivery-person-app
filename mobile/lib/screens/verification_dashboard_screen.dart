@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../i18n/tr_text.dart';
 import '../models/verification_models.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -104,9 +105,19 @@ class _VerificationDashboardScreenState
         if (response is! Map) {
           throw const FormatException('The verification response is invalid.');
         }
-        final snapshot = VerificationSnapshot.fromJson(
-          Map<String, dynamic>.from(response),
-        );
+        final data = Map<String, dynamic>.from(response);
+        // Driving licence is mandatory, even when the server does not list it.
+        final docs = data['documents'];
+        final missing = data['missing'];
+        if (data['requiredDocuments'] == null &&
+            data['requiredCount'] == null &&
+            docs is List &&
+            missing is List &&
+            !docs.any((d) => d is Map && d['type'] == 'driving_licence') &&
+            !missing.contains('driving_licence')) {
+          data['missing'] = [...missing, 'driving_licence'];
+        }
+        final snapshot = VerificationSnapshot.fromJson(data);
         if (!mounted ||
             !_isCurrent(requestId, requestSession, expectedPartner)) {
           return;
@@ -580,7 +591,7 @@ class _VerificationDashboardScreenState
     mainAxisSize: MainAxisSize.min,
     children: [
       Text(
-        '$label: ',
+        '${tr(context, label)}: ',
         style: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 11.5,

@@ -10,6 +10,7 @@ import '../i18n/tr_text.dart';
 const double kDesignW = 412;
 const double kDesignH = 915;
 const double kBottomSlack = 30;
+const double kMinCanvasH = 905;
 
 /// Localized strings with an English fallback so isolated screens/widgets
 /// still render when a host app omits [AppLocalizations.delegate].
@@ -81,9 +82,10 @@ class DesignCanvas extends StatelessWidget {
         // viewPadding does not change when the keyboard opens.
         final systemBottom = MediaQuery.viewPaddingOf(context).bottom;
         final usableHeight = math.max(0.0, c.maxHeight - systemBottom);
+        final screenH = MediaQuery.sizeOf(context).height - systemBottom;
         final s = desk
             ? math.min(1.0, math.min(c.maxWidth / kDesignW, usableHeight / kDesignH))
-            : c.maxWidth / kDesignW;
+            : math.min(c.maxWidth / kDesignW, screenH / kMinCanvasH);
         final w = kDesignW * s;
         final h = usableHeight;
         final canvasHeight = h / s;

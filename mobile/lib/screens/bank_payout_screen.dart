@@ -396,7 +396,9 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                       SizedBox(
                                         height: 54,
                                         child: ElevatedButton(
-                                          onPressed: _busy || !_instant
+                                          onPressed: _busy ||
+                                                  !_instant ||
+                                                  (!_uncertain && _amountRupees < 100)
                                               ? null
                                               : (_uncertain
                                                     ? _checkPayoutStatus

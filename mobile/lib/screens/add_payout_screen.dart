@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/format.dart';
 import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -67,6 +68,16 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _handle =>
       '@${_upiText.split('@').length > 1 ? _upiText.split('@')[1] : ''}';
 
+  /// True if the server already lists a matching payout method. If the list
+  /// cannot be read, the save continues and the server decides.
+  Future<bool> _alreadySaved(bool Function(Map<String, dynamic>) same) async {
+    try {
+      return mapList(await widget.state.api.get('/v1/payout-methods')).any(same);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _saveBank() async {
     if (_busy) return;
     if (_name.text.trim().toLowerCase() == 'partner') {
@@ -95,6 +106,16 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       _busy = true;
     });
     try {
+      final bank = _bank.text.trim().toLowerCase();
+      final duplicate = await _alreadySaved(
+        (m) =>
+            asString(m['type']) != 'upi' &&
+            _accText.endsWith(asString(m['accountLast4'], '-')) &&
+            (asString(m['ifsc']).toUpperCase() == _ifscText ||
+                (bank.isNotEmpty && asString(m['bankName']).toLowerCase() == bank)),
+      );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      if (duplicate) return _fail('This bank account is already added');
       await widget.state.api.post(
         '/v1/payout-methods',
         body: {
@@ -140,6 +161,13 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       _busy = true;
     });
     try {
+      final duplicate = await _alreadySaved(
+        (m) =>
+            asString(m['type']) == 'upi' &&
+            scalarText(m['upiVpa']).trim().toLowerCase() == _upiText,
+      );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      if (duplicate) return _fail('This UPI ID is already added');
       final result = await widget.state.api.post(
         '/v1/payout-methods',
         body: {
