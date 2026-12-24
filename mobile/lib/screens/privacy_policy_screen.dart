@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../i18n/tr_text.dart';
 import '../ui/legal_page.dart';
 
 class PrivacyPolicyScreen extends StatelessWidget {
