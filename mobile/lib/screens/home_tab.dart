@@ -8,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
@@ -39,6 +40,9 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   bool _loadingInFlight = false;
   bool _showMap = false;
   LatLng? _myLocation;
+  double? _myAccuracy;
+  LatLng? _hubLocation;
+  int? _hubRadiusKm;
   final MapController _mapController = MapController();
   late final AnimationController _mapReveal = AnimationController(
     vsync: this,
@@ -133,6 +137,26 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         } catch (_) {
           // Keep last known orders/earnings if offline.
         }
+        try {
+          final zoneRes = await widget.state.api.get('/v1/me/zone');
+          if (zoneRes is Map && mounted && session == widget.state.sessionRevision) {
+            final z = Map<String, dynamic>.from(zoneRes);
+            final lat = double.tryParse('${z['lat']}');
+            final lng = double.tryParse('${z['lng']}');
+            final hasHub = z['hubId'] != null || z['hub_id'] != null || asString(z['hubName'], asString(z['hub_name'])).trim().isNotEmpty;
+            LatLng? hubPoint;
+            if (hasHub && lat != null && lng != null && lat.isFinite && lng.isFinite && lat.abs() <= 90 && lng.abs() <= 180 && !(lat == 0 && lng == 0)) {
+              hubPoint = LatLng(lat, lng);
+            }
+            final radiusKm = asInt(z['deliveryRadiusKm']);
+            setState(() {
+              _hubLocation = hubPoint ?? _hubLocation;
+              if (radiusKm > 0) _hubRadiusKm = radiusKm;
+            });
+          }
+        } catch (_) {
+          // Keep last known orders/earnings if offline.
+        }
       }
       if (!mounted || session != widget.state.sessionRevision) return;
       setState(() => _loading = false);
@@ -209,7 +233,10 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null && mounted) {
         final point = LatLng(last.latitude, last.longitude);
-        setState(() => _myLocation = point);
+        setState(() {
+          _myLocation = point;
+          _myAccuracy = last.accuracy;
+        });
         _moveMapTo(point);
       }
     } catch (_) {}
@@ -219,7 +246,10 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       );
       if (!mounted) return;
       final point = LatLng(pos.latitude, pos.longitude);
-      setState(() => _myLocation = point);
+      setState(() {
+        _myLocation = point;
+        _myAccuracy = pos.accuracy;
+      });
       _moveMapTo(point);
     } catch (_) {
       // Keep last known location if available.
@@ -234,13 +264,41 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     return 12.0;
   }
 
+  LatLng? get _effectiveHubLocation {
+    final hubMap = widget.state.partner?['hub'];
+    final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
+    final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
+    if (hubLat != 0 && hubLng != 0) return LatLng(hubLat, hubLng);
+    return _hubLocation;
+  }
+
+  int get _effectiveRadiusKm =>
+      asInt(widget.state.partner?['deliveryRadiusKm'], _hubRadiusKm ?? 5);
+
   void _moveMapTo(LatLng point) {
     try {
-      final km = asInt(widget.state.partner?['deliveryRadiusKm'], 5);
-      _mapController.move(point, _zoomForRadiusKm(km));
+      _mapController.move(point, _zoomForRadiusKm(_effectiveRadiusKm));
     } catch (_) {
       // Map may not be ready yet (first build uses initialCenter).
     }
+  }
+
+  Future<void> _openHubInMaps() async {
+    final hub = _effectiveHubLocation;
+    if (hub == null) {
+      if (mounted) showToast(context, 'Hub location is unavailable.');
+      return;
+    }
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${hub.latitude},${hub.longitude}',
+    });
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Report launch failures without exposing location data.
+    }
+    if (mounted) showToast(context, 'Could not open the hub location.');
   }
 
   Future<bool> _ensureLocationReady() async {
@@ -739,38 +797,37 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                           Positioned.fill(
                             child: Opacity(
                               opacity: t,
-                              child: _myLocation == null
-                                  ? Container(
-                                      color: const Color(0xFF0D5A3A),
-                                      alignment: Alignment.center,
-                                      child: const Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          CircularProgressIndicator(color: Color(0xFFDFEE91)),
-                                          SizedBox(height: 12),
-                                          Text(
-                                            'Getting your location...',
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: Color(0xFFD8E8D9),
-                                            ),
+                              child: () {
+                                final hubPoint = _effectiveHubLocation;
+                                final hasHubCoords = hubPoint != null;
+                                if (_myLocation == null && !hasHubCoords) {
+                                  return Container(
+                                    color: const Color(0xFF0D5A3A),
+                                    alignment: Alignment.center,
+                                    child: const Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CircularProgressIndicator(color: Color(0xFFDFEE91)),
+                                        SizedBox(height: 12),
+                                        Text(
+                                          'Getting your location...',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFFD8E8D9),
                                           ),
-                                        ],
-                                      ),
-                                    )
-                                  : FlutterMap(
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+                                final radiusKm = _effectiveRadiusKm;
+                                return FlutterMap(
                                       mapController: _mapController,
                                       options: MapOptions(
-                                        initialCenter: () {
-                                          final hubMap = widget.state.partner?['hub'];
-                                          final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
-                                          final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
-                                          if (hubLat != 0 && hubLng != 0) return LatLng(hubLat, hubLng);
-                                          return _myLocation!;
-                                        }(),
-                                        initialZoom: _zoomForRadiusKm(asInt(widget.state.partner?['deliveryRadiusKm'], 5)),
+                                        initialCenter: hubPoint ?? _myLocation!,
+                                        initialZoom: _zoomForRadiusKm(radiusKm),
                                         interactionOptions: const InteractionOptions(
                                           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                                         ),
@@ -781,91 +838,54 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                                           userAgentPackageName: 'com.vpnexues.delivery',
                                         ),
                                         Builder(builder: (context) {
-                                          final hubMap = widget.state.partner?['hub'];
-                                          final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
-                                          final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
-                                          final hubPoint = (hubLat != 0 && hubLng != 0) ? LatLng(hubLat, hubLng) : null;
-                                          final radiusKm = asInt(widget.state.partner?['deliveryRadiusKm'], 5);
+                                          final hub = _effectiveHubLocation;
+                                          final accuracy = _myAccuracy;
                                           return CircleLayer(
                                             circles: [
-                                              if (hubPoint != null)
+                                              if (hub != null)
                                                 CircleMarker(
-                                                  point: hubPoint,
+                                                  point: hub,
                                                   radius: radiusKm * 1000,
                                                   useRadiusInMeter: true,
                                                   color: const Color(0xFF9CC42C).withValues(alpha: 0.18),
                                                   borderColor: C.green,
                                                   borderStrokeWidth: 2.2,
                                                 ),
+                                              if (_myLocation != null && accuracy != null && accuracy > 0 && accuracy < 500)
+                                                CircleMarker(
+                                                  point: _myLocation!,
+                                                  radius: accuracy.clamp(20, 200),
+                                                  useRadiusInMeter: true,
+                                                  color: const Color(0xFF2F80ED).withValues(alpha: 0.10),
+                                                  borderColor: const Color(0xFF2F80ED).withValues(alpha: 0.35),
+                                                  borderStrokeWidth: 1,
+                                                ),
                                             ],
                                           );
                                         }),
                                         MarkerLayer(
                                           markers: [
-                                            () {
-                                              final hubMap = widget.state.partner?['hub'];
-                                              final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
-                                              final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
-                                              if (hubLat == 0 || hubLng == 0) return null;
-                                              return Marker(
-                                                point: LatLng(hubLat, hubLng),
+                                            if (hubPoint != null)
+                                              Marker(
+                                                point: hubPoint,
                                                 width: 54,
                                                 height: 64,
                                                 alignment: Alignment.topCenter,
-                                                child: Column(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Container(
-                                                      width: 40,
-                                                      height: 40,
-                                                      decoration: BoxDecoration(
-                                                        color: C.green,
-                                                        shape: BoxShape.circle,
-                                                        border: Border.all(color: Colors.white, width: 3),
-                                                        boxShadow: [
-                                                          BoxShadow(
-                                                            color: C.green.withValues(alpha: 0.35),
-                                                            blurRadius: 10,
-                                                            offset: const Offset(0, 4),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                      child: const Icon(LucideIcons.store, color: Colors.white, size: 18),
-                                                    ),
-                                                    Container(
-                                                      width: 3,
-                                                      height: 10,
-                                                      decoration: BoxDecoration(color: C.green, borderRadius: BorderRadius.circular(2)),
-                                                    ),
-                                                    Container(
-                                                      width: 10,
-                                                      height: 4,
-                                                      decoration: BoxDecoration(color: C.green.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(4)),
-                                                    ),
-                                                  ],
-                                                ),
-                                              );
-                                            }(),
+                                                child: const _HubMarker(),
+                                              ),
                                             if (_myLocation != null)
                                               Marker(
                                                 point: _myLocation!,
-                                                width: 28,
-                                                height: 28,
-                                                child: Container(
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFF2F8BFF),
-                                                    shape: BoxShape.circle,
-                                                    border: Border.all(color: Colors.white, width: 3),
-                                                    boxShadow: const [
-                                                      BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 2)),
-                                                    ],
-                                                  ),
-                                                ),
+                                                width: 44,
+                                                height: 44,
+                                                alignment: Alignment.center,
+                                                child: const _MyLocationMarker(),
                                               ),
                                           ].whereType<Marker>().toList(),
                                         ),
                                       ],
-                                    ),
+                                    );
+                              }(),
                             ),
                           ),
                         // Scrim behind the small radar chip when map is visible.
@@ -1007,26 +1027,46 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                             ),
                           ),
                         ),
-                        // Locate-me button (fades in with map).
+                        // Map action buttons (fade in with map).
                         if (showMapLayer)
                           Positioned(
                             right: 14,
                             bottom: 14,
                             child: Opacity(
                               opacity: t,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: _refreshMyLocation,
-                                child: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(14),
-                                    boxShadow: sh(4, 10, .12),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _openHubInMaps,
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
+                                        boxShadow: sh(4, 10, .12),
+                                      ),
+                                      child: const Icon(LucideIcons.externalLink, size: 20, color: C.green),
+                                    ),
                                   ),
-                                  child: const Icon(LucideIcons.locateFixed, size: 20, color: C.green),
-                                ),
+                                  const SizedBox(height: 10),
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _refreshMyLocation,
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
+                                        boxShadow: sh(4, 10, .12),
+                                      ),
+                                      child: const Icon(LucideIcons.locateFixed, size: 20, color: C.green),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -1388,4 +1428,87 @@ class _RadarPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RadarPainter oldDelegate) =>
       oldDelegate.progress != progress;
+}
+
+class _HubMarker extends StatelessWidget {
+  const _HubMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: C.green,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: C.green.withValues(alpha: 0.35),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: const Icon(LucideIcons.store, color: Colors.white, size: 18),
+        ),
+        Container(
+          width: 3,
+          height: 10,
+          decoration: BoxDecoration(
+            color: C.green,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        Container(
+          width: 10,
+          height: 4,
+          decoration: BoxDecoration(
+            color: C.green.withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MyLocationMarker extends StatelessWidget {
+  const _MyLocationMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xFF2F80ED).withValues(alpha: 0.15),
+            shape: BoxShape.circle,
+          ),
+        ),
+        Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            color: const Color(0xFF2F80ED),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF2F80ED).withValues(alpha: 0.35),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
