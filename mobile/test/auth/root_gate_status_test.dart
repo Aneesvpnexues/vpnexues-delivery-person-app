@@ -41,9 +41,11 @@ Future<void> pumpGate(WidgetTester tester, AppState state) async {
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: MediaQuery(
-        data: const MediaQueryData(disableAnimations: true),
-        child: RootGate(state: state),
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: RootGate(state: state),
+        ),
       ),
     ),
   );

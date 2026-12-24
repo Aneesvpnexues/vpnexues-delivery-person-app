@@ -41,6 +41,8 @@ void main() {
       await tester.ensureVisible(find.text('RATE THE PARTNER APP'));
       await tester.tap(find.text('RATE THE PARTNER APP'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.star_outline_rounded).last);
+      await tester.pump();
       await tester.tap(find.text('SUBMIT RATING'));
       await tester.pump();
       await tester.tap(find.text('SUBMITTING…'));
@@ -83,6 +85,8 @@ void main() {
     await tester.ensureVisible(find.text('RATE THE PARTNER APP'));
     await tester.tap(find.text('RATE THE PARTNER APP'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.star_outline_rounded).last);
+    await tester.pump();
     await tester.tap(find.text('SUBMIT RATING'));
     await tester.pumpAndSettle();
 

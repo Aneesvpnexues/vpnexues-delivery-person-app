@@ -91,6 +91,7 @@ void main() {
       expect(find.text('Bank payout'), findsOneWidget);
       expect(find.byType(ElevatedButton), findsWidgets);
       await tester.enterText(find.byType(TextField).first, '1000');
+      await tester.pump();
       final transfer = find.byType(ElevatedButton).last;
       await tester.ensureVisible(transfer);
       await tester.tap(transfer);

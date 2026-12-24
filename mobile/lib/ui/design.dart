@@ -82,10 +82,15 @@ class DesignCanvas extends StatelessWidget {
         // viewPadding does not change when the keyboard opens.
         final systemBottom = MediaQuery.viewPaddingOf(context).bottom;
         final usableHeight = math.max(0.0, c.maxHeight - systemBottom);
-        final screenH = MediaQuery.sizeOf(context).height - systemBottom;
+        final mediaHeight = MediaQuery.sizeOf(context).height;
+        final screenH = math.max(
+          0.0,
+          (mediaHeight > 0 ? mediaHeight : c.maxHeight) - systemBottom,
+        );
         final s = desk
             ? math.min(1.0, math.min(c.maxWidth / kDesignW, usableHeight / kDesignH))
             : math.min(c.maxWidth / kDesignW, screenH / kMinCanvasH);
+        if (!s.isFinite || s <= 0) return const SizedBox.shrink();
         final w = kDesignW * s;
         final h = usableHeight;
         final canvasHeight = h / s;
