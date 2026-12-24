@@ -422,6 +422,7 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
     final weekStart = today.subtract(Duration(days: today.weekday - 1));
     return demoOrders.where((order) {
       if (asString(order['status']).toLowerCase() != 'delivered') return false;
@@ -431,6 +432,8 @@ class AppState extends ChangeNotifier {
       switch (range) {
         case 'today':
           return date == today;
+        case 'yesterday':
+          return date == yesterday;
         case 'week':
           return !date.isBefore(weekStart) && !date.isAfter(today);
         case 'month':
@@ -471,17 +474,19 @@ class AppState extends ChangeNotifier {
   int get demoAvailableEarnings => demoEarningsFor('all');
 
   Map<String, dynamic>? earningsFor(String range) => earningsByRange[range];
-  int get todayEarningsPaise => asInt(earningsByRange['today']?['netPaise']);
+  int get todayEarningsPaise =>
+      asInt(earningsByRange['today']?['netPaise'] ?? earningsByRange['today']?['net_paise']);
   int get todayDeliveries => asInt(earningsByRange['today']?['deliveries']);
 
   int get availableBalancePaise {
     final today = earningsByRange['today'];
-    if (today != null && today.containsKey('availableBalancePaise')) {
-      return asInt(today['availableBalancePaise']);
+    if (today != null &&
+        (today.containsKey('availableBalancePaise') || today.containsKey('available_balance_paise'))) {
+      return asInt(today['availableBalancePaise'] ?? today['available_balance_paise']);
     }
     for (final entry in earningsByRange.values) {
-      if (entry.containsKey('availableBalancePaise')) {
-        return asInt(entry['availableBalancePaise']);
+      if (entry.containsKey('availableBalancePaise') || entry.containsKey('available_balance_paise')) {
+        return asInt(entry['availableBalancePaise'] ?? entry['available_balance_paise']);
       }
     }
     return 0;

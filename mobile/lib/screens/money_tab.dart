@@ -77,7 +77,56 @@ class _MoneyTabState extends State<MoneyTab> {
     }
   }
 
-  Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
+  Map<String, dynamic>? get _summary => widget.state.earningsFor(_range) ?? _localSummary(_range);
+
+  Map<String, dynamic> _localSummary(String range) {
+    final orders = widget.state.demoDeliveredOrdersFor(range);
+    int base = 0;
+    int dist = 0;
+    int extras = 0;
+    final byHour = <int, int>{};
+    for (final order in orders) {
+      final b = asInt(order['payBasePaise'] ?? order['basePaise']);
+      final d = asInt(order['payDistancePaise'] ?? order['distancePaise']);
+      final t = asInt(order['tipPaise'] ?? order['extrasPaise']);
+      base += b;
+      dist += d;
+      extras += t;
+      final deliveredAt = _orderDeliveredAt(order);
+      if (deliveredAt != null) {
+        final local = deliveredAt.toLocal();
+        final hour = local.hour;
+        byHour[hour] = (byHour[hour] ?? 0) + b + d + t;
+      }
+    }
+    return {
+      'netPaise': base + dist + extras,
+      'basePaise': base,
+      'distancePaise': dist,
+      'extrasPaise': extras,
+      'deliveries': orders.length,
+      'availableBalancePaise': widget.state.availableBalancePaise,
+      'byHour': byHour.entries
+          .map((e) => {'hour': e.key, 'paise': e.value})
+          .toList(),
+    };
+  }
+
+  DateTime? _orderDeliveredAt(Map<String, dynamic> order) {
+    final raw = order['deliveredAt'] ?? order['completedAt'] ?? order['updatedAt'];
+    if (raw is DateTime) return raw;
+    final parsed = DateTime.tryParse(asString(raw));
+    if (parsed != null) return parsed;
+    final timeline = mapList(order['timeline']);
+    for (final event in timeline.reversed) {
+      if (asString(event['status']).toLowerCase() == 'delivered') {
+        final at = event['at'];
+        if (at is DateTime) return at;
+        return DateTime.tryParse(asString(at));
+      }
+    }
+    return null;
+  }
 
   String get _tag {
     final now = DateTime.now();
@@ -105,18 +154,21 @@ class _MoneyTabState extends State<MoneyTab> {
   @override
   Widget build(BuildContext context) {
     final d = _summary;
-    final base = asInt(d?['basePaise']);
-    final dist = asInt(d?['distancePaise']);
-    final extras = asInt(d?['extrasPaise']);
+    final base = asInt(d?['basePaise'] ?? d?['base_paise']);
+    final dist = asInt(d?['distancePaise'] ?? d?['distance_paise']);
+    final extras = asInt(d?['extrasPaise'] ?? d?['extras_paise']);
     final total = base + dist + extras;
     final widths = [base, dist, extras]
         .map<double>((v) => total == 0 || v == 0 ? 0 : (v / total * 326).clamp(6, 326).toDouble())
         .toList();
-    final rawHours = mapList(d?['byHour']);
+    var rawHours = mapList(d?['byHour'] ?? d?['by_hour']);
+    if (rawHours.isEmpty) {
+      rawHours = mapList(_localSummary(_range)['byHour']);
+    }
     final buckets = List<int>.filled(_hours.length, 0);
     for (final x in rawHours) {
-      final hr = asInt(x['hour']);
-      final paise = asInt(x['paise']);
+      final hr = asInt(x['hour'] ?? x['hr']);
+      final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
       if (hr < _hours[1]) {
         buckets[0] += paise;
       } else if (hr >= _hours.last) {
@@ -134,7 +186,7 @@ class _MoneyTabState extends State<MoneyTab> {
     final hot = buckets.indexOf(buckets.reduce((a, b) => b > a ? b : a));
     final deliveries = asInt(d?['deliveries']);
     final avg = deliveries == 0 ? 0 : ((base + dist) / deliveries).round();
-    final withdrawable = asInt(d?['availableBalancePaise']);
+    final withdrawable = asInt(d?['availableBalancePaise'] ?? d?['available_balance_paise']);
 
     return DesignCanvas(
       bottomNav: BottomNav(
@@ -219,7 +271,7 @@ class _MoneyTabState extends State<MoneyTab> {
           DTxt(_tag, x: 40, y: 199, s: 11, wt: FontWeight.w700, lh: 15.4, c: const Color(0xFFB6DC45)),
           if (_loading)
             const Pill(x: 278, y: 193, w: 94, label: 'Updating…', bg: Color(0xFF39773F), fg: Color(0xFFDFEE91)),
-          DTxt(money(asInt(d?['netPaise'])), x: 40, y: 222, s: 34, wt: FontWeight.w700, lh: 46, c: Colors.white),
+          DTxt(money(asInt(d?['netPaise'] ?? d?['net_paise'])), x: 40, y: 222, s: 34, wt: FontWeight.w700, lh: 46, c: Colors.white),
           DTxt('$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
               x: 40, y: 273, s: 13, wt: FontWeight.w500, lh: 18.2, c: const Color(0xFFCFE3D0)),
           for (var i = 0; i < 3; i++)
@@ -250,21 +302,25 @@ class _MoneyTabState extends State<MoneyTab> {
           DTxt(_chartTitle, x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
           const DTxt('7 AM – 9 PM', x: 255, y: 410, w: 120, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
           for (var i = 0; i < buckets.length; i++) ...[
-            Positioned(
-              left: 37 + i * 49.5,
-              top: (518 - (buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82))).toDouble(),
-              width: 42,
-              height: buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82).toDouble(),
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: buckets[i] > 0 && i == hot
-                      ? const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF9CC42C), Color(0xFF0B5A36)])
-                      : null,
-                  color: buckets[i] > 0 && i == hot ? null : const Color(0xFFDDE8CF),
-                  borderRadius: BorderRadius.circular(((buckets[i] == 0 ? 3 : (buckets[i] / peak * 82).round().clamp(8, 82)) > 10 ? 10 : 2).toDouble()),
+            () {
+              final hasData = buckets[i] > 0;
+              final barH = hasData ? (buckets[i] / peak * 82).round().clamp(8, 82) : 14;
+              return Positioned(
+                left: 37 + i * 49.5,
+                top: (518 - barH).toDouble(),
+                width: 42,
+                height: barH.toDouble(),
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: hasData && i == hot
+                        ? const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1F7945), Color(0xFF063A2A)])
+                        : null,
+                    color: hasData && i == hot ? null : (hasData ? const Color(0xFFB7D7B8) : const Color(0xFFD1D8C8)),
+                    borderRadius: BorderRadius.circular((barH > 10 ? 10 : 4).toDouble()),
+                  ),
                 ),
-              ),
-            ),
+              );
+            }(),
             Positioned(
               left: 37 + i * 49.5,
               top: 532,
@@ -276,6 +332,9 @@ class _MoneyTabState extends State<MoneyTab> {
               ),
             ),
           ],
+          if (buckets.every((b) => b == 0))
+            const DTxt('No earnings in this period yet',
+                x: 37, y: 448, w: 338, s: 12, wt: FontWeight.w500, lh: 16, c: C.muted, align: TextAlign.center),
 
           DBox(x: 20, y: 564, w: 372, h: 156, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           const DTxt('Every rupee, explained', x: 37, y: 580, s: 16, wt: FontWeight.w700, lh: 22.4),
@@ -306,7 +365,7 @@ class _MoneyTabState extends State<MoneyTab> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Next weekly payout · ${d?['nextWeeklyPayoutAt'] == null ? 'Monday' : dateOnly(d!['nextWeeklyPayoutAt'])} · Withdraw now',
+                  'Next weekly payout · ${(d?['nextWeeklyPayoutAt'] ?? d?['next_weekly_payout_at']) == null ? 'Monday' : dateOnly((d?['nextWeeklyPayoutAt'] ?? d?['next_weekly_payout_at']).toString())} · Withdraw now',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3A4A40)),
