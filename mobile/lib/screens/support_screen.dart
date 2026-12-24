@@ -792,110 +792,119 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   String _generateInstantReply(String input) {
     final text = input.toLowerCase();
+    // Match words, not letters inside other words ("vehicle" is not "hi").
+    // Short keywords must match the whole word.
+    const wholeWords = {'hi', 'hey', 'ok', 'pan', 'rc', 'pin', 'map', 'sos', 'bag', 'late'};
+    bool has(String k) =>
+        RegExp('\\b$k${wholeWords.contains(k) ? r'\b' : ''}').hasMatch(text);
 
-    if (text.contains('payout') ||
-        text.contains('paid') ||
-        text.contains('pay') ||
-        text.contains('salary') ||
-        text.contains('money') ||
-        text.contains('earning') ||
-        text.contains('bank') ||
-        text.contains('withdraw')) {
-      return 'VP Nexues weekly earnings (Mon–Sun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
-    }
-
-    if (text.contains('verif') ||
-        text.contains('document') ||
-        text.contains('review') ||
-        text.contains('kyc') ||
-        text.contains('aadhaar') ||
-        text.contains('pan') ||
-        text.contains('license') ||
-        text.contains('rc')) {
-      return 'Document verification at VP Nexues usually takes 2–24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
-    }
-
-    if (text.contains('unreachable') ||
-        text.contains('not answering') ||
-        text.contains('no response') ||
-        text.contains('call') ||
-        text.contains('phone')) {
-      return 'Please try calling the customer 3 times with a 2-minute gap and send an in-app message. If there is still no response after 10 minutes, mark "Customer Unreachable" on the order screen and return the groceries to your VP Nexues hub.';
-    }
-
-    if (text.contains('damage') ||
-        text.contains('spoil') ||
-        text.contains('rotten') ||
-        text.contains('leak') ||
-        text.contains('broken') ||
-        text.contains('veggie') ||
-        text.contains('vegetable') ||
-        text.contains('fresh')) {
-      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket — return the affected items to the VP Nexues hub so we can log a quality replacement.';
-    }
-
-    if (text.contains('missing') ||
-        text.contains('short') ||
-        text.contains('crate') ||
-        text.contains('bag') ||
-        text.contains('item')) {
-      return 'If an item is missing before pickup, notify the VP Nexues hub supervisor immediately before swiping Picked Up. If you already left the hub, let the customer know and we will issue an instant refund or re-dispatch from our end.';
-    }
-
-    if (text.contains('address') ||
-        text.contains('location') ||
-        text.contains('map') ||
-        text.contains('pin') ||
-        text.contains('wrong')) {
-      return 'Call the customer to confirm the exact landmark or gate. If the new drop point is within 1 km, you can deliver and extra distance pay will be adjusted. If it is farther away, do not travel without support approval.';
-    }
-
-    if (text.contains('otp') ||
-        text.contains('code') ||
-        text.contains('delivery code')) {
-      return 'Ask the customer to check the VP Nexues order screen or their SMS for the 4-digit delivery code. If they still cannot find it, use the "Verify without OTP" option on the handover screen after confirming their name.';
-    }
-
-    if (text.contains('hub') ||
-        text.contains('delay') ||
-        text.contains('wait') ||
-        text.contains('packing') ||
-        text.contains('late')) {
-      return 'Thanks for letting us know about the VP Nexues hub delay. Your wait time is tracked automatically once you mark "Arrived at Hub" so your delivery rating will not be affected.';
-    }
-
-    if (text.contains('zone') ||
-        text.contains('area') ||
-        text.contains('city') ||
-        text.contains('radius') ||
-        text.contains('shift')) {
-      return 'To update your delivery area, go to Settings → City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
-    }
-
-    if (text.contains('accident') ||
-        text.contains('insurance') ||
-        text.contains('cover') ||
-        text.contains('emergency') ||
-        text.contains('sos') ||
-        text.contains('hurt') ||
-        text.contains('police') ||
-        text.contains('crash')) {
+    if (has('accident') || has('emergency') || has('hurt') || has('crash')) {
       return 'Your safety comes first. You are covered under VP Nexues partner accident cover while online and on active orders. For immediate emergencies, tap the red SOS button on the Support screen.';
     }
 
-    if (text.contains('hi') ||
-        text.contains('hello') ||
-        text.contains('hey') ||
-        text.contains('good morning') ||
-        text.contains('good evening')) {
+    if (has('payout') ||
+        has('paid') ||
+        has('pay') ||
+        has('salary') ||
+        has('money') ||
+        has('earning') ||
+        has('bank') ||
+        has('withdraw')) {
+      return 'VP Nexues weekly earnings (Mon–Sun) are credited every Monday by 6 PM. If you need funds earlier, use Instant Payout in the Earnings tab. For a failed transfer, share your order/payout date and we will check it.';
+    }
+
+    if (has('verif') ||
+        has('document') ||
+        has('review') ||
+        has('kyc') ||
+        has('aadhaar') ||
+        has('pan') ||
+        has('license') ||
+        has('rc')) {
+      return 'Document verification at VP Nexues usually takes 2–24 hours. Please make sure your uploaded photos are clear and not expired. You will get an in-app notification as soon as each document is approved.';
+    }
+
+    if (has('unreachable') ||
+        has('not answering') ||
+        has('no response') ||
+        has('call') ||
+        has('phone')) {
+      return 'Please try calling the customer 3 times with a 2-minute gap and send an in-app message. If there is still no response after 10 minutes, mark "Customer Unreachable" on the order screen and return the groceries to your VP Nexues hub.';
+    }
+
+    if (has('damage') ||
+        has('spoil') ||
+        has('rotten') ||
+        has('leak') ||
+        has('broken') ||
+        has('veggie') ||
+        has('vegetable') ||
+        has('fresh')) {
+      return 'Sorry about that! Please take a quick photo of the damaged or spoiled produce and inform the customer if they are present. Do not pay out of pocket — return the affected items to the VP Nexues hub so we can log a quality replacement.';
+    }
+
+    if (has('missing') ||
+        has('short') ||
+        has('crate') ||
+        has('bag') ||
+        has('item')) {
+      return 'If an item is missing before pickup, notify the VP Nexues hub supervisor immediately before swiping Picked Up. If you already left the hub, let the customer know and we will issue an instant refund or re-dispatch from our end.';
+    }
+
+    if (has('address') ||
+        has('location') ||
+        has('map') ||
+        has('pin') ||
+        has('wrong')) {
+      return 'Call the customer to confirm the exact landmark or gate. If the new drop point is within 1 km, you can deliver and extra distance pay will be adjusted. If it is farther away, do not travel without support approval.';
+    }
+
+    if (has('otp') ||
+        has('code') ||
+        has('delivery code')) {
+      return 'Ask the customer to check the VP Nexues order screen or their SMS for the 4-digit delivery code. If they still cannot find it, tap "Contact support" on the handover screen.';
+    }
+
+    if (has('hub') ||
+        has('delay') ||
+        has('wait') ||
+        has('packing') ||
+        has('late')) {
+      return 'Thanks for letting us know about the VP Nexues hub delay. Your wait time is tracked automatically once you mark "Arrived at Hub" so your delivery rating will not be affected.';
+    }
+
+    if (has('zone') ||
+        has('area') ||
+        has('city') ||
+        has('radius') ||
+        has('shift')) {
+      return 'To update your delivery area, go to Settings → City, hub & delivery radius. Radius updates apply immediately, while VP Nexues hub or city transfers are reviewed within 24 hours.';
+    }
+
+    if (has('accident') ||
+        has('insurance') ||
+        has('cover') ||
+        has('emergency') ||
+        has('sos') ||
+        has('hurt') ||
+        has('police') ||
+        has('crash')) {
+      return 'Your safety comes first. You are covered under VP Nexues partner accident cover while online and on active orders. For immediate emergencies, tap the red SOS button on the Support screen.';
+    }
+
+    if (has('hi') ||
+        has('hello') ||
+        has('hey') ||
+        has('good morning') ||
+        has('good evening')) {
       return 'Hello! Welcome to VP Nexues Partner Support. How can I help you with your deliveries, hub pickup, documents, or payouts today?';
     }
 
-    if (text.contains('thank') ||
-        text.contains('ok') ||
-        text.contains('okay') ||
-        text.contains('great') ||
-        text.contains('done')) {
+    if (has('thank') ||
+        has('ok') ||
+        has('okay') ||
+        has('great') ||
+        has('done')) {
       return 'You’re welcome! Ride safe and let us know anytime if you need help with a VP Nexues delivery.';
     }
 

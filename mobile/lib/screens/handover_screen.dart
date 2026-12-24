@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'delivered_screen.dart';
+import 'support_screen.dart';
 import '../i18n/tr_text.dart';
 
 class HandOverScreen extends StatefulWidget {
@@ -330,7 +331,9 @@ class _HandOverScreenState extends State<HandOverScreen> {
                       if (i == 0) {
                         showToast(context, 'Calls connect through a masked number ($masked). Coming soon.');
                       } else {
-                        showToast(context, 'Open Help & support from your profile');
+                        Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => SupportScreen(state: widget.state),
+                        ));
                       }
                     },
                     child: Container(
