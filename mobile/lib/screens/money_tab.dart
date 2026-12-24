@@ -102,15 +102,18 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final d = _summary;
-    final base = asInt(d?['basePaise']);
-    final dist = asInt(d?['distancePaise']);
-    final extras = asInt(d?['extrasPaise']);
+    final rawBase = asInt(d?['basePaise'] ?? d?['basePayPaise'] ?? d?['deliveryPayPaise']);
+    final dist = asInt(d?['distancePaise'] ?? d?['distancePayPaise']);
+    final extras = asInt(d?['extrasPaise'] ?? d?['tipsBonusesPaise'] ?? d?['tipsPaise']);
+    final rawNet = asInt(d?['netPaise']);
+    final net = rawNet != 0 ? rawNet : (rawBase + dist + extras);
+    final base = (rawBase == 0 && dist == 0 && extras == 0 && net > 0) ? net : rawBase;
     final total = base + dist + extras;
-    final rawHours = mapList(d?['byHour']);
+    final rawHours = mapList(d?['byHour'] ?? d?['hourly'] ?? d?['hourlyBreakdown']);
     final buckets = List<int>.filled(_hours.length, 0);
     for (final x in rawHours) {
-      final hr = asInt(x['hour']);
-      final paise = asInt(x['paise']);
+      final hr = asInt(x['hour'] ?? x['hr']);
+      final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount']);
       if (hr < _hours[1]) {
         buckets[0] += paise;
       } else if (hr >= _hours.last) {
@@ -128,7 +131,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
     final peak = maxBucket == 0 ? 1 : maxBucket;
     final hot = maxBucket == 0 ? -1 : buckets.indexOf(maxBucket);
     final deliveries = asInt(d?['deliveries']);
-    final avg = deliveries == 0 ? 0 : ((base + dist) / deliveries).round();
+    final avg = deliveries == 0 ? 0 : (net / deliveries).round();
     final withdrawable = asInt(d?['availableBalancePaise']);
     final periodIndex = _periods.indexWhere((p) => p.$2 == _range);
 
@@ -250,7 +253,12 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () {
-                                    setState(() => _range = _periods[i].$2);
+                                    final next = _periods[i].$2;
+                                    if (_range == next) return;
+                                    setState(() {
+                                      _range = next;
+                                      _loading = widget.state.earningsFor(next) == null;
+                                    });
                                     _load();
                                   },
                                   child: Center(
@@ -289,7 +297,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
               child: _EarningsHeroCard(
                 tag: _tag,
                 loading: _loading,
-                netPaise: asInt(d?['netPaise']),
+                netPaise: net,
                 deliveries: deliveries,
                 avgPaise: avg,
                 withdrawablePaise: withdrawable,
@@ -307,6 +315,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
               animation: _enterCtrl,
               tier: 2,
               child: _HourlyChartCard(
+                title: _chartTitle,
                 buckets: buckets,
                 peak: peak,
                 hot: hot,
@@ -642,12 +651,14 @@ class _EarningsHeroCard extends StatelessWidget {
 
 class _HourlyChartCard extends StatelessWidget {
   const _HourlyChartCard({
+    required this.title,
     required this.buckets,
     required this.peak,
     required this.hot,
     required this.labels,
   });
 
+  final String title;
   final List<int> buckets;
   final int peak;
   final int hot;
@@ -667,10 +678,10 @@ class _HourlyChartCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Today by hour',
-                  style: TextStyle(
+                  title,
+                  style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 15.5,
                     fontWeight: FontWeight.w700,
@@ -723,7 +734,7 @@ class _HourlyChartCard extends StatelessWidget {
                           curve: Curves.easeOutCubic,
                           height: buckets[i] == 0
                               ? 5
-                              : (buckets[i] / peak * 76).round().clamp(10, 76).toDouble(),
+                              : (buckets[i] / peak * 72).round().clamp(10, 72).toDouble(),
                           decoration: BoxDecoration(
                             gradient: buckets[i] > 0 && i == hot
                                 ? const LinearGradient(
