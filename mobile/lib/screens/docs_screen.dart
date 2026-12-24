@@ -396,12 +396,12 @@ class _DocsScreenState extends State<DocsScreen> {
               ),
         )
         .toList();
-    // Driving licence is mandatory, even when the server does not list it.
-    if (_data != null &&
-        _data!.requiredCount == null &&
-        byType['driving_licence'] == null &&
-        !missing.contains('driving_licence')) {
-      missing.add('driving_licence');
+    // Driving licence and vehicle insurance are mandatory, even when the
+    // server does not list them.
+    if (_data != null && _data!.requiredCount == null) {
+      for (final t in ['driving_licence', 'vehicle_insurance']) {
+        if (byType[t] == null && !missing.contains(t)) missing.add(t);
+      }
     }
     final nextType = missing.isNotEmpty ? missing.first : 'aadhaar';
 
@@ -863,7 +863,7 @@ class _DocsScreenState extends State<DocsScreen> {
                           decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
                         ),
                       ),
-                    if (type == 'driving_licence')
+                    if (type == 'driving_licence' || type == 'vehicle_insurance')
                       Positioned(
                         right: 8,
                         top: 6,
