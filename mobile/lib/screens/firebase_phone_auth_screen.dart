@@ -95,21 +95,15 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
 
     var autoVerified = false;
     try {
-      final result = await _service.sendCode(
+      final sent = await _service.sendCode(
         phoneNumber: '+91$digits',
         resendToken: resend ? _resendToken : null,
-        onAutoVerified: (verified) {
-          autoVerified = true;
-          _complete(verified);
-        },
+        onAutoVerified: _complete,
       );
       if (!mounted) return;
-      // Instant verification may have completed and signed the user in while
-      // sendCode() was still on the stack; keep the signed-in step in that case.
-      if (autoVerified || _step == _Step.signedIn) return;
       setState(() {
-        _verificationId = result.verificationId;
-        _resendToken = result.resendToken;
+        _verificationId = sent.verificationId;
+        _resendToken = sent.resendToken;
         _step = _Step.code;
         _error = null;
         _status = resend
@@ -159,7 +153,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
     _timer?.cancel();
     if (!result.isComplete) {
       setState(() {
-        _error = 'Firebase sign-in did not return a complete result.';
+        _error = 'Firebase sign-in did not return a complete credential.';
         _busy = false;
       });
       return;
@@ -168,7 +162,8 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       _step = _Step.signedIn;
       _busy = false;
       _error = null;
-      _status = 'Current user is available. ID token obtained without storing or logging it.';
+      _status =
+          'Current user is available. ID token obtained without storing or logging it.';
     });
   }
 

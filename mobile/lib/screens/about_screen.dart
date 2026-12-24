@@ -90,7 +90,7 @@ class _AboutScreenState extends State<AboutScreen> {
               }
               showToast(
                 context,
-                "${_links[i].$1} will open here once it’s published. "
+                "${_links[i].$1} will open here once itG''s published. "
                 "This content isn't available yet.",
               );
             },
@@ -324,7 +324,7 @@ class _AboutScreenState extends State<AboutScreen> {
                                   InkWell(
                                     onTap: () => showToast(
                                       context,
-                                      '${_links[i].$1} will open here once it’s published',
+                                      '${_links[i].$1} will open here once itG''s published',
                                     ),
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(

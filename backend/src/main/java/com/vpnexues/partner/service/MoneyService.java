@@ -19,7 +19,7 @@ import java.util.Set;
 public class MoneyService {
     private static final String METHOD_COLS = "id, type, account_holder_name, account_last4, ifsc, bank_name, branch, account_type, " +
             "upi_vpa, is_primary, is_backup, verification, verified_name, created_at";
-    private static final Set<String> RANGES = Set.of("today", "week", "month", "year");
+    private static final Set<String> RANGES = Set.of("today", "yesterday", "week", "month", "year");
     private static final Set<String> FILTERS = Set.of("all", "earnings", "payouts", "bonuses", "deductions");
 
     private final Db db;
@@ -110,7 +110,8 @@ public class MoneyService {
 
     public Map<String, Object> earnings(String range) {
         String r = range == null ? "today" : range;
-        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, week, month or year");
+        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, yesterday, week, month or year");
+        boolean isYesterday = "yesterday".equals(r);
         String trunc = switch (r) {
             case "week" -> "week";
             case "month" -> "month";
@@ -118,19 +119,28 @@ public class MoneyService {
             default -> "day";
         };
         String pid = current.partnerId();
+        String boundsCte = "WITH bounds AS (" +
+                "SELECT CASE WHEN ? THEN (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata' " +
+                "ELSE date_trunc(?, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' END AS from_ts, " +
+                "CASE WHEN ? THEN date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' " +
+                "ELSE NULL END AS to_ts" +
+                ") ";
         Map<String, Object> totals = db.one(
-                "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
+                boundsCte +
+                        "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0) AS base_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
-                        "count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries " +
-                        "FROM wallet_ledger WHERE partner_id = ? AND created_at >= date_trunc(?, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'",
-                pid, trunc);
+                        "count(DISTINCT order_id) FILTER (WHERE order_id IS NOT NULL AND type IN ('delivery_base','delivery_distance','tip')) AS deliveries " +
+                        "FROM wallet_ledger, bounds b WHERE partner_id = ? AND created_at >= b.from_ts AND (b.to_ts IS NULL OR created_at < b.to_ts)",
+                isYesterday, trunc, isYesterday, pid);
         List<Map<String, Object>> byHour = db.query(
-                "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
-                        "FROM wallet_ledger WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip') " +
-                        "AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' " +
-                        "GROUP BY 1 ORDER BY 1", pid);
+                boundsCte +
+                        "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
+                        "FROM wallet_ledger, bounds b WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip','bonus','incentive') " +
+                        "AND created_at >= b.from_ts AND (b.to_ts IS NULL OR created_at < b.to_ts) " +
+                        "GROUP BY 1 ORDER BY 1",
+                isYesterday, trunc, isYesterday, pid);
         Map<String, Object> balance = db.one("SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = ?", pid);
         Map<String, Object> nextPayout = db.one("SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at");
         Map<String, Object> out = new LinkedHashMap<>();
