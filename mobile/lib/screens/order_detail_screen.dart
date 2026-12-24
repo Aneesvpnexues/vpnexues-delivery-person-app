@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -10,6 +11,7 @@ import 'handover_screen.dart';
 import 'pickup_qr_screen.dart';
 import 'trip_screen.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({
@@ -50,18 +52,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     super.initState();
 
     if (widget.demoOrder != null) {
-      _order = Map<String, dynamic>.from(widget.demoOrder!);
+      _order = _latestDemoOrder();
       _loading = false;
     } else {
       _load();
     }
   }
 
+  Map<String, dynamic> _latestDemoOrder() {
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == asString(widget.demoOrder?['id'])) {
+        return Map<String, dynamic>.from(item);
+      }
+    }
+    return Map<String, dynamic>.from(widget.demoOrder!);
+  }
+
   Future<void> _load() async {
     if (widget.demoOrder != null) {
       if (!mounted) return;
       setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
+        _order = _latestDemoOrder();
         _loading = false;
         _error = null;
       });
@@ -71,8 +82,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
         _error = null;
       });
@@ -113,18 +125,35 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
         updatedOrder['status'] = 'accepted';
         updatedOrder['timeline'] = updatedTimeline;
-
+        widget.state.upsertDemoOrder(updatedOrder);
         if (!mounted) return;
         setState(() {
           _order = updatedOrder;
         });
+        DeliveryOrderListener.instance.stopAlert();
         showToast(context, 'Demo order accepted.');
       } else if (status == 'accepted' || status == 'at_pickup') {
         await _open(
           PickupQrScreen(
             state: widget.state,
             orderId: widget.orderId,
-            demoOrder: o,
+            demoOrder: _order ?? o,
+          ),
+        );
+      } else if (status == 'picked_up') {
+        await _open(
+          TripScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: _order ?? o,
+          ),
+        );
+      } else if (status == 'arrived') {
+        await _open(
+          HandOverScreen(
+            state: widget.state,
+            orderId: widget.orderId,
+            demoOrder: _order ?? o,
           ),
         );
       } else {
@@ -137,6 +166,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       setState(() => _busy = true);
       try {
         await widget.state.api.post('/v1/orders/${widget.orderId}/accept');
+        await DeliveryOrderListener.instance.stopAlert();
         if (!mounted) return;
         showToast(context, 'Order accepted. Head to the hub.');
         await _load();
@@ -158,6 +188,54 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       await _open(HandOverScreen(state: widget.state, orderId: widget.orderId));
     } else {
       Navigator.of(context).maybePop();
+    }
+  }
+
+  Future<void> _reject(Map<String, dynamic> o) async {
+    final status = asString(o['status']);
+    if (status != 'assigned' && status != 'accepted') return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject this order?'),
+        content: const Text('The order will be cancelled and removed from your active list.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Keep order')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Reject', style: TextStyle(color: Color(0xFFC0392B))),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    if (widget.isDemo) {
+      final updatedOrder = Map<String, dynamic>.from(o);
+      updatedOrder['status'] = 'cancelled';
+      updatedOrder['cancelReason'] = 'Rejected by partner';
+      widget.state.upsertDemoOrder(updatedOrder);
+      if (!mounted) return;
+      showToast(context, 'Demo order rejected.');
+      Navigator.of(context).maybePop();
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      await widget.state.api.post('/v1/orders/${widget.orderId}/reject', body: {
+        'reason': 'Rejected by partner',
+      });
+      if (!mounted) return;
+      showToast(context, 'Order rejected.');
+      Navigator.of(context).maybePop();
+    } catch (e) {
+      if (mounted) {
+        showToast(context, e is ApiException ? e.message : 'Could not reject the order');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -251,21 +329,25 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           DImg('assets/art/map-details.png', x: 0, y: 0, w: 412, h: 232),
           Positioned(
             left: 20,
-            top: 48,
+            top: 52,
             width: 48,
             height: 48,
             child: Material(
-              color: Colors.white,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.surface
+                  : Colors.white,
               shape: const CircleBorder(),
               elevation: 3,
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: _goHome,
-                child: const Center(
+                child: Center(
                   child: Icon(
                     LucideIcons.arrowLeft,
                     size: 20,
-                    color: C.green,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Theme.of(context).colorScheme.primary
+                        : C.green,
                   ),
                 ),
               ),
@@ -273,7 +355,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           Pill(
             x: 257,
-            y: 60,
+            y: 62,
             w: 135,
             label: statusLabel(status),
             bg: C.green,
@@ -284,8 +366,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             y: 190,
             w: 121,
             label: '${asDouble(o['distanceKm'])} km${asInt(o['etaMinutes']) > 0 ? ' · ${asInt(o['etaMinutes'])} min' : ''}',
-            bg: Colors.white,
-            fg: const Color(0xFF3A4A40),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            fg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.onSurface
+                : const Color(0xFF3A4A40),
             dot: const Color(0xFF555555),
           ),
           Positioned(
@@ -347,7 +433,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             w: 372,
             h: 262,
             r: 24,
-            bg: Colors.white,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
             border: Border.all(color: C.line),
             shadow: sh(8, 20, .04),
           ),
@@ -362,7 +450,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             x: 46,
             y: 346 + current * 48,
             w: 2,
-            h: (4 - current) * 48 - 10,
+            h: current < 4 ? (4 - current) * 48 - 10 : 0,
             bg: const Color(0xFFE2EADC),
           ),
           for (var i = 0; i < _steps.length; i++) ...[
@@ -381,7 +469,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 w: 14,
                 h: 14,
                 r: 7,
-                bg: Colors.white,
+                bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
                 border: Border.all(color: C.green, width: 4),
               ),
             ] else if (i < current || status == 'delivered') ...[
@@ -408,7 +498,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 w: 12,
                 h: 12,
                 r: 6,
-                bg: Colors.white,
+                bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
                 border: Border.all(
                   color: const Color(0xFFC9D6C9),
                   width: 2,
@@ -443,7 +535,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             w: 372,
             h: 86,
             r: 24,
-            bg: Colors.white,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
             border: Border.all(color: C.line),
             shadow: sh(8, 20, .04),
           ),
@@ -555,17 +649,30 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 ? () => Navigator.of(context).maybePop()
                 : (_busy ? null : () => _primary(o)),
           ),
-          DTxt(
-            'Report a problem with this order',
-            x: 20,
-            y: 842,
-            w: 372,
-            s: 14,
-            wt: FontWeight.w600,
-            c: C.green,
-            align: TextAlign.center,
-            onTap: () => showToast(context, 'Open Help & support from your profile'),
-          ),
+          if (status == 'assigned' || status == 'accepted')
+            DTxt(
+              _busy ? 'Please wait…' : 'Reject order',
+              x: 20,
+              y: 842,
+              w: 372,
+              s: 14,
+              wt: FontWeight.w700,
+              c: const Color(0xFFC0392B),
+              align: TextAlign.center,
+              onTap: _busy ? null : () => _reject(o),
+            )
+          else
+            DTxt(
+              'Report a problem with this order',
+              x: 20,
+              y: 842,
+              w: 372,
+              s: 14,
+              wt: FontWeight.w600,
+              c: C.green,
+              align: TextAlign.center,
+              onTap: () => showToast(context, 'Open Help & support from your profile'),
+            ),
         ],
       ),
     );

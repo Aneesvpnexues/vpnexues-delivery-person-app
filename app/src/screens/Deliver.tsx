@@ -3,9 +3,9 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { Camera, ChevronRight, MessageCircle, Package, Phone } from 'lucide-react'
 import { Box, Btn, C, Header, Ic, LinkText, P, Pill, Screen, T, Tile, card, pill, toast } from '../components/kit'
 import { api, showError } from '../api/client'
-import { Loading, firstName, inr, time, useApi, useSession } from '../api/session'
+import { Loading, firstName, inr, recordDeliveryCredit, time, useApi, useEarningsSummary, useSession } from '../api/session'
 import { orderScreen } from '../api/orders'
-import type { EarningsSummary, OrderListItem } from '../api/types'
+import type { OrderListItem } from '../api/types'
 import { earning, useOrder } from './OrderFlow'
 import deliveredArt from '../assets/art/delivered.png'
 
@@ -37,6 +37,7 @@ export function HandOver() {
     setBusy(true)
     try {
       await api(`/v1/orders/${o.id}/deliver`, { body: { code: c } })
+      recordDeliveryCredit(o)
       nav(`${P('1:1593')}?id=${o.id}`, { replace: true })
     } catch (e) {
       showError(e)
@@ -97,9 +98,10 @@ const FEEDBACK = [['Smooth', 'smooth'], ['Hard to find', 'hard_to_find'], ['Long
 export function Delivered() {
   const nav = useNavigate()
   const { id, data: o, loading } = useOrder()
-  const today = useApi<EarningsSummary>('/v1/earnings/summary?range=today')
+  const today = useEarningsSummary('today')
   const next = useApi<OrderListItem[]>('/v1/orders?tab=active')
   const [fb, setFb] = useState<string | null>(null)
+  const todaySummary = today.summary
   if (!id) return <Navigate to={P('1:944')} replace />
   if (loading && !o) return <Loading label="Wrapping up…" />
   if (!o) return <Navigate to={P('1:944')} replace />
@@ -131,11 +133,11 @@ export function Delivered() {
       {line(448, 'Base pay', inr(o.pay_base_paise))}
       {line(481, `Distance pay · ${o.distance_km} km${o.tip_paise ? ` · tip ${inr(o.tip_paise)}` : ''}`, inr(o.pay_distance_paise + o.tip_paise))}
       <Box x={37} y={511} w={338} h={1} bg={C.tint5} />
-      {line(525, 'Today so far', today.data ? `${today.data.deliveries} ${today.data.deliveries === 1 ? 'delivery' : 'deliveries'} · ${inr(today.data.net_paise)}` : '…')}
+      {line(525, 'Today so far', todaySummary ? `${todaySummary.deliveries} ${todaySummary.deliveries === 1 ? 'delivery' : 'deliveries'} · ${inr(todaySummary.net_paise)}` : '…')}
 
       <Box x={20} y={578} w={372} h={69} r={22} bg="#eef5db" border="1px solid #dfebc3" />
       <T x={37} y={594} s={14} wt={700} lh={20}>Available to withdraw</T>
-      <T x={235} y={593} w={140} s={14} wt={700} lh={20} c={C.accent} align="right">{inr(today.data?.availableBalancePaise ?? 0)}</T>
+      <T x={235} y={593} w={140} s={14} wt={700} lh={20} c={C.accent} align="right">{inr(todaySummary?.availableBalancePaise ?? 0)}</T>
       <T x={37} y={617} w={338} s={12} lh={17} c={C.muted}>Weekly payout every Monday, or withdraw instantly.</T>
 
       <T x={20} y={663} s={13} wt={700} lh={18.2}>How was the drop-off?</T>

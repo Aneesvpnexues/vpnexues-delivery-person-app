@@ -10,4 +10,11 @@ void main() {
       'Choose an image of 10 MB or less',
     );
   });
+
+  test('document content type is inferred from supported image names', () {
+    expect(documentContentTypeForName('rc.jpg'), 'image/jpeg');
+    expect(documentContentTypeForName('rc.jpeg'), 'image/jpeg');
+    expect(documentContentTypeForName('rc.png'), 'image/png');
+    expect(documentContentTypeForName('rc.pdf'), isNull);
+  });
 }

@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useRef, useState, type CSSProperties } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, CornerUpRight, Flashlight, Keyboard, MessageCircle, Navigation, Package, Phone, ScanLine, TriangleAlert } from 'lucide-react'

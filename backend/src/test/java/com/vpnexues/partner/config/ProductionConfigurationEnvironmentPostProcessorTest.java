@@ -75,6 +75,27 @@ class ProductionConfigurationEnvironmentPostProcessorTest {
     }
 
     @Test
+    void productionRejectsFirebaseTestPhoneNormalization() {
+        MockEnvironment environment = production()
+                .withProperty(ProductionConfigurationEnvironmentPostProcessor.FIREBASE_TEST_PHONE_NORMALIZATION,
+                        "true");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> guard.postProcessEnvironment(environment, (SpringApplication) null));
+        assertTrue(error.getMessage().contains("local/test profile and loopback datasource"));
+    }
+
+    @Test
+    void testPhoneNormalizationIsAllowedOnlyInTestProfileWithLoopbackDatabase() {
+        MockEnvironment environment = production()
+                .withProperty(ProductionConfigurationEnvironmentPostProcessor.DATASOURCE_URL,
+                        "jdbc:postgresql://127.0.0.1:5432/testdb")
+                .withProperty(ProductionConfigurationEnvironmentPostProcessor.FIREBASE_TEST_PHONE_NORMALIZATION,
+                        "true");
+        environment.setActiveProfiles("test");
+        assertDoesNotThrow(() -> guard.postProcessEnvironment(environment, (SpringApplication) null));
+    }
+
+    @Test
     void localLoopbackKeepsDevelopmentDefaults() {
         MockEnvironment environment = new MockEnvironment()
                 .withProperty(MigrationSafetyEnvironmentPostProcessor.DATASOURCE_URL,

@@ -1,13 +1,18 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/document_status.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
+import 'verification_dashboard_screen.dart';
+import '../i18n/tr_text.dart';
 
 class DocsScreen extends StatefulWidget {
   const DocsScreen({super.key, required this.state});
@@ -65,11 +70,7 @@ class DocsScreen extends StatefulWidget {
   }
 
   static String _mon(DateTime d) =>
-      const [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-      ][d.month - 1] +
-      ' ${d.year}';
+      '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]} ${d.year}';
 
   @override
   State<DocsScreen> createState() => _DocsScreenState();
@@ -83,6 +84,8 @@ class _DocsScreenState extends State<DocsScreen> {
     ('vehicle_rc', 1),
     ('vehicle_insurance', 2),
     ('police_verification', 0),
+    ('pucc', 2),
+    ('selfie', 0),
   ];
 
   static const _thumbs = [
@@ -91,12 +94,18 @@ class _DocsScreenState extends State<DocsScreen> {
     [Color(0xFFFFF2BB), Color(0xFFFDE492)],
   ];
 
-  Map<String, dynamic>? _data;
+  DocumentStatus? _data;
   bool _loading = true;
+  bool _inFlight = false;
+  bool _reloadAfterChange = false;
+  String? _error;
+  int _loadGeneration = 0;
+  late int _session;
 
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionRevision;
     widget.state.addListener(_onDocumentsChanged);
     _load();
   }
@@ -108,44 +117,224 @@ class _DocsScreenState extends State<DocsScreen> {
   }
 
   void _onDocumentsChanged() {
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _load() async {
-    // Offline dev sessions keep their selections in AppState.localDocuments;
-    // there is no backend to fetch documents from.
-    if (widget.state.api.isLocalSession) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+    if (!mounted) return;
+    if (_session != widget.state.sessionRevision) {
+      _session = widget.state.sessionRevision;
+      _loadGeneration++;
+      setState(() {
+        _data = null;
+        _error = null;
+        _loading = false;
+      });
+      if (widget.state.loggedIn) {
+        if (_inFlight) {
+          _reloadAfterChange = true;
+        } else {
+          unawaited(_load());
+        }
+      }
       return;
     }
+    setState(() {});
+  }
 
-    try {
-      final res = await widget.state.api.get('/v1/documents');
-      if (!mounted) return;
-
+  Future<void> _load({bool afterChange = false}) async {
+    if (_inFlight) {
+      if (afterChange) _reloadAfterChange = true;
+      return;
+    }
+    _inFlight = true;
+    final generation = ++_loadGeneration;
+    if (mounted) {
       setState(() {
-        _data = res is Map ? Map<String, dynamic>.from(res) : null;
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final result = await widget.state.loadDocumentStatus();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _data = result;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
-
-      setState(() => _loading = false);
-      if (widget.state.localDocuments.isEmpty) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not load documents',
-        );
+      if (!mounted || generation != _loadGeneration) return;
+      if (e is ApiException && e.code == 'DOCUMENTS_CHANGED') {
+        _reloadAfterChange = true;
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = _documentError(e);
+      });
+    } finally {
+      _inFlight = false;
+      if (mounted && _reloadAfterChange) {
+        _reloadAfterChange = false;
+        if (widget.state.loggedIn) unawaited(_load());
       }
     }
   }
 
-  Future<void> _upload(
-    String type,
-    Map<String, dynamic>? existing,
-  ) async {
+  static String _documentError(Object error) {
+    if (error is! ApiException) {
+      return 'Could not read the document status response.';
+    }
+    if (error.code == 'INVALID_DOCUMENT_RESPONSE') {
+      return 'The server returned an unexpected document status response.';
+    }
+    if (error.code == 'SESSION_CHANGED' || error.status == 401) {
+      return 'Your session expired. Sign in again to continue.';
+    }
+    if (error.status == 403) {
+      return 'Your account could not access document status (HTTP 403).';
+    }
+    if (error.status == 404) {
+      return 'The document status endpoint was not found (HTTP 404).';
+    }
+    if (error.code == 'TIMEOUT') {
+      return 'The document request timed out. Check your connection.';
+    }
+    if (error.status == 0) return 'Could not connect to the document service.';
+    return 'The document service could not complete the request (HTTP ${error.status}).';
+  }
+
+  Future<void> _openDashboard() async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => VerificationDashboardScreen(state: widget.state),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  bool _expired(Map<String, dynamic> d) {
+    final date = DateTime.tryParse(asString(d['validUntil']));
+    final now = DateTime.now();
+    return date != null &&
+        DateTime(
+          date.year,
+          date.month,
+          date.day,
+        ).isBefore(DateTime(now.year, now.month, now.day));
+  }
+
+  Future<void> _view(Map<String, dynamic> d) async {
+    try {
+      final result = await widget.state.api.get(
+        '/v1/documents/${d['id']}/files',
+      );
+      if (!mounted) return;
+      if (result is! List || result.isEmpty) throw const FormatException();
+      final images = result
+          .whereType<Map>()
+          .where((f) => f['contentType'] != 'application/pdf')
+          .map((f) => base64Decode(f['data'] as String))
+          .toList();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final bytes in images)
+                  InteractiveViewer(child: Image.memory(bytes)),
+                if (images.length < result.length)
+                  const Text('PDF preview is unavailable in this viewer.'),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        showToast(context, 'Could not load the document. Please retry.');
+      }
+    }
+  }
+
+  Future<void> _openDocument(String type, Map<String, dynamic>? d) async {
+    if (d == null || widget.state.api.isLocalSession) {
+      return _upload(type, d);
+    }
+    final status = asString(d['status']);
+    final renewal = d['renewal'];
+    final pending = renewal is Map && renewal['status'] == 'in_review';
+    final canRenew =
+        type == 'driving_licence' &&
+        (status == 'verified' || status == 'expired') &&
+        _expired(d) &&
+        !pending;
+    if (status == 'rejected' || status == 'pending_upload') {
+      return _upload(type, d);
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(docLabel(type)),
+              subtitle: Text(DocsScreen.subFor(d)),
+            ),
+            ListTile(
+              title: const Text('View document'),
+              onTap: () => Navigator.pop(ctx, 'view'),
+            ),
+            if (status == 'verified')
+              ListTile(
+                title: const Text('Request correction'),
+                onTap: () => Navigator.pop(ctx, 'correction'),
+              ),
+            if (canRenew)
+              ListTile(
+                title: const Text('Renew licence'),
+                onTap: () => Navigator.pop(ctx, 'renew'),
+              ),
+            if (pending) const ListTile(title: Text('Renewal in review')),
+            if (renewal is Map && renewal['status'] == 'rejected')
+              ListTile(
+                title: const Text('Renewal rejected'),
+                subtitle: Text(asString(renewal['rejectionReason'])),
+              ),
+            if (status == 'in_review') const ListTile(title: Text('In review')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'view') {
+      await _view(d);
+      return;
+    }
+    if (action == 'renew') {
+      await _upload(type, d);
+      return;
+    }
+    if (action == 'correction') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (_) => _CorrectionDialog(
+          state: widget.state,
+          documentId: asString(d['id']),
+        ),
+      );
+      if (confirmed == true && mounted) await _load(afterChange: true);
+    }
+  }
+
+  Future<void> _upload(String type, Map<String, dynamic>? existing) async {
     final saved = widget.state.getLocalDocument(type) ?? existing;
+    final hadLocalSelection =
+        widget.state.api.isLocalSession &&
+        widget.state.getLocalDocument(type) != null;
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => DocumentUploadScreen(
@@ -159,54 +348,76 @@ class _DocsScreenState extends State<DocsScreen> {
     if (ok == true && mounted) {
       showToast(
         context,
-        '${docLabel(type)} saved on this device session and submitted for review',
+        hadLocalSelection && widget.state.getLocalDocument(type) == null
+            ? 'Local selection removed'
+            : widget.state.api.isLocalSession
+            ? '${docLabel(type)} saved on this device'
+            : '${docLabel(type)} submitted for review',
       );
-      await _load();
-      await widget.state.loadMe();
+      await _load(afterChange: true);
+      try {
+        await widget.state.loadMe();
+      } catch (_) {
+        // The document list is already refreshed; the profile can retry later.
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final docs = mapList(_data?['documents']);
+    final docs = _data?.documents ?? const <Map<String, dynamic>>[];
     final byType = <String, Map<String, dynamic>>{
       for (final d in docs) asString(d['type']): d,
     };
 
     // Frontend-only selections overlay the backend response so the cards
     // immediately reflect what was picked in this session (also offline).
-    for (final entry in widget.state.localDocuments.entries) {
-      byType[entry.key] = entry.value;
+    if (widget.state.api.isLocalSession) {
+      for (final entry in widget.state.localDocuments.entries) {
+        byType[entry.key] = entry.value;
+      }
     }
 
     final attention = byType.values
         .where(
           (d) =>
               asBool(d['expiringSoon']) ||
+              (asString(d['type']) == 'driving_licence' && _expired(d)) ||
               ['rejected', 'expired'].contains(asString(d['status'])),
         )
         .toList();
 
-    final apiMissing = stringList(_data?['missing'])
+    final missing = (_data?.missing ?? const <String>[])
         .where(
           (t) =>
-              t != 'selfie' &&
+              !widget.state.api.isLocalSession ||
               !widget.state.localDocuments.containsKey(
                 AppState.documentTypeKey(t),
               ),
         )
         .toList();
-    final sessionMissing = _grid
-        .map((item) => item.$1)
-        .where((type) => !byType.containsKey(type))
-        .toList();
-    final missing = <String>[
-      ...apiMissing,
-      for (final type in sessionMissing)
-        if (!apiMissing.contains(type)) type,
-    ];
-
+    // Driving licence is mandatory, even when the server does not list it.
+    if (_data != null &&
+        _data!.requiredCount == null &&
+        byType['driving_licence'] == null &&
+        !missing.contains('driving_licence')) {
+      missing.add('driving_licence');
+    }
     final nextType = missing.isNotEmpty ? missing.first : 'aadhaar';
+
+    // Use the standard grid unless the backend reports document types outside
+    // it (for example `passport`); in that case show only backend types.
+    final standardTypes = _grid.map((e) => e.$1).toSet();
+    final backendTypes = <String>[
+      for (final d in docs) asString(d['type']),
+      ...missing,
+    ].where((t) => t.isNotEmpty).toSet().toList();
+    final hasCustomType = backendTypes.any(
+      (t) => !standardTypes.contains(AppState.documentTypeKey(t)),
+    );
+    final types = hasCustomType
+        ? backendTypes
+        : _grid.map((e) => e.$1).toList();
 
     return Scaffold(
       backgroundColor: C.bg,
@@ -229,108 +440,139 @@ class _DocsScreenState extends State<DocsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Status / Attention banner
-                  _buildStatusBanner(
-                    attention: attention,
-                    missing: missing,
-                    byType: byType,
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 2-column responsive document grid
-                  GridView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _grid.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: 0.82,
+                  if (_loading) const LinearProgressIndicator(),
+                  if (_error != null) ...[
+                    Text(
+                      _data == null
+                          ? 'Document status is unavailable.'
+                          : 'Showing previously loaded document status.',
                     ),
-                    itemBuilder: (_, i) => _card(i, byType[_grid[i].$1]),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Verification Dashboard card
-                  Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    child: InkWell(
-                      onTap: () => showToast(
-                        context,
-                        'Verification dashboard is coming soon',
+                    Text(_error!),
+                    TextButton(
+                      onPressed: _inFlight ? null : () => _load(),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                  if (_data != null) ...[
+                    if (_data!.verifiedCount != null &&
+                        _data!.requiredCount != null)
+                      Text(
+                        'Verified: ${_data!.verifiedCount} · Required: ${_data!.requiredCount}',
                       ),
+                    // Status / Attention banner
+                    _buildStatusBanner(
+                      attention: attention,
+                      missing: missing,
+                      byType: byType,
+                      notAdded: types.where((t) => byType[t] == null).toList(),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Verification Dashboard card
+                    Material(
+                      color: Colors.white,
                       borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 15,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: C.line),
-                          boxShadow: sh(8, 20, .04),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEEF5DB),
-                                borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        onTap: _openDashboard,
+                        borderRadius: BorderRadius.circular(24),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 15,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: C.line),
+                            boxShadow: sh(8, 20, .04),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEEF5DB),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                alignment: Alignment.center,
+                                child: const Icon(
+                                  LucideIcons.layoutGrid,
+                                  size: 20,
+                                  color: C.green,
+                                ),
                               ),
-                              alignment: Alignment.center,
-                              child: const Icon(
-                                LucideIcons.layoutGrid,
-                                size: 20,
-                                color: C.green,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Verification dashboard',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.ink,
+                              const SizedBox(width: 14),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Verification dashboard',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: C.ink,
+                                      ),
                                     ),
-                                  ),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    'Status, expiry and renewals in one place',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12,
-                                      color: C.muted,
+                                    SizedBox(height: 2),
+                                    Text(
+                                      'Status, expiry and renewals in one place',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        color: C.muted,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(
-                              LucideIcons.chevronRight,
-                              size: 16,
-                              color: Color(0xFF8A988F),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              const Icon(
+                                LucideIcons.chevronRight,
+                                size: 16,
+                                color: Color(0xFF8A988F),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 18),
+
+                    // 2-column responsive document grid
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final textScale =
+                            MediaQuery.textScalerOf(context).scale(14.5) / 14.5;
+                        return GridView.builder(
+                          padding: EdgeInsets.zero,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: types.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                    constraints.maxWidth < 320 ||
+                                        textScale > 1.3
+                                    ? 1
+                                    : 2,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                mainAxisExtent:
+                                    200 +
+                                    90 * math.max(0.0, textScale - 1),
+                              ),
+                          itemBuilder: (_, i) =>
+                              _card(types[i], byType[types[i]], i),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -436,13 +678,19 @@ class _DocsScreenState extends State<DocsScreen> {
     required List attention,
     required List<String> missing,
     required Map<String, Map<String, dynamic>> byType,
+    required List<String> notAdded,
   }) {
     if (attention.isNotEmpty || missing.isNotEmpty) {
       final hasAttention = attention.isNotEmpty;
-      final targetType =
-          hasAttention ? asString(attention.first['type']) : missing.first;
+      final targetType = hasAttention
+          ? asString(attention.first['type'])
+          : missing.first;
       final message = hasAttention
-          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected' ? 'was not approved' : asString(attention.first['status']) == 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.'
+          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected'
+                ? 'was not approved'
+                : (asString(attention.first['status']) == 'expired' || _expired(attention.first))
+                ? 'has expired'
+                : 'expires soon'}. View the document for details.'
           : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.';
 
       return Container(
@@ -462,20 +710,36 @@ class _DocsScreenState extends State<DocsScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  height: 19 / 13,
-                  color: Color(0xFF795109),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 19 / 13,
+                      color: Color(0xFF795109),
+                    ),
+                  ),
+                  // Also list the other documents that have not been added.
+                  if (notAdded.any((t) => !missing.contains(t)))
+                    Text(
+                      'Documents not added yet: ${notAdded.where((t) => !missing.contains(t)).map((t) => tr(context, docLabel(t))).join(', ')}.',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        height: 17 / 12,
+                        color: Color(0xFF795109),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 10),
             ElevatedButton(
-              onPressed: () => _upload(targetType, byType[targetType]),
+              onPressed: () => _openDocument(targetType, byType[targetType]),
               style: ElevatedButton.styleFrom(
                 backgroundColor: C.yellow,
                 foregroundColor: const Color(0xFF3A3E34),
@@ -490,7 +754,7 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               child: Text(
-                hasAttention ? 'UPDATE' : 'UPLOAD',
+                hasAttention ? 'VIEW' : 'UPLOAD',
                 style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12.5,
@@ -512,17 +776,15 @@ class _DocsScreenState extends State<DocsScreen> {
       ),
       child: Row(
         children: [
-          const Icon(
-            LucideIcons.shieldCheck,
-            size: 18,
-            color: C.green,
-          ),
+          const Icon(LucideIcons.shieldCheck, size: 18, color: C.green),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               _loading
                   ? 'Loading your documents…'
-                  : 'All your documents are up to date.',
+                  : notAdded.isEmpty
+                      ? 'No missing documents reported.'
+                      : 'Documents not added yet: ${notAdded.map((t) => tr(context, docLabel(t))).join(', ')}.',
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,
@@ -536,16 +798,23 @@ class _DocsScreenState extends State<DocsScreen> {
     );
   }
 
-  Widget _card(int i, Map<String, dynamic>? d) {
-    final type = _grid[i].$1;
-    final tone = _thumbs[_grid[i].$2];
-    final p = DocsScreen.pillFor(d);
+  Widget _card(String type, Map<String, dynamic>? d, int index) {
+    final gridIndex = _grid.indexWhere((e) => e.$1 == type);
+    final tone = _thumbs[
+      gridIndex >= 0 ? _grid[gridIndex].$2 : index % _thumbs.length
+    ];
+    final basePill = DocsScreen.pillFor(d);
+    final p = d?['renewal'] is Map && d!['renewal']['status'] == 'in_review'
+        ? ('Renewal pending', pillInfo.bg, pillInfo.fg)
+        : d != null && type == 'driving_licence' && _expired(d)
+        ? ('Expired', pillBad.bg, pillBad.fg)
+        : basePill;
 
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
-        onTap: () => _upload(type, d),
+        onTap: () => _openDocument(type, d),
         borderRadius: BorderRadius.circular(24),
         child: Container(
           padding: const EdgeInsets.all(10),
@@ -560,7 +829,7 @@ class _DocsScreenState extends State<DocsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 82,
+                height: 68,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
@@ -591,8 +860,29 @@ class _DocsScreenState extends State<DocsScreen> {
                         top: t,
                         height: 3.5,
                         child: const DecoratedBox(
+                          decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
+                        ),
+                      ),
+                    if (type == 'driving_licence')
+                      Positioned(
+                        right: 8,
+                        top: 6,
+                        child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Color(0xFFA9C4A2),
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            child: Text(
+                              'Mandatory',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: C.green,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -610,39 +900,138 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               const SizedBox(height: 9),
-              Text(
-                docLabel(type),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: C.ink,
+              SizedBox(
+                height: 20,
+                width: double.infinity,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    docLabel(type),
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                DocsScreen.subFor(d),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  color: C.muted,
+              SizedBox(
+                height: 34,
+                child: Text(
+                  DocsScreen.subFor(d),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    height: 1.35,
+                    color: C.muted,
+                  ),
                 ),
               ),
-              const Spacer(),
-              Pill(
-                label: p.$1,
-                bg: p.$2,
-                fg: p.$3,
-                dot: p.$3,
-              ),
+              const SizedBox(height: 8),
+              Pill(label: p.$1, bg: p.$2, fg: p.$3, dot: p.$3),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _CorrectionDialog extends StatefulWidget {
+  const _CorrectionDialog({required this.state, required this.documentId});
+  final AppState state;
+  final String documentId;
+  @override
+  State<_CorrectionDialog> createState() => _CorrectionDialogState();
+}
+
+class _CorrectionDialogState extends State<_CorrectionDialog> {
+  final reason = TextEditingController();
+  final description = TextEditingController();
+  bool busy = false;
+  String? error;
+  @override
+  void dispose() {
+    reason.dispose();
+    description.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (busy) return;
+    if (reason.text.trim().length < 3 || description.text.trim().length < 3) {
+      setState(() => error = 'Enter a reason and description.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final session = widget.state.sessionRevision;
+    try {
+      final result = await widget.state.api.post(
+        '/v1/documents/${widget.documentId}/correction',
+        body: {
+          'reason': reason.text.trim(),
+          'description': description.text.trim(),
+        },
+      );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      if (result is! Map || result['id'] == null || result['status'] == null) {
+        throw const FormatException();
+      }
+      final message = 'Ticket ${result['id']} · ${result['status']}';
+      showToast(context, message);
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => error = 'Could not create the ticket. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Request correction'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Do not include Aadhaar, PAN or licence numbers.'),
+          TextField(
+            controller: reason,
+            maxLength: 80,
+            decoration: InputDecoration(labelText: tr(context, 'Reason')),
+          ),
+          TextField(
+            controller: description,
+            maxLength: 1000,
+            maxLines: 3,
+            decoration: InputDecoration(labelText: tr(context, 'Description')),
+          ),
+          if (error != null) Text(error!),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(
+        onPressed: busy ? null : submit,
+        child: Text(busy ? 'Submitting…' : 'Submit'),
+      ),
+    ],
+  );
 }

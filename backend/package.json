@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:test": "tsc -p test/tsconfig.json --noEmit",
     "test": "node --experimental-transform-types --test test/sessionSecurity.test.ts test/authApiContract.test.ts test/databaseSafety.test.ts",
+    "test:lifecycle": "tsx --test test/documentLifecycle.test.ts",
     "admin:create": "tsx --env-file-if-exists=.env scripts/create-admin.ts"
   },
   "dependencies": {

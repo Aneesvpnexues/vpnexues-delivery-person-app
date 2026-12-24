@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,7 +7,9 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
+import 'home_shell.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class TripScreen extends StatefulWidget {
   const TripScreen({
@@ -38,6 +40,11 @@ class _TripScreenState extends State<TripScreen> {
   @override
   void initState() {
     super.initState();
+    // A toast from the pickup screen must not cover the swipe-to-arrive
+    // control at the bottom of this page.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    });
     if (widget.demoOrder != null) {
       _order = Map<String, dynamic>.from(widget.demoOrder!);
       _loading = false;
@@ -71,7 +78,9 @@ class _TripScreenState extends State<TripScreen> {
   }
 
   Future<void> _arrive() async {
+    if (_busy) return;
     if (widget.isDemo) {
+      setState(() => _busy = true);
       final demoHandoverOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
       demoHandoverOrder['status'] = 'arrived';
       final updatedTimeline = mapList(demoHandoverOrder['timeline'])
@@ -82,6 +91,7 @@ class _TripScreenState extends State<TripScreen> {
         'at': DateTime.now().toIso8601String(),
       });
       demoHandoverOrder['timeline'] = updatedTimeline;
+      widget.state.upsertDemoOrder(demoHandoverOrder);
 
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
@@ -153,7 +163,23 @@ class _TripScreenState extends State<TripScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
-          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 54, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(
+            icon: LucideIcons.arrowLeft,
+            y: 54,
+            onTap: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+                return;
+              }
+              widget.state.setHomeTabIndex(0);
+              Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                MaterialPageRoute<void>(
+                  builder: (_) => HomeShell(state: widget.state),
+                ),
+                (route) => false,
+              );
+            },
+          ),
           DBox(
             x: 95,
             y: 48,
@@ -238,9 +264,15 @@ class _TripScreenState extends State<TripScreen> {
                   height: 7,
                   child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
                 ),
-                SizedBox(width: 7),
-                Text('Out for delivery',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73))),
+                SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Out for delivery',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)),
+                  ),
+                ),
               ],
             ),
           ),

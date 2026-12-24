@@ -35,9 +35,11 @@ public class ApiErrorHandler {
         List<Map<String, String>> details = e.getBindingResult().getFieldErrors().stream()
                 .map(f -> Map.of("field", f.getField(), "message", f.getDefaultMessage() == null ? "Invalid value" : f.getDefaultMessage()))
                 .toList();
+        String msg = details.isEmpty() ? "Some fields are invalid"
+                : details.stream().map(d -> d.get("field") + ": " + d.get("message")).reduce((a,b) -> a + "; " + b).orElse("Some fields are invalid");
         return ResponseEntity.badRequest().body(Map.of("error", Map.of(
                 "code", "VALIDATION_FAILED",
-                "message", "Some fields are invalid",
+                "message", msg,
                 "details", details)));
     }
 
@@ -107,7 +109,7 @@ public class ApiErrorHandler {
     public ResponseEntity<Map<String, Object>> database(DataAccessException e) {
         return ResponseEntity.status(503).body(Map.of("error", Map.of(
                 "code", "DATABASE_UNAVAILABLE",
-                "message", "The service is temporarily unavailable")));
+                "message", "The database is temporarily unavailable. Please try again.")));
     }
 
     @ExceptionHandler(Exception.class)

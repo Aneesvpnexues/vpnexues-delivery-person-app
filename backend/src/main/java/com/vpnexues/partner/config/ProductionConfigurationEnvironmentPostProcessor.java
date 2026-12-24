@@ -7,6 +7,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Fail-closed validation for production-like startups.
@@ -25,6 +26,8 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
     public static final String CORS_ORIGINS = "app.cors-origins";
     public static final String FIREBASE_ENABLED = "app.firebase.enabled";
     public static final String FIREBASE_PROJECT_ID = "app.firebase.project-id";
+    public static final String FIREBASE_TEST_PHONE_NORMALIZATION =
+            MigrationSafetyEnvironmentPostProcessor.TEST_PHONE_NORMALIZATION;
 
     public static final String DEFAULT_JWT_SECRET =
             "dev-only-secret-change-me-dev-only-secret-32bytes";
@@ -47,9 +50,18 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
                     "Firebase project must be pinned to the approved project; refusing to start");
         }
 
-        boolean local = Arrays.asList(environment.getActiveProfiles()).contains("local")
-                && MigrationSafetyEnvironmentPostProcessor.isLoopback(
-                        environment.getProperty(DATASOURCE_URL, ""));
+        boolean localProfile = Arrays.asList(environment.getActiveProfiles()).contains("local");
+        boolean localOrTestProfile = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> "local".equalsIgnoreCase(profile) || "test".equalsIgnoreCase(profile));
+        boolean loopback = MigrationSafetyEnvironmentPostProcessor.isLoopback(
+                environment.getProperty(DATASOURCE_URL, ""));
+        if (environment.getProperty(FIREBASE_TEST_PHONE_NORMALIZATION, Boolean.class, Boolean.FALSE)
+                && (!localOrTestProfile || !loopback)) {
+            throw new IllegalStateException(
+                    "Firebase test phone normalization is permitted only with a local/test profile and loopback datasource");
+        }
+
+        boolean local = localProfile && loopback;
         if (local) {
             return;
         }
@@ -58,7 +70,7 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
         requireMinLength(environment, JWT_SECRET, 32, "JWT secret");
         requireNonDefault(environment, DATASOURCE_URL, DEFAULT_DATASOURCE_URL, "Datasource URL");
         requireNonDefault(environment, DATASOURCE_USERNAME,
-                DEFAULT_DATASOURCE_USERNAME, "Datasource username");
+                DEFAULT_DATASOURCE_USERNAME, "Datasource username", true);
         requireNonDefault(environment, DATASOURCE_PASSWORD,
                 DEFAULT_DATASOURCE_PASSWORD, "Datasource password");
 
@@ -71,11 +83,24 @@ public class ProductionConfigurationEnvironmentPostProcessor implements Environm
 
     private static void requireNonDefault(ConfigurableEnvironment environment, String key,
                                           String defaultValue, String label) {
+        requireNonDefault(environment, key, defaultValue, label, false);
+    }
+
+    private static void requireNonDefault(ConfigurableEnvironment environment, String key,
+                                          String defaultValue, String label,
+                                          boolean allowExplicitDefault) {
         String value = environment.getProperty(key, "");
-        if (value.isBlank() || defaultValue.equals(value)) {
+        boolean explicitlyProvided = allowExplicitDefault && isExplicitlyProvided(environment, key);
+        if (value.isBlank() || (defaultValue.equals(value) && !explicitlyProvided)) {
             throw new IllegalStateException(
                     label + " must be explicitly configured outside local development; refusing to start");
         }
+    }
+
+    private static boolean isExplicitlyProvided(ConfigurableEnvironment environment, String key) {
+        String envName = key.replace('.', '_').replace('-', '_').toUpperCase(Locale.ROOT);
+        return environment.getSystemEnvironment().containsKey(envName)
+                || environment.getSystemProperties().containsKey(key);
     }
 
     private static void requireMinLength(ConfigurableEnvironment environment, String key,

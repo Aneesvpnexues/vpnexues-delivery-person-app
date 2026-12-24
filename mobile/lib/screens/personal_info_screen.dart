@@ -1,14 +1,16 @@
-import 'dart:math' as math;
+import 'emergency_contact_editor.dart';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/validators.dart';
 import '../core/format.dart';
+import '../core/personal_phone.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class PersonalInfoScreen extends StatefulWidget {
   const PersonalInfoScreen({super.key, required this.state});
@@ -20,612 +22,696 @@ class PersonalInfoScreen extends StatefulWidget {
 }
 
 class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
-  static const _bloodGroups = [
-    'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-',
-  ];
-
   late final TextEditingController _email;
   late final TextEditingController _addr;
+  final _addressFocus = FocusNode();
+  final _addressKey = GlobalKey();
+  final _viewportKey = GlobalKey();
+  final _scroll = ScrollController();
   DateTime? _dob;
   String _blood = '';
   Map<String, dynamic>? _ec;
+  bool _contactsLoading = true;
+  bool _contactsError = false;
+  late int _contactSession;
+  int _contactGeneration = 0;
   bool _busy = false;
+  String? _emailError;
 
   @override
   void initState() {
     super.initState();
+    _contactSession = widget.state.sessionRevision;
+    widget.state.addListener(_onContactSessionChanged);
     final me = widget.state.partner ?? {};
     _email = TextEditingController(text: asString(me['email']));
+    _email.addListener(_clearEmailError);
     _addr = TextEditingController(text: asString(me['address']));
+    _addressFocus.addListener(_scheduleAddressReveal);
     _dob = parseDate(me['dateOfBirth']);
-
-    final rawBlood = asString(me['bloodGroup']).trim().toUpperCase();
-    _blood = _bloodGroups.contains(rawBlood) ? rawBlood : '';
-
+    _blood = _normalizeBlood(me['bloodGroup']);
     _loadContacts();
+  }
+
+  static const _bloodGroups = {
+    'A+',
+    'A-',
+    'B+',
+    'B-',
+    'O+',
+    'O-',
+    'AB+',
+    'AB-',
+  };
+
+  static String _normalizeBlood(dynamic raw) {
+    final value = asString(raw).trim();
+    final compact = value.toUpperCase().replaceAll(' ', '');
+    return _bloodGroups.contains(compact) ? compact : value;
   }
 
   @override
   void dispose() {
+    _addressFocus.removeListener(_scheduleAddressReveal);
+    _addressFocus.dispose();
+    _scroll.dispose();
+    widget.state.removeListener(_onContactSessionChanged);
+    _email.removeListener(_clearEmailError);
     _email.dispose();
     _addr.dispose();
     super.dispose();
   }
 
-  Future<void> _loadContacts() async {
-    try {
-      final res = await widget.state.api.get('/v1/emergency-contacts');
-      final list = mapList(res);
-      if (!mounted) return;
-
-      final primary = list.where((c) => asBool(c['isPrimary'])).toList();
-      setState(() {
-        _ec = primary.isNotEmpty
-            ? primary.first
-            : (list.isNotEmpty ? list.first : null);
-      });
-    } catch (_) {}
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.viewInsetsOf(context).bottom > 0) _scheduleAddressReveal();
   }
 
-  Future<void> _pickDob() async {
-    FocusScope.of(context).unfocus();
-    final now = DateTime.now();
-    final lastDate = DateTime(now.year - 18, now.month, now.day);
-    final initial = _dob != null && !_dob!.isAfter(lastDate)
-        ? _dob!
-        : DateTime(now.year - 24, now.month, now.day);
+  void _scheduleAddressReveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_addressFocus.hasFocus ||
+          !_scroll.hasClients ||
+          MediaQuery.viewInsetsOf(context).bottom <= 0) {
+        return;
+      }
+      final field = _addressKey.currentContext?.findRenderObject();
+      final viewport = _viewportKey.currentContext?.findRenderObject();
+      if (field is! RenderBox || viewport is! RenderBox) return;
+      final bottom = field
+          .localToGlobal(field.size.bottomRight(Offset.zero))
+          .dy;
+      final viewportBottom = viewport
+          .localToGlobal(viewport.size.bottomRight(Offset.zero))
+          .dy;
+      final delta = bottom + 24 - viewportBottom;
+      if (delta > 0) {
+        _scroll.jumpTo(
+          (_scroll.offset + delta).clamp(0.0, _scroll.position.maxScrollExtent),
+        );
+      }
+    });
+  }
 
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(1940),
-      lastDate: lastDate,
-    );
+  void _clearEmailError() {
+    if (_emailError != null && mounted) setState(() => _emailError = null);
+  }
 
-    if (picked != null && mounted) {
-      setState(() => _dob = picked);
+  void _onContactSessionChanged() {
+    if (!mounted || _contactSession == widget.state.sessionRevision) return;
+    _contactSession = widget.state.sessionRevision;
+    _contactGeneration++;
+    setState(() {
+      _ec = null;
+      _contactsLoading = false;
+      _contactsError = false;
+    });
+    if (widget.state.loggedIn) _loadContacts();
+  }
+
+  Future<void> _loadContacts() async {
+    final session = widget.state.sessionRevision;
+    final generation = ++_contactGeneration;
+    if (mounted) {
+      setState(() {
+        _contactsLoading = true;
+        _contactsError = false;
+      });
+    }
+    try {
+      final res = await widget.state.api.get('/v1/emergency-contacts');
+      if (res is! List) {
+        throw const FormatException('Invalid contacts response');
+      }
+      final list = mapList(res);
+      if (!mounted ||
+          session != widget.state.sessionRevision ||
+          generation != _contactGeneration) {
+        return;
+      }
+      setState(() {
+        _contactsLoading = false;
+        _ec =
+            list.where((c) => asBool(c['isPrimary'])).toList().firstOrNull ??
+            (list.isNotEmpty ? list.first : null);
+      });
+    } catch (_) {
+      if (mounted &&
+          session == widget.state.sessionRevision &&
+          generation == _contactGeneration) {
+        setState(() {
+          _contactsLoading = false;
+          _contactsError = true;
+        });
+      }
     }
   }
 
-  Future<void> _openSos() async {
-    FocusScope.of(context).unfocus();
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SosScreen(state: widget.state)),
+  Future<void> _pickDob() async {
+    final now = DateTime.now();
+    final first = DateTime(1940);
+    final last = DateTime(now.year - 18, now.month, now.day);
+    var initial = _dob ?? DateTime(now.year - 24, now.month, now.day);
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
     );
-    _loadContacts();
+    if (mounted && picked != null) setState(() => _dob = picked);
   }
 
   Future<void> _save() async {
-    FocusScope.of(context).unfocus();
+    if (_busy) return;
     final email = _email.text.trim();
-    final bad = Validators.email(email) ??
-        Validators.dob(_dob) ??
-        Validators.address(_addr.text);
+    final emailError = Validators.email(email);
+    if (emailError != null) {
+      setState(() => _emailError = emailError);
+      return;
+    }
+    final bad = Validators.dob(_dob) ?? Validators.address(_addr.text);
     if (bad != null) {
       showToast(context, bad);
       return;
     }
-
     setState(() => _busy = true);
-
+    final session = widget.state.sessionRevision;
     try {
-      await widget.state.api.patch('/v1/me', body: {
-        'email': email.isEmpty ? null : email,
-        'dateOfBirth':
-            _dob == null ? null : _dob!.toIso8601String().substring(0, 10),
-        'bloodGroup': _blood.isEmpty ? null : _blood,
-        'address': _addr.text.trim().isEmpty ? null : _addr.text.trim(),
-      });
-
-      await widget.state.loadMe();
+      await widget.state.api.patch(
+        '/v1/me',
+        body: {
+          'email': email,
+          'dateOfBirth': _dob?.toIso8601String().substring(0, 10),
+          'bloodGroup': _blood.isEmpty ? null : _blood,
+          'address': _addr.text.trim(),
+        },
+      );
+      if (!mounted || session != widget.state.sessionRevision) return;
+      try {
+        await widget.state.loadMe();
+      } catch (_) {
+        if (!mounted) return;
+        showToast(
+          context,
+          'Changes saved, but your profile could not be refreshed.',
+        );
+        Navigator.of(context).pop();
+        return;
+      }
       if (!mounted) return;
-
       showToast(context, 'Changes saved');
       Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not save changes',
-        );
+        if (e is ApiException &&
+            email.isNotEmpty &&
+            (e.code == 'INVALID_EMAIL' ||
+                e.code == 'ALREADY_EXISTS' ||
+                e.code == 'EMAIL_IN_USE')) {
+          setState(
+            () => _emailError = e.code == 'INVALID_EMAIL'
+                ? 'Enter a valid email address'
+                : 'This email may already be linked to another account.',
+          );
+          return;
+        }
+        // Never surface raw SQL/database internals to the user.
+        if (e is ApiException && (e.status == 0 || e.status >= 500)) {
+          showToast(context, 'Could not save changes. Please try again.');
+        } else {
+          showToast(
+            context,
+            e is ApiException ? e.message : 'Could not save changes',
+          );
+        }
       }
     } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  static String _displayName(String raw, String phone) {
+    final name = raw.trim();
+    if (name.isEmpty) return 'Not added';
+    final nameDigits = name.replaceAll(RegExp(r'\D'), '');
+    final phoneDigits = phone.replaceAll(RegExp(r'\D'), '');
+    if (nameDigits.length >= 10 &&
+        (nameDigits == phoneDigits ||
+            phoneDigits.endsWith(nameDigits) ||
+            nameDigits.endsWith(phoneDigits))) {
+      return 'Not added';
+    }
+    return name;
+  }
+
+  static const _labelStyle = TextStyle(
+    fontFamily: 'Inter',
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+    color: C.ink,
+  );
+  static const _valueStyle = TextStyle(
+    fontFamily: 'Inter',
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    color: C.ink,
+  );
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text, style: _labelStyle),
+  );
+
+  Widget _surface(
+    Widget child, {
+    Color color = Colors.white,
+    VoidCallback? onTap,
+  }) {
+    final radius = BorderRadius.circular(16);
+    return Material(
+      color: color,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: const BorderSide(color: C.line),
+      ),
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _dateField() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _label('Date of birth'),
+      _surface(
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _dob == null ? 'Select date' : dateOnly(_dob),
+                style: _valueStyle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(LucideIcons.calendar, size: 16, color: C.muted),
+          ],
+        ),
+        onTap: _pickDob,
+      ),
+    ],
+  );
+
+  Widget _bloodField() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _label('Blood group'),
+      _surface(
+        DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: _blood,
+            isExpanded: true,
+            isDense: true,
+            icon: const Icon(LucideIcons.chevronDown, size: 15, color: C.muted),
+            style: _valueStyle,
+            items: [
+              const DropdownMenuItem(value: '', child: Text('—')),
+              for (final b in {
+                'A+',
+                'A-',
+                'B+',
+                'B-',
+                'O+',
+                'O-',
+                'AB+',
+                'AB-',
+                if (_blood.isNotEmpty) _blood,
+              })
+                DropdownMenuItem(value: b, child: Text(b)),
+            ],
+            onChanged: (v) => setState(() => _blood = v ?? ''),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Future<void> _editContact() async {
+    if (_contactsLoading) return;
+    if (_contactsError) {
+      await _loadContacts();
+      return;
+    }
+    final session = widget.state.sessionRevision;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => EmergencyContactEditor(state: widget.state, contact: _ec),
+    );
+    if (saved != true || !mounted || session != widget.state.sessionRevision) {
+      return;
+    }
+    await _loadContacts();
+    if (!mounted || session != widget.state.sessionRevision) return;
+    showToast(
+      context,
+      _contactsError
+          ? 'Contact saved, but the list could not be refreshed. Tap Retry.'
+          : 'Emergency contact saved',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-
-    // Resolve the complete international number. Signup stores the national
-    // number and selected calling code separately, while the verified profile
-    // or login phone may already contain the complete international number.
-    final draft = widget.state.signupDraft;
-    final draftCountryCode =
-        asString(draft['countryCode'], '+91').trim();
-    final draftCountryDigits =
-        draftCountryCode.replaceAll(RegExp(r'\D'), '');
-
-    String formatPhoneCandidate(String raw) {
-      final value = raw.trim();
-      if (value.isEmpty) return '';
-
-      final digits = value.replaceAll(RegExp(r'\D'), '');
-      if (digits.isEmpty) return '';
-
-      String internationalDigits;
-
-      if (value.startsWith('+')) {
-        internationalDigits = digits;
-      } else if (value.startsWith('00') && digits.length > 2) {
-        internationalDigits = digits.substring(2);
-      } else if (draftCountryDigits.isNotEmpty &&
-          digits.startsWith(draftCountryDigits) &&
-          digits.length > draftCountryDigits.length) {
-        // The value already includes the selected calling code.
-        internationalDigits = digits;
-      } else if (draftCountryDigits.isNotEmpty) {
-        // Signup draft keeps the national number separately from countryCode.
-        var nationalDigits = digits;
-        if (nationalDigits.startsWith('0') && nationalDigits.length > 1) {
-          nationalDigits = nationalDigits.substring(1);
-        }
-        internationalDigits = '$draftCountryDigits$nationalDigits';
-      } else if (digits.length == 11 && digits.startsWith('0')) {
-        internationalDigits = '91${digits.substring(1)}';
-      } else if (digits.length == 10) {
-        // Backward compatibility for older Indian signup/login records.
-        internationalDigits = '91$digits';
-      } else {
-        internationalDigits = digits;
-      }
-
-      if (internationalDigits.length < 8 ||
-          internationalDigits.length > 15) {
-        return '';
-      }
-
-      // Use the saved calling code when it matches. This keeps the display
-      // correct for countries with different calling-code lengths.
-      String callingCode = '';
-      if (draftCountryDigits.isNotEmpty &&
-          internationalDigits.startsWith(draftCountryDigits) &&
-          internationalDigits.length > draftCountryDigits.length) {
-        callingCode = draftCountryDigits;
-      } else if (internationalDigits.startsWith('91') &&
-          internationalDigits.length == 12) {
-        callingCode = '91';
-      }
-
-      if (callingCode.isEmpty) {
-        return '+$internationalDigits';
-      }
-
-      final national = internationalDigits.substring(callingCode.length);
-      if (national.length > 5) {
-        final split = national.length - 4;
-        return '+$callingCode ${national.substring(0, split)} ${national.substring(split)}';
-      }
-      return '+$callingCode $national';
-    }
-
-    final phoneCandidates = <String>[
-      asString(me['phone']),
-      widget.state.api.getLoginPhone() ?? '',
-      asString(draft['phone']),
-    ];
-
-    final formattedPhones = phoneCandidates
-        .map(formatPhoneCandidate)
-        .where((value) => value.isNotEmpty)
-        .toList();
-
-    // The read-only field below keeps HEAD's "Not added" fallback.
-    final maskedPhone = formattedPhones.isNotEmpty ? formattedPhones.first : 'Not added';
-
+    final rawPhone = asString(me['phone']).trim().isNotEmpty
+        ? asString(me['phone'])
+        : (widget.state.api.getLoginPhone() ?? '');
+    final masked = displayPersonalPhone(rawPhone);
+    final verified = rawPhone.trim().isEmpty
+        ? null
+        : personalPhoneVerification(me);
+    final displayName = _displayName(asString(me['fullName']), rawPhone);
     return Scaffold(
       backgroundColor: C.bg,
-      body: Column(
+      extendBodyBehindAppBar: true,
+      resizeToAvoidBottomInset: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+        ),
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(LucideIcons.arrowLeft, color: C.ink),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: const Text(
+          'Personal info',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: C.ink,
+          ),
+        ),
+      ),
+      body: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              physics: const ClampingScrollPhysics(),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(context),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 28),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Full name (read-only)
-                        const _FieldLabel('Full name'),
-                        const SizedBox(height: 8),
-                        _ReadOnlyField(
-                          value: widget.state.name,
-                          trailing: Pill(
-                            label: 'As on Aadhaar',
-                            bg: pillOk.bg,
-                            fg: pillOk.fg,
-                            dot: pillOk.fg,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Mobile number (read-only)
-                        const _FieldLabel('Mobile number'),
-                        const SizedBox(height: 8),
-                        _ReadOnlyField(
-                          value: maskedPhone,
-                          trailing: const Text(
-                            'Verified',
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: C.accent,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Email
-                        const _FieldLabel('Email (for payout statements)'),
-                        const SizedBox(height: 8),
-                        Container(
-                          height: 55,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: C.line),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                LucideIcons.mail,
-                                size: 17,
-                                color: C.muted,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: TextField(
-                                  controller: _email,
-                                  keyboardType: TextInputType.emailAddress,
-                                  textInputAction: TextInputAction.next,
-                                  style: const TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: C.ink,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    hintText: 'you@example.com',
-                                    hintStyle: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: C.muted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Date of birth & Blood group
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const _FieldLabel('Date of birth'),
-                                  const SizedBox(height: 8),
-                                  Material(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(16),
-                                    child: InkWell(
-                                      onTap: _pickDob,
-                                      borderRadius: BorderRadius.circular(16),
-                                      child: Container(
-                                        height: 55,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(16),
-                                          border: Border.all(color: C.line),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                _dob == null
-                                                    ? 'Select date'
-                                                    : dateOnly(_dob),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: _dob == null
-                                                      ? C.muted
-                                                      : C.ink,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            const Icon(
-                                              LucideIcons.calendar,
-                                              size: 16,
-                                              color: C.muted,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const _FieldLabel('Blood group'),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    height: 55,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(color: C.line),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<String>(
-                                        value: _blood,
-                                        isExpanded: true,
-                                        dropdownColor: Colors.white,
-                                        borderRadius: BorderRadius.circular(16),
-                                        icon: const Icon(
-                                          LucideIcons.chevronDown,
-                                          size: 16,
-                                          color: C.muted,
-                                        ),
-                                        style: const TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 15.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: C.ink,
-                                        ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: '',
-                                            child: Text('–'),
-                                          ),
-                                          for (final b in _bloodGroups)
-                                            DropdownMenuItem(
-                                              value: b,
-                                              child: Text(b),
-                                            ),
-                                        ],
-                                        onChanged: (v) =>
-                                            setState(() => _blood = v ?? ''),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Current address
-                        const _FieldLabel('Current address'),
-                        const SizedBox(height: 8),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: C.line),
-                          ),
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Padding(
-                                padding: EdgeInsets.only(top: 3),
-                                child: Icon(
-                                  LucideIcons.mapPin,
-                                  size: 17,
-                                  color: C.muted,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: TextField(
-                                  controller: _addr,
-                                  minLines: 2,
-                                  maxLines: 3,
-                                  textInputAction: TextInputAction.done,
-                                  style: const TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: C.ink,
-                                    height: 22 / 15,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    hintText: 'House, street, area, city, PIN',
-                                    hintStyle: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w500,
-                                      color: C.muted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-
-                        // Emergency contact card
-                        Material(
-                          color: const Color(0xFFEEF5DB),
-                          borderRadius: BorderRadius.circular(22),
-                          child: InkWell(
-                            onTap: _openSos,
-                            borderRadius: BorderRadius.circular(22),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(22),
-                                border: Border.all(
-                                  color: const Color(0xFFDDEBC3),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: const Icon(
-                                      LucideIcons.users,
-                                      size: 20,
-                                      color: C.green,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Emergency contact',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: C.ink,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          _ec == null
-                                              ? 'Not added yet'
-                                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 12.5,
-                                            color: Color(0xFF333333),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    _ec == null ? 'Add' : 'Edit',
-                                    style: const TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.green,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+          const Positioned.fill(
+            child: IgnorePointer(child: Backdrop(showLeaf: false)),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            width: 86,
+            height: 86,
+            child: IgnorePointer(
+              child: Image.asset(
+                'assets/art/leaves.png',
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
               ),
             ),
           ),
+          SafeArea(
+            top: false,
+            child: SizedBox.expand(
+              key: _viewportKey,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.manual,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 600),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
+                        20,
+                        24,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: Stack(
+                              children: [
+                                Container(
+                                  width: 104,
+                                  height: 104,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFEAF2D6),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Container(
+                                    width: 96,
+                                    height: 96,
+                                    alignment: Alignment.center,
+                                    decoration: const BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [
+                                          Color(0xFF9CC42C),
+                                          Color(0xFF247947),
+                                        ],
+                                      ),
+                                    ),
+                                    child: Text(
+                                      initials(widget.state.name),
+                                      style: const TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 30,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
 
-          // Pinned Save button bar
-          Container(
-            decoration: BoxDecoration(
-              color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
-            ),
-            padding: EdgeInsets.fromLTRB(
-              20,
-              12,
-              20,
-              14 + MediaQuery.of(context).padding.bottom,
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 54,
-              child: ElevatedButton(
-                onPressed: _busy ? null : _save,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: C.green,
-                  disabledBackgroundColor: C.green.withOpacity(0.6),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Profile photo is set during identity verification.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12,
+                              color: C.muted,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          _label('Full name'),
+                          _surface(
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(displayName, style: _valueStyle),
+                                ),
+                                if (displayName != 'Not added' &&
+                                    asBool(me['aadhaarNameVerified']))
+                                  Flexible(
+                                    child: Text(
+                                      'As on Aadhaar',
+                                      style: _labelStyle,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            color: const Color(0xFFF4F6EE),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('Mobile number'),
+                          _surface(
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(masked, style: _valueStyle),
+                                ),
+                                Flexible(
+                                  child: Text(
+                                    verified == true
+                                        ? 'Verified'
+                                        : verified == false
+                                        ? 'Not verified'
+                                        : 'Status unavailable',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: verified == true
+                                          ? C.accent
+                                          : C.muted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            color: const Color(0xFFF4F6EE),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('Email (for payout statements)'),
+                          TextField(
+                            controller: _email,
+                            keyboardType: TextInputType.emailAddress,
+                            style: _valueStyle,
+                            decoration: _decoration(
+                              'you@example.com',
+                              icon: LucideIcons.mail,
+                            ).copyWith(errorText: _emailError),
+                          ),
+                          const SizedBox(height: 16),
+                          LayoutBuilder(
+                            builder: (context, c) {
+                              if (c.maxWidth < 320) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _dateField(),
+                                    const SizedBox(height: 16),
+                                    _bloodField(),
+                                  ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 2, child: _dateField()),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: _bloodField()),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                          _label('Current address'),
+                          Semantics(
+                            key: _addressKey,
+                            label: 'Current address',
+                            child: TextField(
+                              controller: _addr,
+                              focusNode: _addressFocus,
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: TextInputAction.newline,
+                              scrollPadding: const EdgeInsets.all(24),
+                              minLines: 3,
+                              maxLines: 3,
+                              style: _valueStyle.copyWith(
+                                fontSize: 15,
+                                height: 22 / 15,
+                              ),
+                              decoration: _decoration(
+                                'House, street, area, city, PIN',
+                                icon: LucideIcons.mapPin,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          _surface(
+                            Row(
+                              children: [
+                                const Tile(
+                                  s: 44,
+                                  bg: Colors.white,
+                                  icon: LucideIcons.users,
+                                  r: 14,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Emergency contact',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: C.ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        _contactsLoading
+                                            ? 'Loading contacts…'
+                                            : _contactsError
+                                            ? 'Could not load contacts'
+                                            : _ec == null
+                                            ? 'Not added yet'
+                                            : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          color: Color(0xFF333333),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  _contactsError
+                                      ? 'Retry'
+                                      : _ec == null
+                                      ? 'Add'
+                                      : 'Edit',
+                                  style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: C.green,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            color: const Color(0xFFEEF5DB),
+                            onTap: _editContact,
+                          ),
+                          const SizedBox(height: 24),
+                          SizedBox(
+                            height: 56,
+                            child: ElevatedButton(
+                              onPressed: _busy ? null : _save,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: C.green,
+                                foregroundColor: Colors.white,
+                                shape: const StadiumBorder(),
+                                textStyle: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              child: Text(_busy ? 'SAVING…' : 'SAVE CHANGES'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                child: _busy
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text(
-                        'SAVE CHANGES',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
               ),
             ),
           ),
@@ -634,229 +720,38 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
-    final topPad = MediaQuery.of(context).padding.top;
-
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(36)),
-      child: Container(
-        width: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF083F2A), Color(0xFF1F7945)],
-          ),
+  InputDecoration _decoration(String hint, {required IconData icon}) =>
+      InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15,
+          color: C.muted,
         ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: 15,
-              top: 24,
-              width: 90,
-              height: 130,
-              child: Transform.rotate(
-                angle: 25 * math.pi / 180,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0x3878B43C),
-                    borderRadius: BorderRadius.circular(65),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 24),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Material(
-                        color: const Color(0x24FFFFFF),
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => Navigator.of(context).maybePop(),
-                          child: const SizedBox(
-                            width: 42,
-                            height: 42,
-                            child: Icon(
-                              LucideIcons.arrowLeft,
-                              size: 19,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      const Expanded(
-                        child: Text(
-                          'Personal info',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Avatar + camera badge
-                  SizedBox(
-                    width: 102,
-                    height: 102,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.center,
-                      children: [
-                        Container(
-                          width: 96,
-                          height: 96,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [Color(0xFF9CC42C), Color(0xFF247947)],
-                            ),
-                            border: Border.all(
-                              color: const Color(0xFF9CC42C),
-                              width: 3,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            initials(widget.state.name),
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 30,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Material(
-                            color: C.green,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => showToast(
-                                context,
-                                'Profile photos are taken from your verified selfie',
-                              ),
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white,
-                                    width: 2.5,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  LucideIcons.camera,
-                                  size: 15,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Photo must match your verified selfie',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 12,
-                      color: Color(0xFFDFEEE0),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        prefixIcon: Icon(icon, size: 18, color: C.muted),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
         ),
-      ),
-    );
-  }
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: C.line),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: C.line),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: C.accent),
+        ),
+      );
 
   static String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) return phone;
     return '+91 ••••• ${digits.substring(digits.length - 5)}';
-  }
-}
-
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 2),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: C.ink,
-        ),
-      ),
-    );
-  }
-}
-
-class _ReadOnlyField extends StatelessWidget {
-  const _ReadOnlyField({required this.value, required this.trailing});
-
-  final String value;
-  final Widget trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 55,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F6EE),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFCFD8CB)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
-                color: C.ink,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          trailing,
-        ],
-      ),
-    );
   }
 }

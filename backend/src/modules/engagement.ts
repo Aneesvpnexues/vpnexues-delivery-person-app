@@ -129,12 +129,54 @@ export default async function engagementRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  app.patch('/emergency-contacts/:id', async (req) => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const b = parse(z.object({
+      name: z.string().trim().max(60).regex(/^[\p{L}\p{M} .’'-]+$/u).regex(/\p{L}/u),
+      relationship: z.enum(['parent', 'spouse', 'sibling', 'friend', 'relative', 'other']),
+      phone: z.string().trim().transform((raw) => {
+        let value = raw.replace(/[\s\-()]/g, '')
+        if (value.startsWith('00')) value = '+' + value.slice(2)
+        if (/^[6-9]\d{9}$/.test(value)) value = '+91' + value
+        if (/^0[6-9]\d{9}$/.test(value)) value = '+91' + value.slice(1)
+        if (/^91[6-9]\d{9}$/.test(value)) value = '+' + value
+        return value
+      }).refine((value) => /^\+[1-9]\d{7,14}$/.test(value), 'Enter a valid phone number'),
+    }), req.body)
+    const row = await one(
+      'UPDATE emergency_contacts SET name = $1, relationship = $2, phone = $3 WHERE id = $4 AND partner_id = $5 RETURNING id, name, relationship, phone, is_primary',
+      [b.name, b.relationship, b.phone, id, partnerId(req)])
+    if (!row) throw notFound('Contact')
+    return row
+  })
+
   // ---------- About → Rate the partner app ----------
 
-  app.post('/app-rating', async (req, reply) => {
+  app.get('/app-rating', async (req) => {
+    const r = await one(
+      `SELECT id, partner_id, stars, comment, app_version, created_at
+       FROM app_ratings WHERE partner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [partnerId(req)],
+    )
+    return { rating: r ?? null }
+  })
+
+  app.post('/app-rating', async (req) => {
     const b = parse(z.object({ stars: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), appVersion: z.string().max(20).optional() }), req.body)
-    await query(`INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES ($1, $2, $3, $4)`, [partnerId(req), b.stars, b.comment ?? null, b.appVersion ?? null])
-    reply.status(201)
-    return { ok: true }
+    const pid = partnerId(req)
+    const existing = await one(`SELECT id FROM app_ratings WHERE partner_id = $1 ORDER BY created_at DESC LIMIT 1`, [pid])
+    const r = existing
+      ? await one(
+          `UPDATE app_ratings SET stars = $2, comment = $3, app_version = $4, created_at = now()
+           WHERE id = $1 RETURNING id, partner_id, stars, comment, app_version, created_at`,
+          [existing.id, b.stars, b.comment ?? null, b.appVersion ?? null],
+        )
+      : await one(
+          `INSERT INTO app_ratings (partner_id, stars, comment, app_version)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, partner_id, stars, comment, app_version, created_at`,
+          [pid, b.stars, b.comment ?? null, b.appVersion ?? null],
+        )
+    return { ok: true, rating: r }
   })
 }

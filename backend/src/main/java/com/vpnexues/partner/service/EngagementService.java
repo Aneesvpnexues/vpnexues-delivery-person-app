@@ -155,12 +155,54 @@ public class EngagementService {
         return Json.map("ok", true);
     }
 
+    public Map<String, Object> updateContact(String id, Dtos.ContactUpdateBody b) {
+        String name = b.name().trim();
+        if (name.length() > 60 || !name.matches("[\\p{L}\\p{M} .’'\\-]+") || !name.matches(".*\\p{L}.*")) {
+            throw ApiException.badRequest("INVALID_NAME", "Enter a valid contact name");
+        }
+        if (!RELATIONSHIPS.contains(b.relationship())) {
+            throw ApiException.badRequest("INVALID_RELATIONSHIP", "Choose a valid relationship");
+        }
+        String phone = b.phone().trim().replaceAll("[\\s\\-()]", "");
+        if (phone.startsWith("00")) phone = "+" + phone.substring(2);
+        if (phone.matches("[6-9]\\d{9}")) phone = "+91" + phone;
+        if (phone.matches("0[6-9]\\d{9}")) phone = "+91" + phone.substring(1);
+        if (phone.matches("91[6-9]\\d{9}")) phone = "+" + phone;
+        if (!phone.matches("\\+[1-9]\\d{7,14}")) {
+            throw ApiException.badRequest("INVALID_PHONE", "Enter a valid phone number with country code");
+        }
+        Map<String, Object> row = db.one(
+                "UPDATE emergency_contacts SET name = ?, relationship = ?, phone = ? WHERE id = ? AND partner_id = ? " +
+                        "RETURNING id, name, relationship, phone, is_primary, created_at",
+                name, b.relationship(), phone, uuid(id), current.partnerId());
+        if (row == null) throw ApiException.notFound("Contact");
+        return row;
+    }
+
     // ---------------- app rating ----------------
+
+    public Map<String, Object> myRating() {
+        Map<String, Object> row = db.one(
+                "SELECT id, partner_id, stars, comment, app_version, created_at FROM app_ratings " +
+                        "WHERE partner_id = ? ORDER BY created_at DESC LIMIT 1",
+                current.partnerId());
+        return Json.map("rating", row);
+    }
 
     public Map<String, Object> rate(Dtos.RatingBody b) {
         if (b.stars() < 1 || b.stars() > 5) throw ApiException.badRequest("INVALID_STARS", "Choose 1 to 5 stars");
-        Map<String, Object> row = db.one("INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES (?, ?, ?, ?) " +
-                "RETURNING id, stars, created_at", current.partnerId(), b.stars(), b.comment(), b.appVersion());
-        return Json.map("rating", row);
+        String pid = current.partnerId();
+        Map<String, Object> existing = db.one("SELECT id FROM app_ratings WHERE partner_id = ? ORDER BY created_at DESC LIMIT 1", pid);
+        Map<String, Object> row;
+        if (existing != null) {
+            row = db.one("UPDATE app_ratings SET stars = ?, comment = ?, app_version = ?, created_at = now() " +
+                    "WHERE id = ? RETURNING id, partner_id, stars, comment, app_version, created_at",
+                    b.stars(), b.comment(), b.appVersion(), existing.get("id"));
+        } else {
+            row = db.one("INSERT INTO app_ratings (partner_id, stars, comment, app_version) VALUES (?, ?, ?, ?) " +
+                    "RETURNING id, partner_id, stars, comment, app_version, created_at",
+                    pid, b.stars(), b.comment(), b.appVersion());
+        }
+        return Json.map("ok", true, "rating", row);
     }
 }

@@ -1,16 +1,18 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../core/api_client.dart';
-import '../core/validators.dart';
+import '../core/emergency_contact_validation.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'support_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SosScreen extends StatefulWidget {
   const SosScreen({super.key, required this.state});
@@ -21,31 +23,31 @@ class SosScreen extends StatefulWidget {
   State<SosScreen> createState() => _SosScreenState();
 }
 
-class _SosScreenState extends State<SosScreen>
-    with TickerProviderStateMixin {
-      // Idle SOS wave animation
-late AnimationController _idleWaveController;
+class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
+  // Idle SOS wave animation
+  late AnimationController _idleWaveController;
 
-// Pressed SOS wave animation
-late AnimationController _pressWaveController;
+  // Pressed SOS wave animation
+  late AnimationController _pressWaveController;
 
-// Hold progress (0 → 1 over 3 seconds). Drives the ring and the countdown,
-// so the screen is only rebuilt when the visible second changes instead of
-// 20 times a second like the old Timer.periodic loop did.
-late AnimationController _holdController;
+  // Hold progress (0 → 1 over 3 seconds). Drives the ring and the countdown,
+  // so the screen is only rebuilt when the visible second changes instead of
+  // 20 times a second like the old Timer.periodic loop did.
+  late AnimationController _holdController;
 
-// How far (logical px) the finger may travel before we call it a swipe and
-// give up, and how far it may drift along the scroll axis (which would start
-// scrolling the page under us).
-static const double _maxHoldTravel = 60;
-static const double _scrollSlop = 18;
+  // How far (logical px) the finger may travel before we call it a swipe and
+  // give up, and how far it may drift along the scroll axis (which would start
+  // scrolling the page under us).
+  static const double _maxHoldTravel = 60;
+  static const double _scrollSlop = 18;
 
-int? _holdPointer;
-Offset? _holdOrigin;
-bool _holding = false;
-int _remaining = 0;
-bool _sending = false;
-bool _sent = false;
+  int? _holdPointer;
+  Offset? _holdOrigin;
+  bool _holding = false;
+  int _remaining = 0;
+  bool _sending = false;
+  bool _raiseBusy = false;
+  bool _sent = false;
   static const _incidents = [
     ('Road accident', 'road_accident'),
     ('Vehicle breakdown', 'vehicle_breakdown'),
@@ -63,7 +65,7 @@ bool _sent = false;
   ];
 
   String _incident = 'road_accident';
-  List<Map<String, dynamic>> _contacts = [];
+  List _contacts = [];
   bool _loading = true;
   bool _add = false;
   final _name = TextEditingController();
@@ -72,38 +74,38 @@ bool _sent = false;
   bool _saving = false;
 
   @override
-void initState() {
-  super.initState();
+  void initState() {
+    super.initState();
 
-  _idleWaveController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  )..repeat();
+    _idleWaveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
 
-  _pressWaveController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
+    _pressWaveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
 
-  _holdController = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 3),
-  )..addListener(_onHoldTick);
+    _holdController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..addListener(_onHoldTick);
 
-  _loadContacts();
-}
+    _loadContacts();
+  }
 
   @override
-void dispose() {
-  _holdController.dispose();
-  _idleWaveController.dispose();
-  _pressWaveController.dispose();
+  void dispose() {
+    _holdController.dispose();
+    _idleWaveController.dispose();
+    _pressWaveController.dispose();
 
-  _name.dispose();
-  _phone.dispose();
+    _name.dispose();
+    _phone.dispose();
 
-  super.dispose();
-}
+    super.dispose();
+  }
 
   Future<void> _loadContacts() async {
     try {
@@ -114,7 +116,6 @@ void dispose() {
         _loading = false;
       });
     } catch (_) {
-      // Offline/local dev flow: keep any contacts already added locally.
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -163,261 +164,345 @@ void dispose() {
   }
 
   void _holdStart(PointerDownEvent e) {
-  if (_sending || _sent) return;
+    if (_sending || _sent) return;
 
-  _holdPointer = e.pointer;
-  _holdOrigin = e.position;
+    _holdPointer = e.pointer;
+    _holdOrigin = e.position;
 
-  // Immediate feedback so the button never feels dead, plus a tick for the
-  // "Sending in 3…" the label is about to show.
-  HapticFeedback.lightImpact();
+    // Immediate feedback so the button never feels dead, plus a tick for the
+    // "Sending in 3…" the label is about to show.
+    HapticFeedback.lightImpact();
 
-  setState(() {
-    _holding = true;
-    _remaining = 3;
-  });
+    setState(() {
+      _holding = true;
+      _remaining = 3;
+    });
 
-  _idleWaveController.stop();
-  _pressWaveController.repeat();
+    _idleWaveController.stop();
+    _pressWaveController.repeat();
 
-  _holdController.forward(from: 0);
-}
-
-// Fires on every animation frame while holding. The ring is painted straight
-// from the controller, so the only setState here is the countdown label —
-// which is also what drives the tick haptics (3 → 2 → 1).
-void _onHoldTick() {
-  if (!_holding) return;
-
-  if (_holdController.value >= 1) {
-    _holdComplete();
-    return;
+    _holdController.forward(from: 0);
   }
 
-  final remaining = (3 - _holdController.value * 3).ceil();
-  if (remaining != _remaining) {
-    setState(() => _remaining = remaining);
-    HapticFeedback.mediumImpact();
-  }
-}
+  // Fires on every animation frame while holding. The ring is painted straight
+  // from the controller, so the only setState here is the countdown label —
+  // which is also what drives the tick haptics (3 → 2 → 1).
+  void _onHoldTick() {
+    if (!_holding) return;
 
-void _holdComplete() {
-  if (!_holding) return;
-
-  _holding = false;
-  _holdPointer = null;
-  _holdOrigin = null;
-  _pressWaveController.stop();
-
-  setState(() {
-    _remaining = 0;
-    _sending = true;
-  });
-
-  // Stronger vibration pattern when SOS is triggered
-  _sendHapticPattern();
-
-  _raise('sos');
-}
-
-void _resetHold() {
-  if (!_holding) return;
-
-  _holding = false;
-  _holdPointer = null;
-  _holdOrigin = null;
-
-  _holdController.stop();
-  _holdController.reset();
-
-  if (mounted) {
-    setState(() => _remaining = 0);
-
-    _pressWaveController.stop();
-    _pressWaveController.reset();
-
-    _idleWaveController.repeat();
-  }
-}
-
-// Arms the button again after an alert was sent. Without this, `_sent` stayed
-// true forever and the button silently refused every later press.
-void _rearm() {
-  HapticFeedback.selectionClick();
-
-  setState(() {
-    _sent = false;
-    _sending = false;
-    _holding = false;
-    _remaining = 0;
-  });
-
-  _holdController.reset();
-  _pressWaveController.stop();
-  _pressWaveController.reset();
-  _idleWaveController.repeat();
-}
-
-// SOS sent vibration pattern
-Future<void> _sendHapticPattern() async {
-  await HapticFeedback.heavyImpact();
-
-  await Future.delayed(const Duration(milliseconds: 120));
-  await HapticFeedback.heavyImpact();
-
-  await Future.delayed(const Duration(milliseconds: 120));
-  await HapticFeedback.vibrate();
-}
-
-  Future<void> _raise(String kind, [String? details]) async {
-  try {
-    await widget.state.api.post(
-      '/v1/sos',
-      body: {
-        'kind': kind,
-        if (details != null) 'details': details,
-      },
-    );
-
-    if (!mounted) return;
-
-    if (kind == 'sos') {
-      setState(() {
-        _sending = false;
-        _sent = true;
-      });
-
-      _pressWaveController.stop();
-
-      // Confirmation that the alert actually reached the safety team.
-      HapticFeedback.successNotification();
+    if (_holdController.value >= 1) {
+      _holdComplete();
+      return;
     }
 
-    showToast(
-      context,
-      kind == 'sos'
-          ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
-          : 'Incident reported. The safety team will contact you.',
-    );
+    final remaining = (3 - _holdController.value * 3).ceil();
+    if (remaining != _remaining) {
+      setState(() => _remaining = remaining);
+      HapticFeedback.mediumImpact();
+    }
+  }
 
-  } catch (e) {
+  void _holdComplete() {
+    if (!_holding) return;
+
+    _holding = false;
+    _holdPointer = null;
+    _holdOrigin = null;
+    _pressWaveController.stop();
+
+    setState(() {
+      _remaining = 0;
+      _sending = true;
+    });
+
+    // Stronger vibration pattern when SOS is triggered
+    _sendHapticPattern();
+
+    _raise('sos');
+  }
+
+  void _resetHold() {
+    if (!_holding) return;
+
+    _holding = false;
+    _holdPointer = null;
+    _holdOrigin = null;
+
+    _holdController.stop();
+    _holdController.reset();
+
     if (mounted) {
-      setState(() {
-        _sending = false;
-        _sent = false;
-        _holding = false;
-        _remaining = 0;
-      });
+      setState(() => _remaining = 0);
 
-      _holdController.reset();
       _pressWaveController.stop();
       _pressWaveController.reset();
-      _idleWaveController.repeat();
 
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : 'Could not send the alert',
-      );
+      _idleWaveController.repeat();
     }
   }
-}
 
-  // Shizan's add-contact entry point is kept for the fixed-canvas helper;
-  // the visible screen uses HEAD's themed Modal below.
-  Future<void> _openAddContact() async {
-    if (_saving || _contacts.length >= 3) return;
+  // Arms the button again after an alert was sent. Without this, `_sent` stayed
+  // true forever and the button silently refused every later press.
+  void _rearm() {
     HapticFeedback.selectionClick();
-    if (mounted) setState(() => _add = true);
+
+    setState(() {
+      _sent = false;
+      _sending = false;
+      _holding = false;
+      _remaining = 0;
+    });
+
+    _holdController.reset();
+    _pressWaveController.stop();
+    _pressWaveController.reset();
+    _idleWaveController.repeat();
+  }
+
+  Future<void> _confirmAccessibleSos() async {
+    if (_sending || _sent) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send an SOS alert?'),
+        content: const Text('This will notify the safety team.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Send SOS'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _sending || _sent) return;
+    setState(() => _sending = true);
+    await _raise('sos');
+  }
+
+  // SOS sent vibration pattern
+  Future<void> _sendHapticPattern() async {
+    await HapticFeedback.heavyImpact();
+
+    await Future.delayed(const Duration(milliseconds: 120));
+    await HapticFeedback.heavyImpact();
+
+    await Future.delayed(const Duration(milliseconds: 120));
+    await HapticFeedback.vibrate();
+  }
+
+  Future<void> _raise(String kind, [String? details]) async {
+    if (_raiseBusy) return;
+    _raiseBusy = true;
+    try {
+      await widget.state.api.post(
+        '/v1/sos',
+        body: {
+          'kind': kind,
+          // Central backend reads `type`/`note`; partner backend reads
+          // `kind`/`details`. Send both for cross-backend compatibility.
+          'type': kind,
+          ...?(details == null ? null : {'details': details, 'note': details}),
+        },
+      );
+
+      if (!mounted) return;
+
+      if (kind == 'sos') {
+        setState(() {
+          _sending = false;
+          _sent = true;
+        });
+
+        _pressWaveController.stop();
+
+        // Confirmation that the alert actually reached the safety team.
+        HapticFeedback.successNotification();
+      }
+
+      final isLiveShare = kind == 'other' &&
+          (details ?? '').toLowerCase().contains('shared live location');
+      showToast(
+        context,
+        kind == 'sos'
+            ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
+            : isLiveShare
+                ? 'Your live location has been shared with the safety team.'
+                : 'Incident reported. The safety team will contact you.',
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _sent = false;
+          _holding = false;
+          _remaining = 0;
+        });
+
+        _holdController.reset();
+        _pressWaveController.stop();
+        _pressWaveController.reset();
+        _idleWaveController.repeat();
+
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not send the alert',
+        );
+      }
+    } finally {
+      _raiseBusy = false;
+    }
+  }
+
+  Future<void> _raiseLocationShare() async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Location sharing is disabled in the local demo.');
+      return;
+    }
+    if (_raiseBusy) return;
+    _raiseBusy = true;
+    try {
+      if (_contacts.isEmpty) {
+        showToast(context, 'Add an emergency contact first.');
+        return;
+      }
+      final contact = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Share current location with'),
+          children: [
+            for (final c in _contacts.whereType<Map>())
+              SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(ctx, Map<String, dynamic>.from(c)),
+                child: Text(asString(c['name'])),
+              ),
+          ],
+        ),
+      );
+      if (contact == null || !mounted) return;
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (mounted) {
+          showToast(
+            context,
+            'Turn on location services to share your location.',
+          );
+        }
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) showToast(context, 'Location permission is required.');
+        return;
+      }
+      final position = await Geolocator.getCurrentPosition();
+      final phone = asString(contact['phone'])
+          .replaceAll(RegExp(r'[^+0-9]'), '');
+      if (phone.isEmpty || !mounted) return;
+      final link =
+          'https://maps.google.com/?q=${position.latitude},${position.longitude}';
+      final sms = Uri(
+        scheme: 'sms',
+        path: phone,
+        query: 'body=${Uri.encodeComponent('My current location: $link')}',
+      );
+      if (!await launchUrl(sms, mode: LaunchMode.externalApplication)) {
+        throw StateError('SMS unavailable');
+      }
+      if (mounted) {
+        showToast(context, 'Location ready to share in your messaging app.');
+      }
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          'Could not prepare location sharing. Please try again.',
+        );
+      }
+    } finally {
+      _raiseBusy = false;
+    }
   }
 
   Future<void> _saveContact() async {
+    if (_saving) return;
     FocusScope.of(context).unfocus();
     final name = _name.text.trim();
-    final phone = _phone.text.trim();
-    final bad = Validators.name(name, what: "Enter the contact's name") ??
-        Validators.mobile(phone);
-    if (bad != null) {
-      showToast(context, bad);
+    final phone = EmergencyContactValidation.normalizePhone(_phone.text);
+    if (name.isEmpty ||
+        phone == null ||
+        !_relationships.contains(_relationship)) {
+      showToast(
+        context,
+        name.isEmpty
+            ? 'Enter a name and a valid phone number'
+            : 'Enter a valid phone number (e.g. 0712345678 or +94712345678)',
+      );
       return;
     }
     setState(() => _saving = true);
-
-    var savedToServer = false;
-    String? saveError;
     try {
-      await widget.state.api.post('/v1/emergency-contacts', body: {
-        'name': name,
-        'relationship': _relationship,
-        'phone': Validators.normalizeMobile(phone),
-      });
-      savedToServer = true;
-    } catch (e) {
-      if (widget.state.api.isLocalSession) {
-        // Offline/local dev flow: keep the contact in app state only.
-      } else {
-        saveError = e is ApiException ? e.message : 'Could not save emergency contact';
-      }
-    }
-    if (!mounted) return;
-
-    if (saveError != null) {
-      setState(() => _saving = false);
-      showToast(context, saveError);
-      return;
-    }
-
-    if (savedToServer) {
-      await _loadContacts();
+      await widget.state.api.post(
+        '/v1/emergency-contacts',
+        body: {
+          'name': name,
+          'relationship': _relationship,
+          'phone': phone,
+        },
+      );
       if (!mounted) return;
-    } else {
-      setState(() {
-        _contacts = [
-          ..._contacts,
-          {
-            'id': 'local-emergency-contact-${DateTime.now().microsecondsSinceEpoch}',
-            'name': name,
-            'relationship': _relationship,
-            'phone': phone,
-            'isPrimary': false,
-          },
-        ];
-      });
-    }
-    showToast(context, 'Emergency contact added');
-    if (mounted) {
+      showToast(context, 'Emergency contact saved');
       setState(() {
         _add = false;
         _name.clear();
         _phone.clear();
-        _saving = false;
       });
+      await _loadContacts();
+    } catch (e) {
+      if (mounted) {
+        // Never surface raw SQL/database internals to the user.
+        if (e is ApiException && (e.status == 0 || e.status >= 500)) {
+          showToast(context, 'Could not save the contact. Please try again.');
+        } else {
+          showToast(
+            context,
+            e is ApiException ? e.message : 'Could not save the contact',
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _removeContact(Map<String, dynamic> c) async {
-    // Local/offline path: remove immediately from the in-memory list.
-    if (mounted) {
-      setState(() => _contacts.removeWhere((item) => item['id'] == c['id']));
-    }
     try {
-      await widget.state.api
-          .delete('/v1/emergency-contacts/${asString(c['id'])}');
+      await widget.state.api.delete(
+        '/v1/emergency-contacts/${asString(c['id'])}',
+      );
       await _loadContacts();
     } catch (e) {
       if (mounted) {
         showToast(
           context,
-          e is ApiException ? e.message : 'Emergency contact removed',
+          e is ApiException ? e.message : 'Could not remove the contact',
         );
       }
-      return;
     }
-    if (mounted) showToast(context, 'Emergency contact removed');
   }
 
   Future<void> _dial(String phone) async {
+    if (widget.state.api.isLocalSession) {
+      showToast(context, 'Calling is disabled in the local demo.');
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     try {
       await launchUrl(uri);
@@ -437,6 +522,7 @@ Future<void> _sendHapticPattern() async {
     return Scaffold(
       backgroundColor: C.bg,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           SingleChildScrollView(
             physics: const ClampingScrollPhysics(),
@@ -463,64 +549,63 @@ Future<void> _sendHapticPattern() async {
                             alignment: Alignment.center,
                             children: [
                               // First animated wave
-AnimatedBuilder(
-  animation: _idleWaveController,
-  builder: (context, child) {
-    final value = _idleWaveController.value;
+                              AnimatedBuilder(
+                                animation: _idleWaveController,
+                                builder: (context, child) {
+                                  final value = _idleWaveController.value;
 
-    return Opacity(
-      opacity: (1 - value) * 0.45,
-      child: Transform.scale(
-        scale: 0.85 + value * 0.35,
-        child: Container(
-          width: 180,
-          height: 180,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: const Color(0xFFE5484D),
-              width: 2,
-            ),
-          ),
-        ),
-      ),
-    );
-  },
-),
+                                  return Opacity(
+                                    opacity: (1 - value) * 0.45,
+                                    child: Transform.scale(
+                                      scale: 0.85 + value * 0.35,
+                                      child: Container(
+                                        width: 180,
+                                        height: 180,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: const Color(0xFFE5484D),
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
 
-// Second animated wave
-AnimatedBuilder(
-  animation: _idleWaveController,
-  builder: (context, child) {
-    final value =
-        (_idleWaveController.value + 0.5) % 1.0;
+                              // Second animated wave
+                              AnimatedBuilder(
+                                animation: _idleWaveController,
+                                builder: (context, child) {
+                                  final value =
+                                      (_idleWaveController.value + 0.5) % 1.0;
 
-    return Opacity(
-      opacity: (1 - value) * 0.35,
-      child: Transform.scale(
-        scale: 0.85 + value * 0.35,
-        child: Container(
-          width: 180,
-          height: 180,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: const Color(0xFFE5484D),
-              width: 2,
-            ),
-          ),
-        ),
-      ),
-    );
-  },
-),
+                                  return Opacity(
+                                    opacity: (1 - value) * 0.35,
+                                    child: Transform.scale(
+                                      scale: 0.85 + value * 0.35,
+                                      child: Container(
+                                        width: 180,
+                                        height: 180,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: const Color(0xFFE5484D),
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                               // Hold progress ring — driven straight off the
                               // animation controller so it stays smooth
                               // without rebuilding this whole screen.
                               AnimatedBuilder(
                                 animation: _holdController,
-                                builder: (context, child) =>
-                                    Transform.scale(
+                                builder: (context, child) => Transform.scale(
                                   scale: 1 + _holdController.value * 0.12,
                                   child: child,
                                 ),
@@ -542,81 +627,92 @@ AnimatedBuilder(
                                 ),
                               ),
                               Listener(
-  behavior: HitTestBehavior.opaque,
-  onPointerDown: _onPointerDown,
-  onPointerMove: _onPointerMove,
-  onPointerUp: _onPointerUp,
-  onPointerCancel: _onPointerCancel,
-  child: Semantics(
-    button: true,
-    label: 'Hold for three seconds to send an SOS',
-    child: AnimatedBuilder(
-    animation: _pressWaveController,
-    builder: (context, child) {
-      final wave = _pressWaveController.value;
+                                behavior: HitTestBehavior.opaque,
+                                onPointerDown: _onPointerDown,
+                                onPointerMove: _onPointerMove,
+                                onPointerUp: _onPointerUp,
+                                onPointerCancel: _onPointerCancel,
+                                child: Semantics(
+                                  button: true,
+                                  label: _sent
+                                      ? 'SOS sent'
+                                      : _sending
+                                      ? 'Sending SOS alert'
+                                      : 'Send SOS. Activate to confirm, or hold for three seconds.',
+                                  liveRegion: true,
+                                  onTap: _sending || _sent
+                                      ? null
+                                      : _confirmAccessibleSos,
+                                  child: AnimatedBuilder(
+                                    animation: _pressWaveController,
+                                    builder: (context, child) {
+                                      final wave = _pressWaveController.value;
 
-      return Transform.scale(
-        scale: _sending || _sent
-            ? 1.0
-            : 1.0 + wave * 0.06,
-        child: child,
-      );
-    },
-    child: Container(
-                                  width: 134,
-                                  height: 134,
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        Color(0xFFE7393C),
-                                        Color(0xFFB1171A),
-                                      ],
+                                      return Transform.scale(
+                                        scale: _sending || _sent
+                                            ? 1.0
+                                            : 1.0 + wave * 0.06,
+                                        child: child,
+                                      );
+                                    },
+                                    child: Container(
+                                      width: 134,
+                                      height: 134,
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xFFE7393C),
+                                            Color(0xFFB1171A),
+                                          ],
+                                        ),
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Color(0x59BE1E1E),
+                                            offset: Offset(0, 14),
+                                            blurRadius: 28,
+                                          ),
+                                        ],
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Text(
+                                            'SOS',
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 30,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          Semantics(
+                                            liveRegion: true,
+                                            child: Text(
+                                              _sent
+                                                  ? 'SOS SENT!'
+                                                  : _sending
+                                                  ? 'Sending alert...'
+                                                  : _holding
+                                                  ? 'Sending in $_remaining…'
+                                                  : 'Hold 3 seconds',
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Color(0x59BE1E1E),
-                                        offset: Offset(0, 14),
-                                        blurRadius: 28,
-                                      ),
-                                    ],
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text(
-                                        'SOS',
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 30,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                      Text(
-  _sent
-      ? 'SOS SENT!'
-      : _sending
-          ? 'Sending alert...'
-          : _holding
-              ? 'Sending in $_remaining…'
-              : 'Hold 3 seconds',
-                                        style: const TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
                                   ),
                                 ),
-  ),
                               ),
-  ),
                             ],
                           ),
                         ),
@@ -695,10 +791,7 @@ AnimatedBuilder(
                               icon: LucideIcons.navigation,
                               color: const Color(0xFF145B73),
                               label: 'Share live\nlocation',
-                              onTap: () => _raise(
-                                'other',
-                                'Shared live location from SOS screen',
-                              ),
+                              onTap: () => _raiseLocationShare(),
                             ),
                           ),
                         ],
@@ -838,6 +931,9 @@ AnimatedBuilder(
                                 const Expanded(
                                   child: Text(
                                     'EMERGENCY CONTACTS',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontFamily: 'Inter',
                                       fontSize: 11,
@@ -884,43 +980,45 @@ AnimatedBuilder(
                                 ),
                               )
                             else if (_contacts.isEmpty)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              Row(
                                 children: [
-                                  const Text(
-                                    'Add someone we should call if you’re in an accident.',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 12.5,
-                                      height: 1.35,
-                                      color: C.muted,
+                                  const Expanded(
+                                    child: Text(
+                                      'Add someone we should call if you’re in an accident.',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                        color: C.muted,
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    height: 48,
-                                    child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        HapticFeedback.selectionClick();
-                                        setState(() => _add = true);
-                                      },
-                                      icon: const Icon(LucideIcons.plus, size: 16),
-                                      label: const Text(
-                                        'ADD CONTACT',
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.5,
-                                        ),
+                                  const SizedBox(width: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _add = true);
+                                    },
+                                    icon: const Icon(
+                                      LucideIcons.plus,
+                                      size: 15,
+                                    ),
+                                    label: const Text(
+                                      'ADD',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
                                       ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: C.green,
-                                        side: const BorderSide(color: C.green, width: 1.3),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(16),
-                                        ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: C.green,
+                                      minimumSize: const Size(0, 44),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      side: const BorderSide(color: C.green),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
                                       ),
                                     ),
                                   ),
@@ -929,7 +1027,11 @@ AnimatedBuilder(
                             else
                               Column(
                                 children: [
-                                  for (var i = 0; i < _contacts.length; i++) ...[
+                                  for (
+                                    var i = 0;
+                                    i < _contacts.length;
+                                    i++
+                                  ) ...[
                                     if (i > 0)
                                       const Divider(
                                         height: 16,
@@ -971,8 +1073,6 @@ AnimatedBuilder(
                                             children: [
                                               Text(
                                                 '${asString(_contacts[i]['name'])} · ${asString(_contacts[i]['relationship'])}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                   fontFamily: 'Inter',
                                                   fontSize: 13.5,
@@ -1075,11 +1175,13 @@ AnimatedBuilder(
                             },
                             child: Container(
                               height: 36,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
                               decoration: BoxDecoration(
-                                color:
-                                    _relationship == r ? C.green : Colors.white,
+                                color: _relationship == r
+                                    ? C.green
+                                    : Colors.white,
                                 borderRadius: BorderRadius.circular(18),
                                 border: _relationship == r
                                     ? null
@@ -1109,7 +1211,7 @@ AnimatedBuilder(
                     _SosModalField(
                       label: 'Mobile number',
                       controller: _phone,
-                      placeholder: '10-digit number',
+                      placeholder: 'e.g. 0712345678 or +94712345678',
                       keyboard: TextInputType.phone,
                     ),
                     const SizedBox(height: 18),
@@ -1124,7 +1226,9 @@ AnimatedBuilder(
                               },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: C.green,
-                          disabledBackgroundColor: C.green.withOpacity(0.6),
+                          disabledBackgroundColor: C.green.withValues(
+                            alpha: 0.6,
+                          ),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
@@ -1227,419 +1331,6 @@ AnimatedBuilder(
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  // ignore: unused_element
-  Widget _buildFixedCanvasDesign(BuildContext context) {
-    final contacts = _contacts.take(2).toList();
-
-    return DesignCanvas(
-      child: Stack(
-        children: [
-          const Positioned(
-            left: 0,
-            top: 0,
-            width: 412,
-            height: 420,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFFDE6E4), Color(0x99FDE6E4), Color(0x00FDE6E4)],
-                  stops: [0, 0.45, 1],
-                ),
-              ),
-            ),
-          ),
-          BackBar(
-            title: 'Safety & SOS',
-            right: Pill(x: 281, y: 52, w: 111, label: 'Cover active', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
-          ),
-          Positioned(
-            left: 111,
-            top: 112,
-            width: 190,
-            height: 190,
-            child: Transform.scale(
-              scale: 1 + _holdController.value * 0.12,
-              child: const DecoratedBox(
-                decoration: BoxDecoration(shape: BoxShape.circle, color: Color(0x17E5484D)),
-              ),
-            ),
-          ),
-          DBox(x: 126, y: 127, w: 160, h: 160, r: 80, bg: const Color(0x26E5484D)),
-          Positioned(
-            left: 144,
-            top: 140,
-            width: 133,
-            height: 133,
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: _onPointerDown,
-              onPointerMove: _onPointerMove,
-              onPointerUp: _onPointerUp,
-              onPointerCancel: _onPointerCancel,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFFE7393C), Color(0xFFB1171A)],
-                  ),
-                  shape: BoxShape.circle,
-                  boxShadow: const [BoxShadow(color: Color(0x59BE1E1E), offset: Offset(0, 16), blurRadius: 30)],
-                ),
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('SOS',
-                        style: TextStyle(fontFamily: 'Inter', fontSize: 30, fontWeight: FontWeight.w700, color: Colors.white, height: 38 / 30)),
-                    Text(
-                      _holdController.value > 0
-                          ? 'Sending in ${(3 - _holdController.value * 3).ceil()}…'
-                          : 'Hold 3 seconds',
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white, height: 17 / 10.5),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const DTxt(
-            'Holding sends your location to the VPNEXUES safety team. For immediate danger, also call 112.',
-            x: 62,
-            y: 321,
-            w: 288,
-            s: 13.5,
-            lh: 20.5,
-            c: Color(0xFF7A1F1F),
-            align: TextAlign.center,
-          ),
-
-          for (var i = 0; i < 3; i++)
-            Positioned(
-              left: 20 + i * 127.5,
-              top: 401,
-              width: 117,
-              height: 95,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  switch (i) {
-                    case 0:
-                      _dial('112');
-                    case 1:
-                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupportScreen(state: widget.state)));
-                    case 2:
-                      _raise('other', 'Shared live location from SOS screen');
-                  }
-                },
-                child: Container(
-                  padding: const EdgeInsets.only(top: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: const Color(0xFFF3D6D2)),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: Center(
-                          child: Icon(
-                            [LucideIcons.phone, LucideIcons.shield, LucideIcons.navigation][i],
-                            size: 19,
-                            color: [const Color(0xFFC92526), C.green, const Color(0xFF145B73)][i],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        ['Call 112', 'Safety team', 'Share live\nlocation'][i],
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: C.ink, height: 15 / 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-          DBox(x: 20, y: 510, w: 372, h: 209, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('Report an incident', x: 36, y: 525, s: 15, wt: FontWeight.w700, lh: 21),
-          const DTxt('Not an emergency? Tell us what happened.', x: 36, y: 548, s: 12, lh: 16.8, c: C.muted),
-          Positioned(
-            left: 36,
-            top: 571,
-            width: 345,
-            child: Wrap(
-              spacing: 7,
-              runSpacing: 10,
-              children: [
-                for (final item in _incidents)
-                  GestureDetector(
-                    onTap: () => setState(() => _incident = item.$2),
-                    child: IntrinsicWidth(
-                      child: Container(
-                        height: 34,
-                        padding: const EdgeInsets.symmetric(horizontal: 13),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _incident == item.$2 ? C.green : Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: _incident == item.$2 ? null : Border.all(color: C.line),
-                        ),
-                        child: Text(
-                          item.$1,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: _incident == item.$2 ? Colors.white : C.ink,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Btn(
-            x: 37,
-            y: 659,
-            w: 338,
-            h: 55,
-            kind: BtnKind.outline,
-            label: 'SEND REPORT',
-            onTap: () => _raise(_incident, _incidents.firstWhere((e) => e.$2 == _incident).$1),
-          ),
-
-          // Keep the complete card inside the visible mobile canvas.
-          // DesignCanvas reserves the last 30 design pixels as bottom slack,
-          // so the usable content area ends at Y=885 (not Y=915).
-          // The incident button ends at Y=714; this card starts at Y=724.
-          Positioned(
-            left: 20,
-            top: 724,
-            width: 372,
-            height: 150,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: C.line),
-                boxShadow: sh(8, 20, .04),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'EMERGENCY CONTACTS',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.2,
-                            color: C.accent,
-                          ),
-                        ),
-                      ),
-                      if (_contacts.length < 2)
-                        Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: () => _openAddContact(),
-                            borderRadius: BorderRadius.circular(10),
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    LucideIcons.plus,
-                                    size: 15,
-                                    color: C.green,
-                                  ),
-                                  SizedBox(width: 3),
-                                  Text(
-                                    'Add',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: C.green,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: contacts.isEmpty
-                        ? const SizedBox.expand(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: EdgeInsets.only(right: 12),
-                                child: Text(
-                                  'Add someone we should call if you’re in an accident.',
-                                  maxLines: 2,
-                                  textAlign: TextAlign.left,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 12,
-                                    height: 1.35,
-                                    color: C.muted,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                            : Column(
-                                children: [
-                                  for (var i = 0; i < contacts.length; i++) ...[
-                                    if (i > 0)
-                                      const Divider(
-                                        height: 1,
-                                        thickness: 1,
-                                        color: C.tint5,
-                                      ),
-                                    SizedBox(
-                                      height: 43,
-                                      child: Row(
-                                        children: [
-                                                Container(
-                                                  width: 32,
-                                                  height: 32,
-                                                  alignment: Alignment.center,
-                                                  decoration: BoxDecoration(
-                                                    color: i.isOdd
-                                                        ? C.yellow
-                                                        : C.green,
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                  child: Text(
-                                                    initials(
-                                                      asString(
-                                                        contacts[i]['name'],
-                                                        'C',
-                                                      ),
-                                                    ),
-                                                    style: TextStyle(
-                                                      fontFamily: 'Inter',
-                                                      fontSize: 12,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: i.isOdd
-                                                          ? C.ink
-                                                          : Colors.white,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment
-                                                            .center,
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        '${asString(contacts[i]['name'])} · ${asString(contacts[i]['relationship'])}',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          fontFamily: 'Inter',
-                                                          fontSize: 13,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                          color: C.ink,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        _mask(
-                                                          asString(
-                                                            contacts[i]['phone'],
-                                                          ),
-                                                        ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          fontFamily: 'Inter',
-                                                          fontSize: 11,
-                                                          color: C.muted,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                if (asBool(
-                                                  contacts[i]['isPrimary'],
-                                                ))
-                                                  Pill(
-                                                    label: 'Primary',
-                                                    bg: pillOk.bg,
-                                                    fg: pillOk.fg,
-                                                    dot: pillOk.fg,
-                                                  )
-                                                else
-                                                  IconButton(
-                                                    tooltip: 'Remove contact',
-                                                    onPressed: () =>
-                                                        _removeContact(
-                                                      contacts[i],
-                                                    ),
-                                                    icon: const Icon(
-                                                      LucideIcons.trash2,
-                                                      size: 16,
-                                                      color: C.muted,
-                                                    ),
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                      minWidth: 32,
-                                                      minHeight: 32,
-                                                    ),
-                                                    padding: EdgeInsets.zero,
-                                                  ),
-                                              ],
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-
-        ],
       ),
     );
   }
@@ -1751,7 +1442,7 @@ class _SosModalField extends StatelessWidget {
             decoration: InputDecoration(
               border: InputBorder.none,
               isDense: true,
-              hintText: placeholder,
+              hintText: tr(context, placeholder),
               hintStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 14.5,
@@ -1764,5 +1455,4 @@ class _SosModalField extends StatelessWidget {
       ],
     );
   }
-
 }

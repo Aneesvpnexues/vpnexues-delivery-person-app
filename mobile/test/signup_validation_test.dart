@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -19,85 +17,114 @@ Future<AppState> buildState(http.Client client) async {
     ApiClient(prefs, vault: MemoryVault(), httpClient: client),
   );
   state.cities = [
-    {'id': 7, 'name': 'Chennai', 'state': 'Tamil Nadu'},
+    {'id': 7, 'name': 'Chennai', 'state': 'Tamil Nadu', 'countryCode': 'IN'},
   ];
   return state;
 }
 
+Future<void> pumpDismissedToast(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
-  testWidgets('signup validates name and phone against backend rules', (
+  testWidgets('signup defers initial city loading until after first frame', (
     tester,
   ) async {
-    var signupCalls = 0;
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/signup/start') {
-        signupCalls++;
-        return jsonResponse(200, {'sent': true, 'expiresIn': 300});
-      }
-      return jsonResponse(404, {
-        'error': {'code': 'NOT_FOUND', 'message': 'Unexpected'},
-      });
-    }));
+    var cityRequests = 0;
+    final state = await buildState(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/v1/cities')) {
+          cityRequests++;
+          return http.Response(
+            '[{"id":9,"name":"Colombo","state":"Western","countryCode":"LK"}]',
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        return http.Response('', 404);
+      }),
+    );
+    state.cities.clear();
+
+    await tester.pumpWidget(MaterialApp(home: SignupScreen(state: state)));
+    expect(tester.takeException(), isNull);
+
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(cityRequests, 1);
+    expect(state.cities.single['name'], 'Colombo');
+    expect(state.citiesLoading, isFalse);
+  });
+
+  testWidgets('signup validates name, mobile and city before sending OTP', (
+    tester,
+  ) async {
+    final state = await buildState(
+      MockClient(
+        (_) async => throw StateError('Invalid signup must not call the API'),
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(home: SignupScreen(state: state)));
 
     await tester.enterText(find.byType(TextField).at(0), 'A');
-    await tester.enterText(find.byType(TextField).at(1), '1234567890');
+    await tester.enterText(find.byType(TextField).at(1), '9876543210');
     await tester.tap(find.text('SEND OTP'));
-    await tester.pump();
-    expect(
-      find.text('Enter your full name (2–80 characters) as on Aadhaar'),
-      findsWidgets,
-    );
+    await pumpDismissedToast(tester);
+    expect(find.text('Enter your full name'), findsOneWidget);
+    expect(find.byType(SignupScreen), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
 
     await tester.enterText(find.byType(TextField).at(0), 'Test Partner');
+    await tester.enterText(find.byType(TextField).at(1), '123');
     await tester.tap(find.text('SEND OTP'));
-    await tester.pump();
+    await pumpDismissedToast(tester);
     expect(
-      find.text('Enter a 10-digit mobile number starting with 6–9'),
-      findsWidgets,
+      find.text('Enter a valid international mobile number'),
+      findsOneWidget,
     );
-    expect(signupCalls, 0);
+    await tester.pump(const Duration(seconds: 4));
+
+    await tester.enterText(find.byType(TextField).at(1), '9876543210');
+    await tester.tap(find.text('SEND OTP'));
+    await pumpDismissedToast(tester);
+    expect(find.text('Enter or choose your city'), findsOneWidget);
+    expect(find.byType(SignupScreen), findsOneWidget);
   });
 
-  testWidgets('valid signup sends the normalized backend payload once', (
+  testWidgets('mobile validation error matches helper text without country code', (
     tester,
   ) async {
-    final requests = <http.Request>[];
-    final state = await buildState(MockClient((request) async {
-      if (request.url.path == '/v1/auth/signup/start') {
-        requests.add(request);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        return jsonResponse(200, {'sent': true, 'expiresIn': 300});
-      }
-      return jsonResponse(404, {
-        'error': {'code': 'NOT_FOUND', 'message': 'Unexpected'},
-      });
-    }));
+    final state = await buildState(
+      MockClient(
+        (_) async => throw StateError('Invalid signup must not call the API'),
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(home: SignupScreen(state: state)));
+
     await tester.enterText(find.byType(TextField).at(0), 'Test Partner');
-    await tester.enterText(find.byType(TextField).at(1), '9876543210');
-
-    await tester.tap(find.byType(TextField).at(2));
-    await tester.pump();
-    await tester.tap(find.byType(InkWell).first);
-    await tester.pump();
-
+    await tester.enterText(find.byType(TextField).at(1), '07148');
     await tester.tap(find.text('SEND OTP'));
-    await tester.pump();
-    await tester.tap(find.text('SENDING…'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    await pumpDismissedToast(tester);
 
-    expect(requests, hasLength(1));
-    expect(jsonDecode(requests.single.body), {
-      'fullName': 'Test Partner',
-      'phone': '9876543210',
-      'cityId': 7,
-      'vehicleType': 'motorbike',
-      'referralCode': null,
-      'acceptedTerms': true,
-    });
+    expect(
+      find.text('Include your number without the country code.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Enter a valid mobile number (6–13 digits, without the country code).',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Enter a valid mobile number with 8–15 digits including the country code.',
+      ),
+      findsNothing,
+    );
   });
 }

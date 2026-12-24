@@ -274,6 +274,46 @@ export default async function adminRoutes(app: FastifyInstance) {
       return page(rows, q)
     })
 
+    r.get('/document-versions', ops, async () => query(
+      `SELECT v.id,v.document_id,v.valid_until,v.submitted_at,d.type,d.partner_id
+       FROM document_versions v JOIN partner_documents d ON d.id=v.document_id
+       WHERE v.status='in_review' ORDER BY v.submitted_at LIMIT 100`))
+    r.get('/document-versions/:id/files', ops, async req => {
+      const { id } = parse(idParam, req.params)
+      const v = await one<{s3_keys: string[]}>(`SELECT s3_keys FROM document_versions WHERE id=$1`, [id])
+      if (!v) throw notFound('Document version')
+      return Promise.all(v.s3_keys.map(async key => ({ key, url: await presignDownload(key, 300) })))
+    })
+    r.post('/document-versions/:id/review', ops, async req => {
+      const { id } = parse(idParam, req.params)
+      const b = parse(z.object({ decision: z.enum(['verified','rejected']), reason: z.string().trim().min(3).max(300).optional() }), req.body)
+      if (b.decision === 'rejected' && !b.reason) throw new AppError(400,'REASON_REQUIRED','Provide a rejection reason')
+      return tx(async db => {
+        await query(`SELECT p.id FROM partners p JOIN partner_documents d ON d.partner_id=p.id
+          JOIN document_versions v ON v.document_id=d.id WHERE v.id=$1 FOR UPDATE OF p`, [id], db)
+        const v = await one(`SELECT * FROM document_versions WHERE id=$1 FOR UPDATE`, [id], db)
+        if (!v || v.status !== 'in_review') throw new AppError(409,'REVIEW_CLOSED','This review is closed')
+        const d = await one(`SELECT * FROM partner_documents WHERE id=$1 FOR UPDATE`, [v.document_id], db)
+        if (!d || !['verified','expired'].includes(d.status) || d.type !== 'driving_licence') throw new AppError(409,'DOCUMENT_CHANGED','Document changed')
+        if (b.decision === 'verified') {
+          await query(`INSERT INTO document_versions (document_id,s3_keys,number_masked,valid_until,status,submitted_at,reviewed_at,reviewed_by)
+            SELECT id,s3_keys,number_masked,valid_until,status,coalesce(submitted_at,created_at),reviewed_at,reviewed_by
+            FROM partner_documents WHERE id=$1`, [d.id], db)
+          await query(`UPDATE partner_documents SET status='verified',s3_keys=$2,number_masked=$3,valid_until=$4,submitted_at=$5,
+            reviewed_at=now(),reviewed_by=$6,rejection_reason=NULL WHERE id=$1`,
+            [d.id,v.s3_keys,v.number_masked,v.valid_until,v.submitted_at,req.admin!.email], db)
+        }
+        await query(`UPDATE document_versions SET status=$2,rejection_reason=$3,reviewed_at=now(),reviewed_by=$4 WHERE id=$1`,
+          [id,b.decision,b.decision === 'rejected' ? b.reason : null,req.admin!.email], db)
+        await query(`INSERT INTO document_events (document_id,status,note) VALUES ($1,$2,$3)`,
+          [d.id,b.decision,'Licence renewal '+b.decision], db)
+        await audit(db,req,'document.renewal.'+b.decision,'document',d.id,{versionId:id,reason:b.reason})
+        await notify(db,d.partner_id,'account','Licence renewal reviewed',
+          b.decision === 'verified' ? 'Your renewed licence was verified.' : 'Renewal rejected: '+b.reason,'/documents')
+        return { id,status:b.decision }
+      })
+    })
+
     /** Short-lived links to view the uploaded images / PDFs. */
     r.get('/documents/:id/files', async (req) => {
       const { id } = parse(idParam, req.params)
@@ -296,9 +336,10 @@ export default async function adminRoutes(app: FastifyInstance) {
       }), req.body)
       if (b.decision === 'rejected' && !b.reason) throw new AppError(400, 'REASON_REQUIRED', 'Tell the partner why the document was rejected')
       return tx(async (db) => {
+        await query('SELECT p.id FROM partners p JOIN partner_documents d ON d.partner_id=p.id WHERE d.id=$1 FOR UPDATE OF p', [id], db)
         const d = await one(
           `UPDATE partner_documents SET status = $2, rejection_reason = $3, reviewed_at = now(), reviewed_by = $4, valid_until = COALESCE($5, valid_until)
-           WHERE id = $1 AND status IN ('in_review', 'verified', 'rejected') RETURNING id, partner_id, type, status`,
+           WHERE id = $1 AND status = 'in_review' RETURNING id, partner_id, type, status`,
           [id, b.decision, b.decision === 'rejected' ? b.reason : null, req.admin!.email, b.validUntil ?? null], db)
         if (!d) throw notFound('Document awaiting review')
         await query(`INSERT INTO document_events (document_id, status, note) VALUES ($1, $2, $3)`, [id, b.decision, b.reason ?? null], db)
@@ -310,7 +351,8 @@ export default async function adminRoutes(app: FastifyInstance) {
           [d.partner_id, REQUIRED_DOCS], db)
         const allVerified = done!.n === REQUIRED_DOCS.length
         const kyc = allVerified ? 'verified' : b.decision === 'rejected' ? 'rejected' : 'in_review'
-        await query(`UPDATE partners SET kyc_status = $2 WHERE id = $1`, [d.partner_id, kyc], db)
+        const partner = await one(`UPDATE partners SET kyc_status = CASE WHEN kyc_status = 'verified' THEN kyc_status ELSE $2::kyc_status END
+          WHERE id = $1 RETURNING kyc_status`, [d.partner_id, kyc], db)
 
         const label = d.type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
         await notify(db, d.partner_id, 'account',
@@ -319,7 +361,7 @@ export default async function adminRoutes(app: FastifyInstance) {
             ? (allVerified ? 'All your documents are verified. You’ll be activated shortly.' : 'Thanks! This document is verified.')
             : `Please upload it again: ${b.reason}`,
           '/documents')
-        return { ...d, partnerKycStatus: kyc, allVerified }
+        return { ...d, partnerKycStatus: partner?.kyc_status, allVerified }
       })
     })
 

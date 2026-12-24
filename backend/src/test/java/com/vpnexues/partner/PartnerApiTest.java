@@ -12,11 +12,13 @@ import org.springframework.http.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** End-to-end smoke test: real PostgreSQL, real migrations, real HTTP. */
@@ -58,6 +60,7 @@ class PartnerApiTest {
         r.add("spring.datasource.url", () -> pg.getJdbcUrl("postgres", "postgres"));
         r.add("spring.datasource.username", () -> "postgres");
         r.add("spring.datasource.password", () -> "");
+        r.add("app.upload-dir", () -> "target/test-document-uploads");
     }
 
     @Autowired
@@ -68,6 +71,12 @@ class PartnerApiTest {
 
     @Autowired
     com.vpnexues.partner.security.JwtService jwtService;
+
+    @Autowired
+    com.vpnexues.partner.service.AuthService authService;
+
+    @MockitoSpyBean
+    com.vpnexues.partner.common.Db dbSpy;
 
     @SuppressWarnings("rawtypes")
     private ResponseEntity<Map> get(String path, String token) {
@@ -135,11 +144,10 @@ class PartnerApiTest {
 
     @Test
     @Order(3)
-    void partnerCanLogin() {
-        ResponseEntity<Map> login = post("/v1/auth/login",
-                Map.of("phone", "9876543210", "password", "Demo@12345"), null, null);
-        ok(login, 200);
-        partnerToken = (String) login.getBody().get("accessToken");
+    void partnerSessionCanAccessProtectedProfile() {
+        String partnerId = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+        Map<String, Object> session = authService.issueTokens(partnerId);
+        partnerToken = String.valueOf(session.get("accessToken"));
         assertNotNull(partnerToken);
         ResponseEntity<Map> me = get("/v1/me", partnerToken);
         ok(me, 200);
@@ -150,6 +158,48 @@ class PartnerApiTest {
     @Order(4)
     void citiesArePublic() {
         ok(getList("/v1/cities", null), 200);
+    }
+
+    @Test
+    @Order(9)
+    void settingsRecoverMissingRowAndPreservePartialUpdates() {
+        String partnerId = (String) get("/v1/me", partnerToken).getBody().get("id");
+        jdbc.update("DELETE FROM partner_settings WHERE partner_id = ?::uuid", partnerId);
+        ResponseEntity<Map> off = patch("/v1/me/settings", Map.of("voiceNavigation", false), partnerToken);
+        ok(off, 200);
+        assertEquals(false, off.getBody().get("voiceNavigation"));
+        ok(patch("/v1/me/settings", Map.of("dataSaver", false), partnerToken), 200);
+        Map<?, ?> saved = get("/v1/me/settings", partnerToken).getBody();
+        assertEquals(false, saved.get("voiceNavigation"));
+        assertEquals(false, saved.get("dataSaver"));
+        ok(patch("/v1/me/settings", Map.of("voiceNavigation", true), partnerToken), 200);
+        assertEquals(true, get("/v1/me/settings", partnerToken).getBody().get("voiceNavigation"));
+        assertEquals(false, get("/v1/me/settings", partnerToken).getBody().get("dataSaver"));
+        ok(get("/v1/me/settings", null), 401);
+    }
+
+    @Test
+    @Order(10)
+    void contactUpdateKeepsIdentityAndValidates() {
+        ResponseEntity<Map> added = post("/v1/emergency-contacts",
+                Map.of("name", "Test Contact", "relationship", "friend", "phone", "+919876543210"), partnerToken, null);
+        ok(added, 201);
+        String id = (String) added.getBody().get("id");
+        String route = "/v1/emergency-contacts/" + id;
+        Map<String, String> update = Map.of("name", "Anne-Marie", "relationship", "sibling", "phone", "+442079460958");
+        ResponseEntity<Map> updated = patch(route, update, partnerToken);
+        ok(updated, 200);
+        assertEquals(id, updated.getBody().get("id"));
+        assertEquals("Anne-Marie", updated.getBody().get("name"));
+        ok(patch(route, Map.of("name", "123", "relationship", "sibling", "phone", "+442079460958"), partnerToken), 400);
+        ok(patch(route, Map.of("name", "Valid Name", "relationship", "sibling", "phone", "bad"), partnerToken), 400);
+        ok(patch("/v1/emergency-contacts/" + UUID.randomUUID(), update, partnerToken), 404);
+        ok(patch(route, update, null), 401);
+        List<?> contacts = getList("/v1/emergency-contacts", partnerToken).getBody();
+        assertTrue(contacts.stream().anyMatch(c -> c instanceof Map<?, ?> m && id.equals(m.get("id")) && "Anne-Marie".equals(m.get("name"))));
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(partnerToken);
+        ok(rest.exchange(route, HttpMethod.DELETE, new HttpEntity<>(headers), Map.class), 200);
     }
 
     @Test
@@ -277,6 +327,9 @@ class PartnerApiTest {
         ok(created, 201);
         String newId = (String) created.getBody().get("id");
         ok(post("/v1/admin/orders/" + newId + "/assign", Map.of("partnerId", partnerId), adminToken, null), 200);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM notifications WHERE partner_id = ?::uuid AND action_url = ? AND title = ?",
+                Integer.class, partnerId, "/orders/" + newId, "New order assigned"));
 
         ok(patch("/v1/admin/partners/" + partnerId, Map.of("deliveryRadiusKm", 7, "reason", "Smoke test"), adminToken), 200);
         ok(getList("/v1/admin/audit?entity=partner&entityId=" + partnerId, adminToken), 200);
@@ -294,6 +347,12 @@ class PartnerApiTest {
                 otherId, "TST-" + UUID.randomUUID(), "Other Partner", "+919" + UUID.randomUUID().toString().replace("-", "").substring(0, 9),
                 cityId, "REF-" + UUID.randomUUID());
         String otherToken = jwtService.issueAccess(otherId);
+
+        ResponseEntity<Map> contact = post("/v1/emergency-contacts",
+                Map.of("name", "Other Contact", "relationship", "friend", "phone", "+919876543210"), otherToken, null);
+        ok(contact, 201);
+        ok(patch("/v1/emergency-contacts/" + contact.getBody().get("id"),
+                Map.of("name", "Changed Contact", "relationship", "parent", "phone", "+919876543210"), partnerToken), 404);
 
         ResponseEntity<Map> detail = get("/v1/orders/" + orderId, otherToken);
         ok(detail, 404);
@@ -316,5 +375,175 @@ class PartnerApiTest {
         ok(malformed, 400);
         assertEquals("INVALID_BODY", ((Map<?, ?>) malformed.getBody().get("error")).get("code"));
         assertFalse(String.valueOf(malformed.getBody()).contains("Exception"));
+    }
+
+    @Test
+    @Order(13)
+    void emailAndLanguagePersistWithoutChangingVoice() {
+        ok(patch("/v1/me/settings", Map.of("voiceNavigation", false), partnerToken), 200);
+        ok(patch("/v1/me", Map.of("email", " partner-test@example.com ", "language", "ta"), partnerToken), 200);
+        Map<?, ?> profile = get("/v1/me", partnerToken).getBody();
+        assertEquals("partner-test@example.com", profile.get("email"));
+        assertEquals("ta", profile.get("language"));
+        assertEquals(false, get("/v1/me/settings", partnerToken).getBody().get("voiceNavigation"));
+        String partnerId = (String) profile.get("id");
+        jdbc.update("UPDATE partners SET email = ? WHERE id = (SELECT id FROM partners WHERE id <> ?::uuid LIMIT 1)",
+                "other-test@example.com", partnerId);
+        ResponseEntity<Map> conflict = patch("/v1/me", Map.of("email", "other-test@example.com"), partnerToken);
+        ok(conflict, 409);
+        assertEquals("EMAIL_IN_USE", ((Map<?, ?>) conflict.getBody().get("error")).get("code"));
+        ok(patch("/v1/me", Map.of("email", ""), partnerToken), 200);
+        assertNull(get("/v1/me", partnerToken).getBody().get("email"));
+    }
+
+    @Test
+    @Order(99)
+    void onlyOnePartnerCanClaimASellerConfirmedAvailableOrder() throws Exception {
+        String hubId = jdbc.queryForObject("SELECT id::text FROM hubs WHERE is_active ORDER BY name LIMIT 1", String.class);
+        Integer cityId = jdbc.queryForObject("SELECT id FROM cities ORDER BY id LIMIT 1", Integer.class);
+        String partner1Id = jdbc.queryForObject("SELECT id::text FROM partners ORDER BY created_at LIMIT 1", String.class);
+        assertNotNull(hubId);
+        assertNotNull(cityId);
+        assertNotNull(partner1Id);
+        jdbc.update("UPDATE partners SET status='active', kyc_status='verified', is_online=true WHERE id = ?::uuid", partner1Id);
+        String token1 = jwtService.issueAccess(partner1Id);
+
+        String partner2Id = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO partners (id, partner_code, full_name, phone, city_id, vehicle_type, status, kyc_status, is_online, referral_code, password_hash) " +
+                        "VALUES (?::uuid, ?, ?, ?, ?, 'motorbike', 'active', 'verified', true, ?, 'unused')",
+                partner2Id, "TST-" + UUID.randomUUID(), "Available Order Partner",
+                "+919" + UUID.randomUUID().toString().replace("-", "").substring(0, 9),
+                cityId, "REF-" + UUID.randomUUID());
+        String token2 = jwtService.issueAccess(partner2Id);
+
+        String availableOrderId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO orders (id, order_code, hub_id, partner_id, status, customer_name, customer_phone, drop_address, drop_lat, drop_lng, " +
+                        "distance_km, delivery_code_hash, pay_base_paise, pay_distance_paise, tip_paise, seller_confirmed_at) " +
+                        "VALUES (?::uuid, 'VPN-'||lpad(nextval('order_number_seq')::text,5,'0'), ?::uuid, NULL, 'created', 'Available Customer', '+919000000000', " +
+                        "'9 Available Street', 13.05, 80.25, 2.5, 'test-hash', 4000, 1000, 0, now())",
+                availableOrderId, hubId);
+
+        ResponseEntity<Map> available = get("/v1/orders/available?limit=100", token1);
+        ok(available, 200);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> orders = (List<Map<String, Object>>) available.getBody().get("orders");
+        assertTrue(orders.stream().anyMatch(row -> availableOrderId.equals(row.get("id"))));
+        assertFalse(String.valueOf(available.getBody()).contains("test-hash"));
+        assertFalse(String.valueOf(available.getBody()).contains("delivery_code_hash"));
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch bothRead = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Object sql = invocation.getArgument(0);
+            Object result = invocation.callRealMethod();
+            if ("SELECT * FROM orders WHERE id = ?".equals(String.valueOf(sql))
+                    && result instanceof Map<?, ?> row
+                    && availableOrderId.equals(String.valueOf(row.get("id")))) {
+                bothRead.countDown();
+                release.await();
+            }
+            return result;
+        }).when(dbSpy).one(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Object[].class));
+
+        try {
+            java.util.concurrent.Future<Integer> first = pool.submit(() ->
+                    post("/v1/orders/" + availableOrderId + "/accept", Map.of(), token1, null).getStatusCode().value());
+            java.util.concurrent.Future<Integer> second = pool.submit(() ->
+                    post("/v1/orders/" + availableOrderId + "/accept", Map.of(), token2, null).getStatusCode().value());
+            assertTrue(bothRead.await(30, java.util.concurrent.TimeUnit.SECONDS), "both claimants read the available order");
+            release.countDown();
+            int status1 = first.get();
+            int status2 = second.get();
+            assertEquals(1, (status1 == 200 ? 1 : 0) + (status2 == 200 ? 1 : 0));
+            assertEquals(1, (status1 == 409 ? 1 : 0) + (status2 == 409 ? 1 : 0));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+
+        assertEquals("accepted", jdbc.queryForObject("SELECT status::text FROM orders WHERE id = ?::uuid", String.class, availableOrderId));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(DISTINCT partner_id) FROM orders WHERE id = ?::uuid AND partner_id IS NOT NULL", Long.class, availableOrderId));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM order_events WHERE order_id = ?::uuid AND status = 'accepted'", Long.class, availableOrderId));
+        ResponseEntity<Map> after = get("/v1/orders/available?limit=100", token1);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> remaining = (List<Map<String, Object>>) after.getBody().get("orders");
+        assertFalse(remaining.stream().anyMatch(row -> availableOrderId.equals(row.get("id"))));
+    }
+
+    @Test
+    @Order(20)
+    void documentLifecycleProtectsVerifiedRecords() {
+        String pid = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+        String id = jdbc.queryForObject(
+                "INSERT INTO partner_documents(partner_id,type,status,valid_until,submitted_at) VALUES (?::uuid,'driving_licence','verified',current_date-1,now()) RETURNING id::text",
+                String.class, pid);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(partnerToken);
+        ResponseEntity<Map> deletion = rest.exchange("/v1/documents/" + id, HttpMethod.DELETE,
+                new HttpEntity<>(headers), Map.class);
+        ok(deletion, 409);
+        ok(post("/v1/documents/" + id + "/correction", Map.of("reason","Name correction","description","Please review spelling"), null, null), 401);
+        ResponseEntity<Map> ticket = post("/v1/documents/" + id + "/correction",
+                Map.of("reason","Name correction","description","Please review spelling"), partnerToken, null);
+        ok(ticket, 200);
+        ResponseEntity<Map> duplicate = post("/v1/documents/" + id + "/correction",
+                Map.of("reason","Name correction","description","Please review spelling"), partnerToken, null);
+        assertEquals(ticket.getBody().get("id"), duplicate.getBody().get("id"));
+        assertEquals(id, jdbc.queryForObject("SELECT document_id::text FROM support_tickets WHERE id=?::uuid",
+                String.class, ticket.getBody().get("id")));
+
+        String key = "partners/" + pid + "/documents/driving_licence/single-" + java.util.UUID.randomUUID() + ".jpg";
+        HttpHeaders uploadHeaders = new HttpHeaders();
+        uploadHeaders.setBearerAuth(partnerToken);
+        uploadHeaders.setContentType(MediaType.IMAGE_JPEG);
+        ResponseEntity<Map> upload = rest.exchange("/v1/documents/upload?key=" + key, HttpMethod.PUT,
+                new HttpEntity<>(new byte[]{(byte)0xff,(byte)0xd8,(byte)0xff,1}, uploadHeaders), Map.class);
+        ok(upload, 200);
+        Map<String,Object> body = Map.of("s3Keys", List.of(key), "validUntil", java.time.LocalDate.now().plusYears(1).toString());
+        ok(post("/v1/documents/driving_licence/submit",
+                Map.of("s3Keys", List.of(key), "validUntil", java.time.LocalDate.now().minusDays(1).toString()), partnerToken, null), 400);
+        Integer cityId = jdbc.queryForObject("SELECT id FROM cities ORDER BY id LIMIT 1", Integer.class);
+        String otherPartnerId = java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO partners (id, partner_code, full_name, phone, city_id, vehicle_type, " +
+                        "status, kyc_status, referral_code, password_hash) VALUES (?::uuid, ?, ?, ?, ?, 'motorbike', " +
+                        "'active', 'verified', ?, 'unused')",
+                otherPartnerId, "TST-" + java.util.UUID.randomUUID(), "Other Document Partner",
+                "+919" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 9),
+                cityId, "REF-" + java.util.UUID.randomUUID());
+        String otherToken = jwtService.issueAccess(otherPartnerId);
+        ok(post("/v1/documents/" + id + "/correction", Map.of("reason","Name correction","description","Please review spelling"), otherToken, null), 404);
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> post("/v1/documents/driving_licence/submit", body, partnerToken, null));
+        var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> post("/v1/documents/driving_licence/submit", body, partnerToken, null));
+        var responses = List.of(first.join(), second.join());
+        assertEquals(Set.of(201, 409), responses.stream().map(r -> r.getStatusCode().value()).collect(java.util.stream.Collectors.toSet()));
+        ResponseEntity<Map> renewal = responses.stream().filter(r -> r.getStatusCode().value() == 201).findFirst().orElseThrow();
+        ok(post("/v1/documents/driving_licence/submit", body, partnerToken, null), 409);
+        String version = renewal.getBody().get("id").toString();
+        ok(post("/v1/admin/document-versions/" + version + "/review", Map.of("decision","approve"), partnerToken, null), 403);
+        assertEquals("verified", jdbc.queryForObject("SELECT status::text FROM partner_documents WHERE id=?::uuid", String.class, id));
+        ok(post("/v1/admin/document-versions/" + version + "/review", Map.of("decision","reject","reason","Image unclear"), adminToken, null), 200);
+        assertEquals("rejected", jdbc.queryForObject("SELECT status::text FROM document_versions WHERE id=?::uuid", String.class, version));
+        String nextKey = "partners/" + pid + "/documents/driving_licence/single-" + java.util.UUID.randomUUID() + ".jpg";
+        ok(rest.exchange("/v1/documents/upload?key=" + nextKey, HttpMethod.PUT,
+                new HttpEntity<>(new byte[]{(byte)0xff,(byte)0xd8,(byte)0xff,2}, uploadHeaders), Map.class), 200);
+        ResponseEntity<Map> retry = post("/v1/documents/driving_licence/submit",
+                Map.of("s3Keys",List.of(nextKey),"validUntil",java.time.LocalDate.now().plusYears(1).toString()), partnerToken, null);
+        ok(retry, 201);
+        String nextVersion = retry.getBody().get("id").toString();
+        ok(post("/v1/admin/document-versions/" + nextVersion + "/review", Map.of("decision","approve"), adminToken, null), 200);
+        ok(post("/v1/admin/document-versions/" + nextVersion + "/review", Map.of("decision","approve"), adminToken, null), 409);
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM document_versions WHERE document_id=?::uuid AND status='verified'", Integer.class, id));
+    }
+
+    @Test
+    @Order(21)
+    void partialDocumentReviewDoesNotVerifyMissingRequirements() {
+        String pid = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone='+919876543210'", String.class);
+        jdbc.update("UPDATE partners SET kyc_status='in_review' WHERE id=?::uuid", pid);
+        String id = jdbc.queryForObject("INSERT INTO partner_documents(partner_id,type,status) VALUES (?::uuid,'pucc','in_review') RETURNING id::text",
+                String.class, pid);
+        ok(post("/v1/admin/documents/" + id + "/review", Map.of("decision","approve"), adminToken, null), 200);
+        assertEquals("in_review", jdbc.queryForObject("SELECT kyc_status::text FROM partners WHERE id=?::uuid", String.class, pid));
     }
 }

@@ -1,11 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'order_detail_screen.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 class DeliveredScreen extends StatefulWidget {
   const DeliveredScreen({
@@ -28,55 +28,62 @@ class DeliveredScreen extends StatefulWidget {
 class _DeliveredScreenState extends State<DeliveredScreen> {
   Map<String, dynamic>? _order;
   Map<String, dynamic>? _today;
-  Map<String, dynamic>? _next;
   bool _loading = true;
   String? _fb;
+  bool _fbBusy = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.demoOrder != null) {
       _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _today = {
-        'deliveries': 2,
-        'netPaise': 17000,
-        'availableBalancePaise': 17000,
-      };
       _loading = false;
-    } else {
-      _load();
     }
+    _load();
   }
 
   Future<void> _load() async {
     if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _today = {
-          'deliveries': 2,
-          'netPaise': 17000,
-          'availableBalancePaise': 17000,
-        };
-        _loading = false;
-      });
+      final order = Map<String, dynamic>.from(widget.demoOrder!);
+      final cached = widget.state.earningsFor('today');
+      if (mounted) {
+        setState(() {
+          _order = order;
+          _today = cached == null ? _today : Map<String, dynamic>.from(cached);
+          _loading = false;
+        });
+      }
+      // Demo deliveries are local, so refresh shared earnings to merge them
+      // into the totals, hourly graph and breakdown.
+      await widget.state.refreshAllEarnings(force: true);
+      final summary = widget.state.earningsFor('today');
+      if (mounted && summary != null) {
+        setState(() => _today = Map<String, dynamic>.from(summary));
+      }
       return;
     }
 
+    // Refresh earnings in shared state alongside the order detail so Home and
+    // Earnings reflect this delivery as soon as the partner returns to them.
+    // `force` bypasses any pre-delivery poll that is still in flight.
+    final earningsRefresh = widget.state.refreshAllEarnings(force: true);
     try {
-      final res = await Future.wait([
-        widget.state.api.get('/v1/orders/${widget.orderId}'),
-        widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'}),
-        widget.state.api.get('/v1/orders', query: {'tab': 'active'}),
-      ]);
+      // The order detail remains usable when the summary is unavailable.
+      final order = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
       setState(() {
-        _order = res[0] is Map ? Map<String, dynamic>.from(res[0] as Map) : null;
-        _today = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : null;
-        final active = mapList(res[2]);
-        _next = active.isNotEmpty ? active.first : null;
+        _order = order is Map ? Map<String, dynamic>.from(order) : null;
         _loading = false;
       });
+      try {
+        await earningsRefresh;
+        final summary = widget.state.earningsFor('today');
+        if (mounted && summary != null) {
+          setState(() => _today = Map<String, dynamic>.from(summary));
+        }
+      } catch (_) {
+        // Summary is supplementary to the order detail.
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -85,16 +92,22 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
   }
 
   Future<void> _feedback(String key) async {
-    setState(() => _fb = key);
-    if (widget.isDemo) {
-      showToast(context, 'Thanks for the demo feedback');
-      return;
-    }
+    if (_fbBusy) return;
+    setState(() {
+      _fb = key;
+      _fbBusy = true;
+    });
     try {
+      if (widget.isDemo) {
+        showToast(context, 'Thanks for the demo feedback');
+        return;
+      }
       await widget.state.api.post('/v1/orders/${widget.orderId}/feedback', body: {'dropOffEase': key});
       if (mounted) showToast(context, 'Thanks for the feedback');
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save feedback');
+    } finally {
+      if (mounted) setState(() => _fbBusy = false);
     }
   }
 
@@ -158,11 +171,13 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             left: 10,
             top: 280,
             width: 392,
-            child: Text.rich(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text.rich(
               TextSpan(children: [
-                const TextSpan(text: 'Fresh, and '),
+                TextSpan(text: tr(context, 'Fresh, and ')),
                 TextSpan(
-                  text: 'right on time',
+                  text: tr(context, 'right on time'),
                   style: TextStyle(
                     foreground: Paint()
                       ..shader = const LinearGradient(
@@ -181,17 +196,20 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
                 color: C.ink,
               ),
             ),
+            ),
           ),
-          DTxt(
-            '#${asString(o?['orderCode'])} handed to ${asString(o?['customerName'])}${tripMin != null ? ' · $tripMin min trip' : ''}',
-            x: 20,
-            y: 331,
-            w: 372,
-            s: 13.5,
-            wt: FontWeight.w500,
-            lh: 20,
-            c: C.muted,
-            align: TextAlign.center,
+          Positioned(
+            left: 20,
+            top: 331,
+            width: 372,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '#${asString(o?['orderCode'])} handed to ${asString(o?['customerName'])}${tripMin != null ? ' · $tripMin min trip' : ''}',
+                maxLines: 1,
+                style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w500, height: 20 / 13.5, color: C.muted),
+              ),
+            ),
           ),
           DBox(x: 20, y: 372, w: 372, h: 187, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           DBox(
@@ -210,7 +228,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             'Distance pay · ${asDouble(o?['distanceKm'])} km${tip > 0 ? ' · tip ${money(tip)}' : ''}',
             x: 37,
             y: 481,
-            w: 130,
+            w: 260,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
@@ -237,35 +255,48 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
           DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
           const DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617, w: 338, s: 12, lh: 17, c: C.muted),
           const DTxt('How was the drop-off?', x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2),
-          for (var i = 0; i < 3; i++)
-            Positioned(
-              left: [20, 132, 240][i].toDouble(),
-              top: 689,
-              child: GestureDetector(
-                onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
-                child: IntrinsicWidth(
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
-                    ),
-                    child: Text(
-                      ['Smooth', 'Hard to find', 'Long wait'][i],
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+          Positioned(
+            left: 20,
+            top: 689,
+            width: 372,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    Padding(
+                      padding: EdgeInsets.only(right: i < 2 ? 12 : 0),
+                      child: GestureDetector(
+                        onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
+                        child: IntrinsicWidth(
+                          child: Container(
+                            height: 40,
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? C.green : Colors.white,
+                              borderRadius: BorderRadius.circular(20),
+                              border: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? null : Border.all(color: C.line),
+                            ),
+                            child: Text(
+                              ['Smooth', 'Hard to find', 'Long wait'][i],
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _fb == ['smooth', 'hard_to_find', 'long_wait'][i] ? Colors.white : C.ink,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                ],
               ),
             ),
+          ),
           Btn(y: 781, label: 'BACK TO ORDERS', onTap: _backToOrders),
           DTxt('Back to home', x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
         ],

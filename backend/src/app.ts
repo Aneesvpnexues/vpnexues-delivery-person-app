@@ -34,8 +34,9 @@ export async function buildApp() {
 
   registerErrorHandler(app)
   await app.register(helmet, { contentSecurityPolicy: false })
+  const corsOrigins = config.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
   await app.register(cors, {
-    origin: config.CORS_ORIGINS.split(',').map((s) => s.trim()),
+    origin: corsOrigins.includes('*') ? true : corsOrigins,
     credentials: false,
     // @fastify/cors only allows GET/HEAD/POST by default; the app also sends PUT/PATCH/DELETE.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],

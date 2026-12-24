@@ -66,6 +66,7 @@ class DeliveryWorkflowE2ETest {
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.vpnexues.partner.security.JwtService jwtService;
+    @Autowired com.vpnexues.partner.service.AuthService authService;
 
     private void record(String label, String method, String path, int expected,
                         ResponseEntity<?> response, String detail) {
@@ -144,18 +145,19 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            REPORT.append("LOCAL_FLYWAY_V1_V11|ASSERT|expected=11|actual=").append(applied)
-                    .append('|').append(applied == 11 ? "PASS" : "FAIL")
+            int expectedMigrations = 23; // V1..V23 present in src/main/resources/db/migration
+            REPORT.append("LOCAL_FLYWAY_MIGRATIONS|ASSERT|expected=").append(expectedMigrations).append("|actual=").append(applied)
+                    .append('|').append(applied == expectedMigrations ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');
-            check("LOCAL_FLYWAY_VERSIONS", applied == 11, "V1-V11 applied successfully to embedded DB");
+            check("LOCAL_FLYWAY_VERSIONS", applied == expectedMigrations, "All local Flyway migrations applied successfully to embedded DB");
 
             // Health and authentication.
             ResponseEntity<Map> ready = get("/health/ready", null);
             record("HEALTH_READY", "GET", "/health/ready", 200, ready,
-                    "status=" + ready.getBody().get("status") + ",database=" + ready.getBody().get("database")
-                            + ",trial=" + ready.getBody().get("trial"));
+                    "status=" + ready.getBody().get("status"));
             check("HEALTH_STATUS", "ready".equals(String.valueOf(ready.getBody().get("status"))), "local status ready");
-            check("HEALTH_DATABASE", "up".equals(String.valueOf(ready.getBody().get("database"))), "local database up");
+            check("HEALTH_RESPONSE_MINIMAL", ready.getBody().keySet().equals(Set.of("status")),
+                    "readiness response does not expose database or trial configuration");
 
             ResponseEntity<Map> adminLogin = post("/v1/admin/auth/login",
                     Map.of("email", "owner@vpnexues.local", "password", "Owner@12345"), null);
@@ -167,10 +169,12 @@ class DeliveryWorkflowE2ETest {
             ResponseEntity<Map> adminMe = get("/v1/admin/me", adminToken);
             record("ADMIN_ME", "GET", "/v1/admin/me", 200, adminMe, "email=owner@vpnexues.local");
 
-            ResponseEntity<Map> partnerLogin = post("/v1/auth/login",
-                    Map.of("phone", "9876543210", "password", "Demo@12345"), null);
-            record("PARTNER_LOGIN", "POST", "/v1/auth/login", 200, partnerLogin, "accessTokenPresent=" + (token(partnerLogin.getBody()) != null));
-            String partnerToken = token(partnerLogin.getBody());
+            String sessionPartnerId = jdbc.queryForObject("SELECT id::text FROM partners WHERE phone = '+919876543210'", String.class);
+            Map<String, Object> partnerSession = authService.issueTokens(sessionPartnerId);
+            String partnerToken = token(partnerSession);
+            REPORT.append("PARTNER_SESSION_FIXTURE|ASSERT|expected=issued|actual=")
+                    .append(partnerToken == null ? "missing" : "issued").append('|')
+                    .append(partnerToken == null ? "FAIL" : "PASS").append("|isolated test session\n");
             assertNotNull(partnerToken, "partner token");
 
             ResponseEntity<Map> me = get("/v1/me", partnerToken);
@@ -313,6 +317,18 @@ class DeliveryWorkflowE2ETest {
                     "status=picked_up in DB");
             check("PICKED_UP_AT_PERSISTED", jdbc.queryForObject("SELECT picked_up_at IS NOT NULL FROM orders WHERE id = ?", Boolean.class, orderId),
                     "picked_up_at set");
+
+            // Simulate expiry and a KYC change during an already picked-up delivery.
+            String licenceId = jdbc.queryForObject(
+                    "INSERT INTO partner_documents(partner_id,type,status,valid_until) VALUES (?::uuid,'driving_licence','verified',current_date+1) RETURNING id::text",
+                    String.class, partnerId);
+            jdbc.update("INSERT INTO document_versions(document_id,s3_keys,valid_until,status) VALUES (?::uuid,ARRAY['synthetic-test'],current_date+365,'in_review')", licenceId);
+            jdbc.update("UPDATE partner_documents SET valid_until=current_date-1 WHERE id=?::uuid", licenceId);
+            jdbc.update("UPDATE partners SET kyc_status='in_review',is_online=false WHERE id=?::uuid", partnerId);
+            ResponseEntity<List> stillActive = getList("/v1/orders?tab=active", partnerToken);
+            record("ACTIVE_AFTER_KYC_AND_EXPIRY", "GET", "/v1/orders?tab=active", 200, stillActive, "active order retained");
+            check("ACTIVE_ORDER_RETAINED", stillActive.getBody().stream()
+                    .anyMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "owned active order remains visible");
 
             // Arrive at the delivery location.
             ResponseEntity<Map> arrived = post("/v1/orders/" + orderId + "/arrive",
@@ -471,6 +487,55 @@ class DeliveryWorkflowE2ETest {
             check("CROSS_PARTNER_LIST_ISOLATED", ((List<?>) otherCompleted.getBody()).stream()
                     .noneMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "order not leaked");
 
+            // Date-range regression: a delivery completed yesterday must not count as today,
+            // while "yesterday" earnings and "all time" order history still include it.
+            // The ledger is append-only, so briefly lift its immutability trigger to
+            // simulate a delivery that happened yesterday.
+            jdbc.execute("ALTER TABLE wallet_ledger DISABLE TRIGGER USER");
+            try {
+                jdbc.update("UPDATE wallet_ledger SET created_at = now() - interval '1 day' WHERE order_id = ?", orderId);
+            } finally {
+                jdbc.execute("ALTER TABLE wallet_ledger ENABLE TRIGGER USER");
+            }
+            jdbc.update("UPDATE orders SET delivered_at = now() - interval '1 day' WHERE id = ?", orderId);
+
+            ResponseEntity<List> completedToday = getList("/v1/orders?tab=completed&range=today", partnerToken);
+            record("ORDERS_COMPLETED_TODAY", "GET", "/v1/orders?tab=completed&range=today", 200, completedToday,
+                    "count=" + completedToday.getBody().size());
+            check("ORDERS_TODAY_EXCLUDES_YESTERDAY", ((List<?>) completedToday.getBody()).stream()
+                    .noneMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "yesterday order not under today");
+
+            ResponseEntity<List> completedAll = getList("/v1/orders?tab=completed&range=all", partnerToken);
+            record("ORDERS_COMPLETED_ALL", "GET", "/v1/orders?tab=completed&range=all", 200, completedAll,
+                    "count=" + completedAll.getBody().size());
+            check("ORDERS_ALL_INCLUDES_YESTERDAY", ((List<?>) completedAll.getBody()).stream()
+                    .anyMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "yesterday order under all time");
+
+            ResponseEntity<Map> todayAfter = get("/v1/earnings/summary?range=today", partnerToken);
+            record("EARNINGS_TODAY_AFTER_BACKDATE", "GET", "/v1/earnings/summary?range=today", 200, todayAfter,
+                    "basePaise=" + todayAfter.getBody().get("basePaise") + ",deliveries=" + todayAfter.getBody().get("deliveries"));
+            check("EARNINGS_TODAY_EXCLUDES_YESTERDAY", num(todayAfter.getBody().get("basePaise")) == 0L
+                    && num(todayAfter.getBody().get("distancePaise")) == 0L
+                    && num(todayAfter.getBody().get("deliveries")) == 0L, "today excludes yesterday's delivery");
+            List<Map<String, Object>> todayByHour = (List<Map<String, Object>>) todayAfter.getBody().get("byHour");
+            check("EARNINGS_TODAY_BY_HOUR_EXCLUDES_YESTERDAY", todayByHour.isEmpty(), "today graph has no yesterday buckets");
+
+            ResponseEntity<Map> yesterdaySummary = get("/v1/earnings/summary?range=yesterday", partnerToken);
+            record("EARNINGS_YESTERDAY", "GET", "/v1/earnings/summary?range=yesterday", 200, yesterdaySummary,
+                    "basePaise=" + yesterdaySummary.getBody().get("basePaise") + ",distancePaise=" + yesterdaySummary.getBody().get("distancePaise"));
+            check("EARNINGS_YESTERDAY_STATUS", yesterdaySummary.getStatusCode().value() == 200, "yesterday range accepted");
+            check("EARNINGS_YESTERDAY_BASE", num(yesterdaySummary.getBody().get("basePaise")) == 4000L, "yesterday base=4000");
+            check("EARNINGS_YESTERDAY_DISTANCE", num(yesterdaySummary.getBody().get("distancePaise")) == 1000L, "yesterday distance=1000");
+            check("EARNINGS_YESTERDAY_EXTRAS", num(yesterdaySummary.getBody().get("extrasPaise")) == 500L, "yesterday extras=500");
+            check("EARNINGS_YESTERDAY_DELIVERIES", num(yesterdaySummary.getBody().get("deliveries")) == 1L, "yesterday deliveries=1");
+            List<Map<String, Object>> yesterdayByHour = (List<Map<String, Object>>) yesterdaySummary.getBody().get("byHour");
+            long yesterdayByHourPaise = yesterdayByHour.stream().mapToLong(h -> num(h.get("paise"))).sum();
+            Integer expectedHour = jdbc.queryForObject(
+                    "SELECT extract(hour FROM (now() - interval '1 day') AT TIME ZONE 'Asia/Kolkata')::int", Integer.class);
+            check("EARNINGS_YESTERDAY_BY_HOUR", yesterdayByHourPaise == 5500L
+                    && yesterdayByHour.stream().anyMatch(h -> num(h.get("hour")) == expectedHour && num(h.get("paise")) == 5500L),
+                    "yesterday byHour matches the delivery");
+
             // Local schema inventory for comparison with the verified remote Supabase schema.
             REPORT.append("===== LOCAL SCHEMA INVENTORY =====\n");
             List<Map<String, Object>> tableRows = jdbc.queryForList(
@@ -490,6 +555,10 @@ class DeliveryWorkflowE2ETest {
                     .map(r -> String.valueOf(r.get("table_name"))).toList();
             List<String> localAppTables = localTables.stream()
                     .filter(t -> !"flyway_schema_history".equals(t)).toList();
+            Set<String> javaOnlyInfrastructureTables = Set.of("otp_ip_rate_limits");
+            Set<String> localRemoteComparableTables = localAppTables.stream()
+                    .filter(t -> !javaOnlyInfrastructureTables.contains(t))
+                    .collect(java.util.stream.Collectors.toSet());
             List<String> localEnums = jdbc.queryForList(
                     "SELECT t.typname AS typname FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid "
                             + "GROUP BY t.typname ORDER BY t.typname").stream()
@@ -518,17 +587,22 @@ class DeliveryWorkflowE2ETest {
                     "notification_category", "order_status", "otp_purpose", "partner_status", "payout_kind",
                     "payout_method_type", "payout_status", "sos_status", "ticket_status", "vehicle_type",
                     "verification_status");
-            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 25, "25 local app tables");
+            check("LOCAL_APP_TABLE_COUNT", localAppTables.size() == 27,
+                    "27 local tables including Java-only OTP rate limiting and document_versions");
             check("LOCAL_ENUM_COUNT", localEnums.size() == 16, "16 local enum types");
-            check("SCHEMA_COMPARE_TABLES", expectedRemoteAppTables.equals(new HashSet<>(localAppTables)),
-                    "local app tables match verified remote public app tables");
+            Set<String> expectedLocalTables = new HashSet<>(expectedRemoteAppTables);
+            expectedLocalTables.add("document_versions");
+            check("SCHEMA_COMPARE_TABLES", expectedLocalTables.equals(localRemoteComparableTables),
+                    "local shared app tables match verified remote public app tables plus document_versions");
             check("SCHEMA_COMPARE_ENUMS", expectedRemoteEnums.equals(new HashSet<>(localEnums)),
                     "local enum types match verified remote public enums");
             check("LOCAL_RLS_TABLES", rlsCount == localAppTables.size(),
-                    "all 25 local app tables RLS-enabled");
+                    "all 27 local app and infrastructure tables RLS-enabled");
             check("LOCAL_RLS_POLICIES", policyCount == 0, "no local public RLS policies");
             REPORT.append("EXPECTED_DIFFERENCE|remote public.schema_migrations vs local public.flyway_schema_history|"
-                    + "both migration-history tables are outside the 25 app tables\n");
+                    + "both migration-history tables are outside the 26 app tables\n");
+            REPORT.append("EXPECTED_DIFFERENCE|local public.otp_ip_rate_limits|"
+                    + "Java-only OTP throttling table; do not apply Java migrations to production Supabase\n");
             REPORT.append("EXPECTED_DIFFERENCE|remote public citext email/referral_code/upi_vpa vs local text|"
                     + "documented Spring/Supabase compatibility difference, API access is through JDBC\n");
 

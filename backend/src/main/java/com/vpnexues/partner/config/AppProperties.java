@@ -9,6 +9,8 @@ public record AppProperties(
         int refreshTokenTtlDays,
         int otpTtlSeconds,
         int otpMaxAttempts,
+        int otpIpMaxRequests,
+        int otpIpWindowSeconds,
         boolean otpDevEcho,
         boolean trialMode,
         String corsOrigins,

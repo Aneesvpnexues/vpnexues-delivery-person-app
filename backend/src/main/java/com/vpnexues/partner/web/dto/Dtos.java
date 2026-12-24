@@ -19,27 +19,17 @@ public final class Dtos {
     private Dtos() {}
 
     // ---- Auth ----
-    public record SignupStart(
-            @NotBlank String fullName,
-            @NotBlank String phone,
-            @NotNull Integer cityId,
-            @NotBlank String vehicleType,
-            String referralCode,
-            Boolean acceptedTerms) {}
-
-    public record SignupVerify(@NotBlank String phone, @NotBlank String code) {}
-
-    public record PasswordBody(@NotBlank String password) {}
-
-    public record LoginBody(@NotBlank String phone, @NotBlank String password) {}
-
-    public record PhoneBody(@NotBlank String phone) {}
-
-    public record ResetVerify(@NotBlank String phone, @NotBlank String code, @NotBlank String password) {}
-
     public record RefreshBody(@NotBlank String refreshToken) {}
 
     public record FirebaseExchange(@NotBlank @Size(max = 4096) String idToken) {}
+
+    public record FirebaseSignup(
+            @NotBlank @Size(max = 4096) String idToken,
+            @NotBlank @Size(min = 2, max = 80) String fullName,
+            @Positive Integer cityId,
+            @NotBlank String vehicleType,
+            @Size(max = 80) String referralCode,
+            @NotNull Boolean acceptedTerms) {}
 
     // ---- Partner ----
     public record UpdateMe(String email, String dateOfBirth, String bloodGroup, String address, String language) {}
@@ -48,7 +38,7 @@ public final class Dtos {
 
     public record SettingsBody(Boolean autoAcceptNearby, String navigationApp, Boolean newOrderSound,
                                Boolean payoutAlerts, Boolean offersCampaigns, Boolean darkModeAtNight,
-                               Boolean dataSaver, Boolean voiceNavigation, Boolean fingerprintUnlock) {}
+                               Boolean dataSaver, Boolean voiceNavigation) {}
 
     public record RadiusBody(@NotNull Integer radiusKm) {}
 
@@ -59,7 +49,7 @@ public final class Dtos {
     // ---- Documents ----
     public record UploadUrlBody(@NotBlank String contentType, String side) {}
 
-    public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent) {}
+    public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent, String fileUrl) {}
 
     public record VehicleBody(@NotBlank String type, @NotBlank String registrationNumber,
                               String makeModel, Integer year, String colour, String fuel) {}
@@ -91,6 +81,7 @@ public final class Dtos {
     public record SosBody(String kind, Double lat, Double lng, String orderId, String details) {}
 
     public record ContactBody(@NotBlank String name, @NotBlank String relationship, @NotBlank String phone, Boolean isPrimary) {}
+    public record ContactUpdateBody(@NotBlank String name, @NotBlank String relationship, @NotBlank String phone) {}
 
     public record RatingBody(@NotNull Integer stars, String comment, String appVersion) {}
 
@@ -127,6 +118,9 @@ public final class Dtos {
     }
 
     public record AssignBody(@NotBlank String partnerId) {}
+
+    /** Payload for a future authenticated seller event integration; no public endpoint accepts it yet. */
+    public record SellerConfirmBody(@Size(max = 80) String actor) {}
 
     public record CancelBody(@NotBlank String reason) {}
 

@@ -31,10 +31,10 @@ public class PartnerService {
                 "SELECT p.id, p.partner_code, p.full_name, p.phone, p.email, p.status, p.kyc_status, p.is_online, p.language, " +
                         "p.date_of_birth, p.blood_group, p.address, p.rating, p.referral_code, p.vehicle_type, p.delivery_radius_km, " +
                         "p.created_at AS partner_since, " +
-                        "json_build_object('id', c.id, 'name', c.name) AS city, " +
+                        "CASE WHEN c.id IS NULL THEN NULL ELSE json_build_object('id', c.id, 'name', c.name) END AS city, " +
                         "CASE WHEN h.id IS NULL THEN NULL ELSE json_build_object('id', h.id, 'name', h.name) END AS hub, " +
                         "(SELECT count(*) FROM orders o WHERE o.partner_id = p.id AND o.status = 'delivered') AS deliveries " +
-                        "FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
+                        "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
                 current.partnerId());
         if (p == null) throw ApiException.notFound("Partner");
         return p;
@@ -82,16 +82,26 @@ public class PartnerService {
         }
         if (sets.isEmpty()) return Json.map("ok", true);
         args.add(current.partnerId());
-        db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+        try {
+            int updated = db.update("UPDATE partners SET " + String.join(", ", sets) + " WHERE id = ?", args.toArray());
+            if (updated != 1) throw ApiException.notFound("Partner");
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            if (b.email() != null) {
+                throw ApiException.conflict("EMAIL_IN_USE", "This email is already linked to another account");
+            }
+            throw e;
+        }
         return Json.map("ok", true);
     }
 
     public Map<String, Object> setOnline(Dtos.OnlineBody b) {
         boolean online = Boolean.TRUE.equals(b.online());
-        Map<String, Object> p = db.one("SELECT status FROM partners WHERE id = ?", current.partnerId());
+        Map<String, Object> p = db.one("SELECT status::text AS status, kyc_status::text AS kyc_status " +
+                "FROM partners WHERE id = ?", current.partnerId());
         if (p == null) throw ApiException.notFound("Partner");
-        if (online && !"active".equals(String.valueOf(p.get("status")))) {
-            throw ApiException.forbidden("NOT_ACTIVE", "Finish verification before going online");
+        if (online && (!"active".equals(String.valueOf(p.get("status")))
+                || !"verified".equals(String.valueOf(p.get("kycStatus"))))) {
+            throw ApiException.forbidden("NOT_ELIGIBLE", "Complete account and identity verification before going online");
         }
         db.update("UPDATE partners SET is_online = ?, last_online_at = CASE WHEN ? THEN now() ELSE last_online_at END WHERE id = ?",
                 online, online, current.partnerId());
@@ -100,7 +110,13 @@ public class PartnerService {
 
     public Map<String, Object> settings() {
         Map<String, Object> s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
-        return s == null ? Map.of() : s;
+        if (s == null) {
+            // Legacy accounts may predate the settings row. Use schema defaults once.
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT (partner_id) DO NOTHING", current.partnerId());
+            s = db.one("SELECT * FROM partner_settings WHERE partner_id = ?", current.partnerId());
+        }
+        if (s == null) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings are unavailable");
+        return s;
     }
 
     public Map<String, Object> patchSettings(Dtos.SettingsBody b) {
@@ -118,19 +134,27 @@ public class PartnerService {
         if (b.darkModeAtNight() != null) { sets.add("dark_mode_at_night = ?"); args.add(b.darkModeAtNight()); }
         if (b.dataSaver() != null) { sets.add("data_saver = ?"); args.add(b.dataSaver()); }
         if (b.voiceNavigation() != null) { sets.add("voice_navigation = ?"); args.add(b.voiceNavigation()); }
-        if (b.fingerprintUnlock() != null) { sets.add("fingerprint_unlock = ?"); args.add(b.fingerprintUnlock()); }
-        if (!sets.isEmpty()) {
-            args.add(current.partnerId());
-            db.update("UPDATE partner_settings SET " + String.join(", ", sets) + " WHERE partner_id = ?", args.toArray());
-        }
-        return settings();
+        String partnerId = current.partnerId();
+        return db.inTx(() -> {
+            db.update("INSERT INTO partner_settings (partner_id) VALUES (?) ON CONFLICT (partner_id) DO NOTHING", partnerId);
+            if (!sets.isEmpty()) {
+                args.add(partnerId);
+                int updated = db.update("UPDATE partner_settings SET " + String.join(", ", sets) + " WHERE partner_id = ?", args.toArray());
+                if (updated != 1) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings could not be saved");
+            }
+            Map<String, Object> persisted = settings();
+            if (persisted.isEmpty()) throw ApiException.conflict("SETTINGS_NOT_SAVED", "Account settings could not be saved");
+            return persisted;
+        });
     }
 
     public Map<String, Object> zone() {
         Map<String, Object> z = db.one(
-                "SELECT p.delivery_radius_km, h.id AS hub_id, h.name AS hub_name, h.lat, h.lng, h.allowed_radii_km, " +
-                        "h.recommended_radius_km, h.areas_by_radius, c.name AS city " +
-                        "FROM partners p JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
+                "SELECT p.delivery_radius_km, h.id AS hub_id, h.name AS hub_name, h.lat, h.lng, " +
+                        "COALESCE(h.allowed_radii_km, '{3,5,7}'::smallint[]) AS allowed_radii_km, " +
+                        "COALESCE(h.recommended_radius_km, 5) AS recommended_radius_km, " +
+                        "COALESCE(h.areas_by_radius, '{}'::jsonb) AS areas_by_radius, c.name AS city " +
+                        "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
                 current.partnerId());
         if (z == null) throw ApiException.notFound("Partner");
         return z;
@@ -140,12 +164,31 @@ public class PartnerService {
         if (b.radiusKm() == null || b.radiusKm() <= 0) {
             throw ApiException.badRequest("INVALID_RADIUS", "Choose a valid delivery radius");
         }
-        int n = db.update(
-                "UPDATE partners p SET delivery_radius_km = ? FROM hubs h " +
-                        "WHERE p.id = ? AND h.id = p.hub_id AND ?::int = ANY(h.allowed_radii_km) RETURNING p.delivery_radius_km",
-                b.radiusKm(), current.partnerId(), b.radiusKm());
-        if (n == 0) throw ApiException.badRequest("RADIUS_NOT_ALLOWED", "This radius is not available for your hub");
+        Map<String, Object> p = db.one(
+                "SELECT p.hub_id, h.allowed_radii_km FROM partners p LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?",
+                current.partnerId());
+        if (p == null) throw ApiException.notFound("Partner");
+
+        List<Integer> allowed = parseAllowedRadii(p.get("allowedRadiiKm"));
+        if (allowed.isEmpty()) allowed = List.of(3, 5, 7);
+        if (!allowed.contains(b.radiusKm())) {
+            String msg = p.get("hubId") != null
+                    ? "This radius is not available for your hub"
+                    : "Choose one of the available delivery radii";
+            throw ApiException.badRequest("RADIUS_NOT_ALLOWED", msg);
+        }
+
+        db.update("UPDATE partners SET delivery_radius_km = ? WHERE id = ?", b.radiusKm(), current.partnerId());
         return Json.map("radiusKm", b.radiusKm());
+    }
+
+    private static List<Integer> parseAllowedRadii(Object value) {
+        if (!(value instanceof List<?> list)) return List.of();
+        List<Integer> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Number n) out.add(n.intValue());
+        }
+        return out;
     }
 
     public Map<String, Object> changeRequest(Dtos.ChangeRequest b) {
@@ -173,8 +216,9 @@ public class PartnerService {
         return Json.map("ok", true);
     }
 
+    /** Active signup/service cities, including the ISO country used by the app picker. */
     public List<Map<String, Object>> cities() {
-        return db.query("SELECT id, name, state FROM cities WHERE is_active ORDER BY name");
+        return db.query("SELECT id, name, state, country_code FROM cities WHERE is_active ORDER BY name");
     }
 
     public List<Map<String, Object>> hubs(int cityId) {

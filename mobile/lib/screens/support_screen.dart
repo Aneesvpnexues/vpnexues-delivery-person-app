@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -9,6 +9,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 /// Temporarily pauses all server/API/database calls in this screen.
 /// Set to `false` when you are ready to reconnect the backend.
@@ -512,11 +513,11 @@ class _SupportScreenState extends State<SupportScreen> {
                               fontWeight: FontWeight.w600,
                               color: C.ink,
                             ),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               border: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
-                              hintText: 'Search: payout, OTP, insurance…',
+                              hintText: tr(context, 'Search: payout, OTP, insurance…'),
                               hintStyle: TextStyle(
                                 color: C.muted,
                                 fontSize: 14.5,
@@ -1096,7 +1097,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               physics: const ClampingScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: all.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final m = all[i];
                 final mine = asString(m['sender']) == 'partner';
@@ -1152,7 +1153,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           Container(
             decoration: BoxDecoration(
               color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              border: Border(top: BorderSide(color: C.line.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               16,
@@ -1172,7 +1173,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _quickReplies.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final item = _quickReplies[i];
                       return OutlinedButton(
@@ -1209,7 +1210,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _faqShortcuts.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
                       final question = _faqShortcuts[i];
                       return InkWell(
@@ -1268,10 +1269,10 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                             fontSize: 14,
                             color: C.ink,
                           ),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             border: InputBorder.none,
                             isCollapsed: true,
-                            hintText: 'Type your message…',
+                            hintText: tr(context, 'Type your message…'),
                             hintStyle: TextStyle(color: C.muted, fontSize: 14),
                           ),
                           onSubmitted: (_) => _send(),

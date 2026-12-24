@@ -1,7 +1,8 @@
 package com.vpnexues.partner.web;
 
-import com.vpnexues.partner.config.AppProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -10,12 +11,10 @@ import java.util.Map;
 @RestController
 public class HealthController {
     private final JdbcTemplate jdbc;
-    private final AppProperties props;
     private final long startedAt = System.currentTimeMillis();
 
-    public HealthController(JdbcTemplate jdbc, AppProperties props) {
+    public HealthController(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.props = props;
     }
 
     @GetMapping("/health")
@@ -24,20 +23,13 @@ public class HealthController {
     }
 
     @GetMapping("/health/ready")
-    public Map<String, Object> ready() {
-        String database;
-        boolean up;
+    public ResponseEntity<Map<String, String>> ready() {
         try {
             jdbc.queryForObject("SELECT 1", Integer.class);
-            database = "up";
-            up = true;
         } catch (Exception e) {
-            database = "down";
-            up = false;
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("status", "unavailable"));
         }
-        return Map.of(
-                "status", up ? "ready" : "degraded",
-                "database", database,
-                "trial", props.trialMode());
+        return ResponseEntity.ok(Map.of("status", "ready"));
     }
 }

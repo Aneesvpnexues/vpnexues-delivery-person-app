@@ -73,7 +73,17 @@ public class EngagementController {
         return service.deleteContact(id);
     }
 
-    @PostMapping("/app-ratings")
+    @PatchMapping("/emergency-contacts/{id}")
+    public Map<String, Object> updateContact(@PathVariable String id, @Valid @RequestBody Dtos.ContactUpdateBody body) {
+        return service.updateContact(id, body);
+    }
+
+    @GetMapping({"/app-rating", "/app-ratings"})
+    public Map<String, Object> myRating() {
+        return service.myRating();
+    }
+
+    @PostMapping({"/app-rating", "/app-ratings"})
     public ResponseEntity<Map<String, Object>> rate(@Valid @RequestBody Dtos.RatingBody body) {
         return ResponseEntity.status(201).body(service.rate(body));
     }

@@ -2,19 +2,21 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MapPin, PackagePlus, ScanQrCode, Star, TriangleAlert, Wallet } from 'lucide-react'
 import { BellBtn, BottomNav, Box, Btn, C, Ic, Logo, P, Pill, Screen, T, Tile, Toggle, pill } from '../components/kit'
-import { date, firstName, greeting, inr, useApi, useSession } from '../api/session'
+import { date, firstName, greeting, inr, useApi, useEarningsSummary, useSession } from '../api/session'
 import { createDemoOrder, orderScreen, statusLabel } from '../api/orders'
-import type { EarningsSummary, OrderListItem } from '../api/types'
+import type { OrderListItem } from '../api/types'
 
 export default function Home() {
   const nav = useNavigate()
   const { me, online, setOnline, trial } = useSession()
   const orders = useApi<OrderListItem[]>('/v1/orders?tab=active')
-  const today = useApi<EarningsSummary>('/v1/earnings/summary?range=today')
+  const today = useEarningsSummary('today')
   const notes = useApi<{ unreadCount: number }>('/v1/notifications?limit=1')
   const [creating, setCreating] = useState(false)
+  const [todayIso] = useState(() => new Date().toISOString())
   const next = orders.data?.[0]
   const queued = (orders.data?.length ?? 0) - 1
+  const todaySummary = today.summary
 
   const demo = async () => {
     setCreating(true)
@@ -26,7 +28,7 @@ export default function Home() {
   return (
     <Screen ol="c">
       <Logo x={20} y={51} s={44} />
-      <T x={76} y={41} w={175} s={12} wt={700} lh={16.8} c={C.muted}>{date(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</T>
+      <T x={76} y={41} w={175} s={12} wt={700} lh={16.8} c={C.muted}>{date(todayIso, { weekday: 'long', day: 'numeric', month: 'long' })}</T>
       <T x={76} y={59} w={170} s={18} wt={700} lh={22.5}>{`${greeting()},\n${firstName(me?.full_name) || 'partner'}`}</T>
       <Box onClick={() => nav(P('1:3533'))} x={251} y={49} w={81} h={48} r={24} bg="#c92526" shadow="0 10px 20px rgba(9,83,52,.2)">
         <Ic icon={TriangleAlert} x={15} y={15} s={16} c="#fff" />
@@ -96,17 +98,17 @@ export default function Home() {
           <T x={37} y={574} s={16} wt={700} lh={22.4}>Your day so far</T>
           <Pill x={265} y={572} w={110} label={online ? 'Online' : 'Offline'} {...(online ? pill.ok : pill.warn)} style={{ justifyContent: 'center' }} />
           <Tile x={37} y={609} icon={Wallet} />
-          <T x={85} y={608} s={15} wt={700} lh={21}>{`${today.data?.deliveries ?? 0} ${today.data?.deliveries === 1 ? 'delivery' : 'deliveries'} today`}</T>
+          <T x={85} y={608} s={15} wt={700} lh={21}>{`${today.summary?.deliveries ?? 0} ${today.summary?.deliveries === 1 ? 'delivery' : 'deliveries'} today`}</T>
           <T x={85} y={629} s={12} lh={16.8} c={C.muted}>Earnings are credited the moment you hand over</T>
-          <T x={260} y={609} w={115} s={17} wt={700} lh={23.8} c={C.accent} align="right">{inr(today.data?.net_paise ?? 0)}</T>
+          <T x={260} y={609} w={115} s={17} wt={700} lh={23.8} c={C.accent} align="right">{inr(todaySummary?.net_paise ?? 0)}</T>
           <Box x={37} y={658} w={338} h={1} bg={C.tint5} />
           <T x={37} y={668} s={13} wt={500} lh={18.2} c={C.green} onClick={() => nav(P('1:1816'))}>View earnings →</T>
         </>
       )}
 
       <Box x={20} y={724} w={372} h={70} r={22} bg="#eef5db" />
-      <T x={37} y={739} s={14} wt={700} lh={22.4}>{`Today: ${inr(today.data?.net_paise ?? 0)} earned`}</T>
-      <T x={37} y={761} w={280} s={11} lh={18.2} c={C.muted}>{`Available to withdraw: ${inr(today.data?.availableBalancePaise ?? 0)}`}</T>
+      <T x={37} y={739} s={14} wt={700} lh={22.4}>{`Today: ${inr(todaySummary?.net_paise ?? 0)} earned`}</T>
+      <T x={37} y={761} w={280} s={11} lh={18.2} c={C.muted}>{`Available to withdraw: ${inr(todaySummary?.availableBalancePaise ?? 0)}`}</T>
       <Box onClick={() => nav(P('1:2083'))} x={330} y={739} w={40} h={40} r={14}><Tile s={40} bg="#f7ebc0" icon={Star} /></Box>
 
       <BottomNav active="home" />

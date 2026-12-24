@@ -1,10 +1,11 @@
+/* oxlint-disable react/only-export-components */
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft as ArrowLeftIcon, Bell, Home, Package, User, Wallet, type LucideIcon } from 'lucide-react'
 import Phone from './Phone'
 import { Backdrop, Box, C, Img, T } from './ui'
 import outline from '../assets/ui/outline.svg'
-import logo from '../assets/logo.png'
+import logo from '../assets/logo.jpeg'
 import { screens } from '../nav'
 import { useSession } from '../api/session'
 

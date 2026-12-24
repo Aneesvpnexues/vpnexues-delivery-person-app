@@ -1,0 +1,32 @@
+# Allow only the Spring Maven descriptor and production source/resources into this build context.
+**
+!pom.xml
+!src/
+!src/main/
+!src/main/**
+
+# Defense in depth if the allowlist above is changed later.
+.env
+.env.*
+**/.env
+**/.env.*
+**/*service-account*.json
+**/*firebase-admin*.json
+**/*private*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/*backup*
+**/*.sql.gz
+**/*.dump
+**/uploads/**
+**/upload/**
+**/node_modules/**
+**/dist/**
+**/target/**
+**/.git/**
+**/*.log
+**/render*.yaml
+**/Dockerfile*
