@@ -19,7 +19,7 @@ import java.util.Set;
 public class MoneyService {
     private static final String METHOD_COLS = "id, type, account_holder_name, account_last4, ifsc, bank_name, branch, account_type, " +
             "upi_vpa, is_primary, is_backup, verification, verified_name, created_at";
-    private static final Set<String> RANGES = Set.of("today", "week", "month", "year");
+    private static final Set<String> RANGES = Set.of("today", "yesterday", "week", "month", "year");
     private static final Set<String> FILTERS = Set.of("all", "earnings", "payouts", "bonuses", "deductions");
 
     private final Db db;
@@ -110,12 +110,17 @@ public class MoneyService {
 
     public Map<String, Object> earnings(String range) {
         String r = range == null ? "today" : range;
-        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, week, month or year");
-        String trunc = switch (r) {
-            case "week" -> "week";
-            case "month" -> "month";
-            case "year" -> "year";
-            default -> "day";
+        if (!RANGES.contains(r)) throw ApiException.badRequest("INVALID_RANGE", "Choose today, yesterday, week, month or year");
+        String istNow = "now() AT TIME ZONE 'Asia/Kolkata'";
+        String todayStart = "date_trunc('day', " + istNow + ") AT TIME ZONE 'Asia/Kolkata'";
+        String window = switch (r) {
+            case "today" -> "created_at >= " + todayStart;
+            case "yesterday" -> "created_at >= (date_trunc('day', " + istNow + ") - interval '1 day') AT TIME ZONE 'Asia/Kolkata' " +
+                    "AND created_at < " + todayStart;
+            case "week" -> "created_at >= date_trunc('week', " + istNow + ") AT TIME ZONE 'Asia/Kolkata'";
+            case "month" -> "created_at >= date_trunc('month', " + istNow + ") AT TIME ZONE 'Asia/Kolkata'";
+            case "year" -> "created_at >= date_trunc('year', " + istNow + ") AT TIME ZONE 'Asia/Kolkata'";
+            default -> throw new IllegalStateException("Unhandled earnings range: " + r);
         };
         String pid = current.partnerId();
         Map<String, Object> totals = db.one(
@@ -124,13 +129,12 @@ public class MoneyService {
                         "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
                         "count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries " +
-                        "FROM wallet_ledger WHERE partner_id = ? AND created_at >= date_trunc(?, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'",
-                pid, trunc);
+                        "FROM wallet_ledger WHERE partner_id = ? AND " + window,
+                pid);
         List<Map<String, Object>> byHour = db.query(
                 "SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise " +
                         "FROM wallet_ledger WHERE partner_id = ? AND type IN ('delivery_base','delivery_distance','tip') " +
-                        "AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' " +
-                        "GROUP BY 1 ORDER BY 1", pid);
+                        "AND " + window + " GROUP BY 1 ORDER BY 1", pid);
         Map<String, Object> balance = db.one("SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = ?", pid);
         Map<String, Object> nextPayout = db.one("SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at");
         Map<String, Object> out = new LinkedHashMap<>();

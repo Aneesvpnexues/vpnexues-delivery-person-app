@@ -3,7 +3,25 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// In-memory data for the debug home. This client never opens a socket.
+///
+/// Earnings are derived from an append-only wallet ledger (`transactions`), just
+/// like the real backend. Completing a local demo order credits delivery_base,
+/// delivery_distance and tip entries so the Today-by-hour graph and the
+/// "Every rupee, explained" breakdown update immediately.
 class LocalDemoClient extends http.BaseClient {
+  LocalDemoClient() {
+    for (final order in orders) {
+      if (order['status'] == 'delivered') {
+        final at = _parseDate(order['deliveredAt']) ?? DateTime.now().toUtc();
+        _creditOrder(order, at);
+      }
+    }
+  }
+
+  static const String demoDeliveryCode = '7391';
+
+  int _ledgerSeq = 0;
+
   final List<Map<String, dynamic>> contacts = [
     {
       'id': 'local-contact',
@@ -89,40 +107,85 @@ class LocalDemoClient extends http.BaseClient {
       'createdAt': DateTime.now().toIso8601String(),
     },
   ];
-  final List<Map<String, dynamic>> transactions = [
-    {
-      'id': 'local-entry',
-      'type': 'delivery_base',
-      'description': 'Sample delivery',
-      'amountPaise': 8500,
-      'createdAt': DateTime.now().toIso8601String(),
-    },
-  ];
+  final List<Map<String, dynamic>> transactions = [];
   final List<Map<String, dynamic>> orders = [
     {
       'id': 'local-order-1',
       'orderCode': 'DEMO101',
       'status': 'assigned',
       'customerName': 'Sample Customer',
+      'customerPhoneMasked': '+91 ••••• 43210',
       'hubName': 'Central Hub',
       'dropAddress': 'Central Market, Bengaluru',
+      'dropInstructions': 'Ring the bell twice. This is a trial order.',
       'distanceKm': 3.2,
       'etaMinutes': 15,
       'crateCount': 2,
+      'payBasePaise': 6000,
+      'payDistancePaise': 2500,
+      'tipPaise': 0,
       'earningPaise': 8500,
-      'createdAt': DateTime.now().toIso8601String(),
+      'pickup': {'name': 'Central Hub', 'lat': 12.9716, 'lng': 77.5946},
+      'crates': [
+        {
+          'position': 1,
+          'label': 'Groceries',
+          'weightGrams': 1200,
+          'qrCode': 'DEMO-CRATE-1',
+          'scanned': false,
+        },
+        {
+          'position': 2,
+          'label': 'Dairy',
+          'weightGrams': 800,
+          'qrCode': 'DEMO-CRATE-2',
+          'scanned': false,
+        },
+      ],
+      'timeline': [
+        {'status': 'created', 'at': DateTime.now().toUtc().toIso8601String()},
+        {'status': 'assigned', 'at': DateTime.now().toUtc().toIso8601String()},
+      ],
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
     },
     {
       'id': 'local-order-2',
       'orderCode': 'DEMO100',
       'status': 'delivered',
       'customerName': 'Sample Customer',
+      'customerPhoneMasked': '+91 ••••• 43210',
       'hubName': 'Central Hub',
       'dropAddress': 'Riverside, Bengaluru',
       'distanceKm': 2.4,
+      'etaMinutes': 12,
+      'crateCount': 2,
+      'payBasePaise': 4500,
+      'payDistancePaise': 2000,
+      'tipPaise': 700,
       'earningPaise': 7200,
-      'createdAt': DateTime.now()
+      'deliveredAt': DateTime.now()
           .subtract(const Duration(hours: 2))
+          .toUtc()
+          .toIso8601String(),
+      'timeline': [
+        {
+          'status': 'picked_up',
+          'at': DateTime.now()
+              .subtract(const Duration(hours: 2, minutes: 20))
+              .toUtc()
+              .toIso8601String(),
+        },
+        {
+          'status': 'delivered',
+          'at': DateTime.now()
+              .subtract(const Duration(hours: 2))
+              .toUtc()
+              .toIso8601String(),
+        },
+      ],
+      'createdAt': DateTime.now()
+          .subtract(const Duration(hours: 3))
+          .toUtc()
           .toIso8601String(),
     },
   ];
@@ -133,6 +196,314 @@ class LocalDemoClient extends http.BaseClient {
         status,
         headers: {'content-type': 'application/json'},
       );
+
+  static DateTime? _parseDate(dynamic raw) {
+    if (raw is DateTime) return raw.toUtc();
+    if (raw == null) return null;
+    return DateTime.tryParse('$raw')?.toUtc();
+  }
+
+  static int _asInt(dynamic v) =>
+      v is num ? v.round() : int.tryParse('$v') ?? 0;
+
+  static DateTime _ist(DateTime at) =>
+      at.toUtc().add(const Duration(hours: 5, minutes: 30));
+
+  static DateTime _istDate(DateTime at) {
+    final ist = _ist(at);
+    return DateTime(ist.year, ist.month, ist.day);
+  }
+
+  bool _completedInRange(Map<String, dynamic> o, String range) {
+    if (range == 'all') return true;
+    final at = _parseDate(
+      o['deliveredAt'] ?? o['cancelledAt'] ?? o['createdAt'],
+    );
+    return at != null && _inRange(at, range);
+  }
+
+  static bool _inRange(DateTime atUtc, String range) {
+    final today = _istDate(DateTime.now());
+    final date = _istDate(atUtc);
+    switch (range) {
+      case 'today':
+        return date == today;
+      case 'yesterday':
+        return date == DateTime(today.year, today.month, today.day - 1);
+      case 'week':
+        final weekStart = DateTime(
+          today.year,
+          today.month,
+          today.day - (today.weekday - 1),
+        );
+        return !date.isBefore(weekStart) && !date.isAfter(today);
+      case 'month':
+        return date.year == today.year && date.month == today.month;
+      case 'year':
+        return date.year == today.year;
+      default:
+        return true;
+    }
+  }
+
+  /// Mirror the backend's wallet ledger credits for a delivered order.
+  int _creditOrder(Map<String, dynamic> order, DateTime atUtc) {
+    final orderId = '${order['id']}';
+    final alreadyCredited = transactions.any(
+      (t) => t['orderId'] == orderId && t['type'] == 'delivery_base',
+    );
+    final base = _asInt(order['payBasePaise']);
+    final distance = _asInt(order['payDistancePaise']);
+    final tip = _asInt(order['tipPaise']);
+    if (alreadyCredited) return base + distance + tip;
+    final code = '${order['orderCode'] ?? ''}';
+    final entries = <List<dynamic>>[
+      ['delivery_base', base, 'Delivery · $code'],
+      ['delivery_distance', distance, 'Distance pay · ${order['distanceKm']} km'],
+      ['tip', tip, 'Customer tip · $code'],
+    ];
+    for (final entry in entries) {
+      final amount = entry[1] as int;
+      if (amount <= 0) continue;
+      transactions.add({
+        'id': ++_ledgerSeq,
+        'type': entry[0],
+        'amountPaise': amount,
+        'orderId': orderId,
+        'orderCode': code,
+        'description': entry[2],
+        'createdAt': atUtc.toIso8601String(),
+      });
+    }
+    return base + distance + tip;
+  }
+
+  Map<String, dynamic> _earningsSummary(String range) {
+    final now = DateTime.now().toUtc();
+    final entries = transactions.where((t) {
+      final at = _parseDate(t['createdAt']);
+      return at != null && _inRange(at, range);
+    });
+    int sumFor(Set<String> types) => entries
+        .where((t) => types.contains(t['type']))
+        .fold<int>(0, (sum, t) => sum + _asInt(t['amountPaise']));
+    const earningsTypes = {
+      'delivery_base',
+      'delivery_distance',
+      'tip',
+      'bonus',
+      'incentive',
+      'deduction',
+    };
+    const hourlyTypes = {'delivery_base', 'delivery_distance', 'tip'};
+    final basePaise = sumFor({'delivery_base'});
+    final distancePaise = sumFor({'delivery_distance'});
+    final extrasPaise = sumFor({'tip', 'bonus', 'incentive'});
+    final netPaise = sumFor(earningsTypes);
+    final deliveries = entries
+        .where((t) => t['type'] == 'delivery_base')
+        .map((t) => t['orderId'])
+        .toSet()
+        .length;
+    final byHour = <int, int>{};
+    for (final entry in entries) {
+      if (!hourlyTypes.contains(entry['type'])) continue;
+      final at = _parseDate(entry['createdAt']);
+      if (at == null) continue;
+      final hour = _ist(at).hour;
+      byHour[hour] =
+          (byHour[hour] ?? 0) + _asInt(entry['amountPaise']);
+    }
+    final hours = byHour.keys.toList()..sort();
+    final availableBalance = transactions.fold<int>(
+      0,
+      (sum, t) => sum + _asInt(t['amountPaise']),
+    );
+    final istNow = _ist(now);
+    final nextMondayIst = DateTime(
+      istNow.year,
+      istNow.month,
+      istNow.day + (8 - istNow.weekday),
+      18,
+    );
+    final nextPayoutUtc = nextMondayIst
+        .subtract(const Duration(hours: 5, minutes: 30))
+        .toUtc();
+    return {
+      'range': range,
+      'netPaise': netPaise,
+      'basePaise': basePaise,
+      'distancePaise': distancePaise,
+      'extrasPaise': extrasPaise,
+      'deliveries': deliveries,
+      'byHour': [
+        for (final hour in hours) {'hour': hour, 'paise': byHour[hour]},
+      ],
+      'availableBalancePaise': availableBalance,
+      'nextWeeklyPayoutAt': nextPayoutUtc.toIso8601String(),
+    };
+  }
+
+  Map<String, dynamic> _newDemoOrder() {
+    final now = DateTime.now().toUtc();
+    final stamp = now.microsecondsSinceEpoch;
+    final id = 'local-order-$stamp';
+    final code =
+        'TRIAL-${stamp.toString().substring(stamp.toString().length - 5)}';
+    final order = <String, dynamic>{
+      'id': id,
+      'orderCode': code,
+      'status': 'assigned',
+      'customerName': 'Trial Customer',
+      'customerPhoneMasked': '+91 ••••• 43210',
+      'hubName': 'Central Hub',
+      'dropAddress': '12, Demo Street, Near Clock Tower (trial order)',
+      'dropInstructions': 'Ring the bell twice. This is a trial order.',
+      'distanceKm': 3.2,
+      'etaMinutes': 14,
+      'crateCount': 2,
+      'payBasePaise': 4500,
+      'payDistancePaise': 1800,
+      'tipPaise': 2000,
+      'earningPaise': 8300,
+      'pickup': {'name': 'Central Hub', 'lat': 12.9716, 'lng': 77.5946},
+      'crates': [
+        {
+          'position': 1,
+          'label': 'Crate 1 · Groceries',
+          'weightGrams': 1200,
+          'qrCode': 'TRIAL-${id.substring(0, 8).toUpperCase()}-1',
+          'scanned': false,
+        },
+        {
+          'position': 2,
+          'label': 'Crate 2 · Dairy',
+          'weightGrams': 800,
+          'qrCode': 'TRIAL-${id.substring(0, 8).toUpperCase()}-2',
+          'scanned': false,
+        },
+      ],
+      'timeline': [
+        {'status': 'created', 'at': now.toIso8601String()},
+        {'status': 'assigned', 'at': now.toIso8601String()},
+      ],
+      'createdAt': now.toIso8601String(),
+    };
+    orders.insert(0, order);
+    return order;
+  }
+
+  Map<String, dynamic>? _findOrder(String id) {
+    for (final order in orders) {
+      if ('${order['id']}' == id) return order;
+    }
+    return null;
+  }
+
+  static List<Map<String, dynamic>> _timeline(Map<String, dynamic> order) =>
+      (order['timeline'] as List? ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+
+  Map<String, dynamic>? _handleOrderPost(
+    String route,
+    Map<String, dynamic> body,
+  ) {
+    final tail = route.substring('/v1/orders/'.length);
+    final parts = tail.split('/');
+    if (parts.length < 2) return null;
+    final order = _findOrder(parts[0]);
+    if (order == null) return null;
+    final action = parts[1];
+    final now = DateTime.now().toUtc().toIso8601String();
+    final timeline = _timeline(order);
+    void record(String status) => timeline.add({'status': status, 'at': now});
+
+    switch (action) {
+      case 'accept':
+        if (order['status'] != 'assigned' && order['status'] != 'accepted') {
+          return {'error': {'code': 'BAD_ORDER_STATE', 'message': 'Order cannot be accepted'}};
+        }
+        order['status'] = 'accepted';
+        order['acceptedAt'] = now;
+        record('accepted');
+        order['timeline'] = timeline;
+        return order;
+      case 'reject':
+        if (order['status'] != 'assigned' && order['status'] != 'accepted') {
+          return {'error': {'code': 'BAD_ORDER_STATE', 'message': 'Order cannot be rejected'}};
+        }
+        order['status'] = 'cancelled';
+        order['cancelledAt'] = now;
+        order['rejectReason'] = body['reason'];
+        record('cancelled');
+        order['timeline'] = timeline;
+        return {'ok': true};
+      case 'crates':
+        if (parts.length >= 3 && parts[2] == 'scan') {
+          final qr = '${body['qrCode'] ?? ''}'.trim().toUpperCase();
+          final crates = (order['crates'] as List? ?? const [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          for (final crate in crates) {
+            final expected = '${crate['qrCode'] ?? ''}'.toUpperCase();
+            if (qr == expected ||
+                ('${crate['trialQr'] ?? ''}'.toUpperCase() == qr && qr.isNotEmpty)) {
+              crate['scanned'] = true;
+              order['crates'] = crates;
+              final scanned = crates.where((c) => c['scanned'] == true).length;
+              return {
+                'crate': {
+                  'position': crate['position'],
+                  'label': crate['label'],
+                },
+                'scanned': scanned,
+                'total': crates.length,
+                'complete': scanned == crates.length,
+              };
+            }
+          }
+          return {'error': {'code': 'QR_MISMATCH', 'message': 'This crate does not belong to this order'}};
+        }
+        return null;
+      case 'pickup':
+        if (order['status'] != 'accepted' && order['status'] != 'assigned') {
+          return {'error': {'code': 'BAD_ORDER_STATE', 'message': 'Order cannot be picked up'}};
+        }
+        order['status'] = 'picked_up';
+        order['pickedUpAt'] = now;
+        record('picked_up');
+        order['timeline'] = timeline;
+        return order;
+      case 'arrive':
+        if (order['status'] != 'picked_up') {
+          return {'error': {'code': 'BAD_ORDER_STATE', 'message': 'Mark the order as picked up first'}};
+        }
+        order['status'] = 'arrived';
+        order['arrivedAt'] = now;
+        record('arrived');
+        order['timeline'] = timeline;
+        return {'status': 'arrived'};
+      case 'deliver':
+        if (order['status'] != 'arrived') {
+          return {'error': {'code': 'BAD_ORDER_STATE', 'message': 'Mark the order as arrived first'}};
+        }
+        if ('${body['code'] ?? ''}' != demoDeliveryCode) {
+          return {'error': {'code': 'CODE_INVALID', 'message': 'Demo delivery code is $demoDeliveryCode'}};
+        }
+        order['status'] = 'delivered';
+        order['deliveredAt'] = now;
+        record('delivered');
+        order['timeline'] = timeline;
+        final earned = _creditOrder(order, DateTime.parse(now));
+        return {'status': 'delivered', 'earnedPaise': earned};
+      case 'feedback':
+        order['dropOffEase'] = body['dropOffEase'];
+        return {'ok': true};
+      default:
+        return null;
+    }
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -157,11 +528,13 @@ class LocalDemoClient extends http.BaseClient {
           return _reply([]);
         case '/v1/orders':
           final tab = request.url.queryParameters['tab'];
+          final range = request.url.queryParameters['range'] ?? 'today';
           return _reply(
             orders
                 .where(
                   (o) => tab == 'completed'
-                      ? o['status'] == 'delivered'
+                      ? o['status'] == 'delivered' &&
+                          _completedInRange(o, range)
                       : o['status'] != 'delivered',
                 )
                 .toList(),
@@ -180,31 +553,16 @@ class LocalDemoClient extends http.BaseClient {
         case '/v1/transactions':
           return _reply({'items': transactions});
         case '/v1/earnings/summary':
-          final multiplier = switch (request.url.queryParameters['range']) {
-            'week' => 5,
-            'month' => 20,
-            'year' => 120,
-            'yesterday' => 2,
-            _ => 1,
-          };
-          return _reply({
-            'netPaise': 12500 * multiplier,
-            'basePaise': 8000 * multiplier,
-            'distancePaise': 3000 * multiplier,
-            'extrasPaise': 1500 * multiplier,
-            'deliveries': 4 * multiplier,
-            'availableBalancePaise': 12500,
-            'byHour': [
-              {'hour': 10, 'paise': 5000 * multiplier},
-              {'hour': 15, 'paise': 7500 * multiplier},
-            ],
-          });
+          return _reply(
+            _earningsSummary(
+              request.url.queryParameters['range'] ?? 'today',
+            ),
+          );
       }
       if (route.startsWith('/v1/orders/')) {
         final id = route.substring('/v1/orders/'.length);
-        for (final order in orders) {
-          if (order['id'] == id) return _reply(order);
-        }
+        final order = _findOrder(id);
+        if (order != null) return _reply(order);
       }
       if (RegExp(r'^/v1/cities/[^/]+/hubs$').hasMatch(route)) {
         return _reply([partner['hub']]);
@@ -219,6 +577,24 @@ class LocalDemoClient extends http.BaseClient {
         final decoded = jsonDecode(request.body);
         if (decoded is Map<String, dynamic>) body = decoded;
       } catch (_) {}
+    }
+    if (request.method == 'POST' && route == '/v1/demo-order') {
+      final order = _newDemoOrder();
+      return _reply({
+        'orderId': order['id'],
+        'orderCode': order['orderCode'],
+        'demoCode': demoDeliveryCode,
+      });
+    }
+    if (request.method == 'POST' && route.startsWith('/v1/orders/')) {
+      final result = _handleOrderPost(route, body);
+      if (result != null) {
+        final error = result['error'];
+        return _reply(
+          result,
+          error is Map ? (error['code'] == 'CODE_INVALID' ? 400 : 409) : 200,
+        );
+      }
     }
     if (request.method == 'PATCH' && route == '/v1/me/settings') {
       settings.addAll(body);

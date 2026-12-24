@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
+import 'home_shell.dart';
 import 'sos_screen.dart';
 import '../i18n/tr_text.dart';
 
@@ -162,7 +163,23 @@ class _TripScreenState extends State<TripScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
-          RoundBtn(icon: LucideIcons.arrowLeft, y: 54, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(
+            icon: LucideIcons.arrowLeft,
+            y: 54,
+            onTap: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+                return;
+              }
+              widget.state.setHomeTabIndex(0);
+              Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                MaterialPageRoute<void>(
+                  builder: (_) => HomeShell(state: widget.state),
+                ),
+                (route) => false,
+              );
+            },
+          ),
           DBox(
             x: 95,
             y: 48,

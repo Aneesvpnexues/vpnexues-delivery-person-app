@@ -7,6 +7,9 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import 'grievance_officer_screen.dart';
+import 'open_source_licenses_screen.dart';
+import 'partner_terms_screen.dart';
 import 'privacy_policy_screen.dart';
 import '../i18n/tr_text.dart';
 
@@ -93,6 +96,21 @@ class _AboutScreenState extends State<AboutScreen> {
     } catch (_) {}
   }
 
+  void _openLink(String label) {
+    final Widget? screen = switch (label) {
+      'Partner terms of service' => const PartnerTermsScreen(),
+      'Privacy policy' => const PrivacyPolicyScreen(),
+      'Grievance officer' => const GrievanceOfficerScreen(),
+      'Open-source licences' => const OpenSourceLicensesScreen(),
+      _ => null,
+    };
+    if (screen == null) {
+      showToast(context, '$label will open here once it’s published');
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  }
+
   List<Widget> _buildLinks(double y) {
     const heights = [48.0, 48.0, 72.0, 48.0];
     final out = <Widget>[];
@@ -113,21 +131,7 @@ class _AboutScreenState extends State<AboutScreen> {
           height: h,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (_links[i].$1 == 'Privacy policy') {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const PrivacyPolicyScreen(),
-                  ),
-                );
-                return;
-              }
-              showToast(
-                context,
-                "${_links[i].$1} will open here once it’s published. "
-                "This content isn't available yet.",
-              );
-            },
+            onTap: () => _openLink(_links[i].$1),
             child: Row(
               children: [
                 Expanded(
@@ -376,10 +380,7 @@ class _AboutScreenState extends State<AboutScreen> {
                                       color: C.tint5,
                                     ),
                                   InkWell(
-                                    onTap: () => showToast(
-                                      context,
-                                      '${_links[i].$1} will open here once it’s published',
-                                    ),
+                                    onTap: () => _openLink(_links[i].$1),
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 16,

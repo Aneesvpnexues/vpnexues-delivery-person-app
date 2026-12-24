@@ -105,9 +105,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             w: 372,
             h: 180,
             r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
           ),
           _row(
             0,
@@ -167,9 +175,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             w: 372,
             h: 169,
             r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
           ),
           _row(
             0,
@@ -213,9 +229,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             w: 372,
             h: 168,
             r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
           ),
           _row(
             0,
@@ -283,9 +307,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             w: 372,
             h: 126,
             r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.outline
+                  : C.line,
+            ),
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 20, .04),
           ),
           _row(
             0,
@@ -596,13 +628,21 @@ class _LanguageScreenState extends State<LanguageScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 15),
                     decoration: BoxDecoration(
                       color: _sel == _langs[i].$4
-                          ? const Color(0xFFE6F2D6)
-                          : Colors.white,
+                          ? (Theme.of(context).brightness == Brightness.dark
+                              ? Theme.of(context).colorScheme.surfaceContainerHighest
+                              : const Color(0xFFE6F2D6))
+                          : (Theme.of(context).brightness == Brightness.dark
+                              ? Theme.of(context).colorScheme.surface
+                              : Colors.white),
                       borderRadius: BorderRadius.circular(22),
                       border: Border.all(
                         color: _sel == _langs[i].$4
-                            ? const Color(0xFFD3E6BD)
-                            : C.line,
+                            ? (Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.primary
+                                : const Color(0xFFD3E6BD))
+                            : (Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.outline
+                                : C.line),
                       ),
                     ),
                     child: Row(
@@ -637,19 +677,23 @@ class _LanguageScreenState extends State<LanguageScreen> {
                             children: [
                               Text(
                                 _langs[i].$2,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 17,
                                   fontWeight: FontWeight.w700,
-                                  color: C.ink,
+                                  color: Theme.of(context).brightness == Brightness.dark
+                                      ? Theme.of(context).colorScheme.onSurface
+                                      : C.ink,
                                 ),
                               ),
                               Text(
                                 _langs[i].$3,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12,
-                                  color: C.muted,
+                                  color: Theme.of(context).brightness == Brightness.dark
+                                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                                      : C.muted,
                                 ),
                               ),
                             ],

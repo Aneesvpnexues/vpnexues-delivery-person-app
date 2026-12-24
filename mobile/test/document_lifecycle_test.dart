@@ -67,6 +67,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: DocsScreen(state: AppState(api))));
     await tester.pumpAndSettle();
     expect(find.text('Renewal pending'), findsOneWidget);
+    await tester.ensureVisible(find.text('Driving licence'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Driving licence'));
     await tester.pumpAndSettle();
     expect(find.text('Renewal in review'), findsOneWidget);

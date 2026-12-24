@@ -1,6 +1,7 @@
 import 'emergency_contact_editor.dart';
 
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -400,10 +401,17 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     final displayName = _displayName(asString(me['fullName']), rawPhone);
     return Scaffold(
       backgroundColor: C.bg,
+      extendBodyBehindAppBar: true,
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        backgroundColor: C.bg,
+        backgroundColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+        ),
         leading: IconButton(
           tooltip: 'Back',
           icon: const Icon(LucideIcons.arrowLeft, color: C.ink),
@@ -420,8 +428,24 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
         ),
       ),
       body: Stack(
+        clipBehavior: Clip.none,
         children: [
-          const Positioned.fill(child: IgnorePointer(child: Backdrop())),
+          const Positioned.fill(
+            child: IgnorePointer(child: Backdrop(showLeaf: false)),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            width: 86,
+            height: 86,
+            child: IgnorePointer(
+              child: Image.asset(
+                'assets/art/leaves.png',
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
+              ),
+            ),
+          ),
           SafeArea(
             top: false,
             child: SizedBox.expand(
@@ -434,7 +458,12 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 600),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
+                        20,
+                        24,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -475,35 +504,13 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                                     ),
                                   ),
                                 ),
-                                Positioned(
-                                  right: 0,
-                                  bottom: 0,
-                                  child: IconButton(
-                                    tooltip: 'Profile photo',
-                                    onPressed: () => showToast(
-                                      context,
-                                      'Profile photos are provided during identity verification',
-                                    ),
-                                    style: IconButton.styleFrom(
-                                      backgroundColor: C.green,
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(
-                                        color: Colors.white,
-                                        width: 3,
-                                      ),
-                                    ),
-                                    icon: const Icon(
-                                      LucideIcons.camera,
-                                      size: 16,
-                                    ),
-                                  ),
-                                ),
+
                               ],
                             ),
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Photo must match your identity selfie',
+                            'Profile photo is set during identity verification.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: 'Inter',

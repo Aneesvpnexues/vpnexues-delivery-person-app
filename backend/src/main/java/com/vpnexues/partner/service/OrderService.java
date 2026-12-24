@@ -383,18 +383,22 @@ public class OrderService {
                     {"delivery_distance", dist, "Distance pay · " + o.get("distanceKm") + " km"},
                     {"tip", tip, "Customer tip · " + o.get("orderCode")},
             };
+            long credited = 0;
             for (Object[] c : credits) {
                 long amt = ((Number) c[1]).longValue();
                 if (amt <= 0) continue;
-                db.update("INSERT INTO wallet_ledger (partner_id, type, amount_paise, order_id, description) " +
-                        "VALUES (?, ?::ledger_entry_type, ?, ?, ?) ON CONFLICT DO NOTHING", pid, c[0], amt, orderId, c[2]);
+                int inserted = db.update("INSERT INTO wallet_ledger (partner_id, type, amount_paise, order_id, description) " +
+                        "VALUES (?, ?::ledger_entry_type, ?, ?, ?) ON CONFLICT (order_id, type) WHERE order_id IS NOT NULL DO NOTHING",
+                        pid, c[0], amt, orderId, c[2]);
+                if (inserted > 0) credited += amt;
             }
-            return Json.map("ok", true, "earnedPaise", base + dist + tip);
+            return Json.map("ok", true, "earnedPaise", base + dist + tip, "creditedPaise", credited);
         });
         if (!Boolean.TRUE.equals(result.get("ok"))) {
             throw ApiException.badRequest("CODE_INVALID", "That code is not correct. Ask the customer to check their app");
         }
-        return Json.map("status", "delivered", "earnedPaise", result.get("earnedPaise"));
+        return Json.map("status", "delivered", "earnedPaise", result.get("earnedPaise"),
+                "creditedPaise", result.get("creditedPaise"));
     }
 
     public Map<String, Object> feedback(String id, Dtos.FeedbackBody b) {

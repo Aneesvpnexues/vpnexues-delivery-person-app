@@ -191,6 +191,12 @@ void main() {
   test('maps Firebase errors to safe messages', () {
     expect(
       firebasePhoneOtpMessage(
+        FirebaseAuthException(code: 'invalid-phone-number'),
+      ),
+      'Please check your selected country code and enter a valid mobile number.',
+    );
+    expect(
+      firebasePhoneOtpMessage(
         FirebaseAuthException(code: 'invalid-verification-code'),
       ),
       contains('invalid or expired'),
@@ -237,16 +243,17 @@ void main() {
       ),
       contains('Play could not verify'),
     );
-    expect(
-      firebasePhoneOtpMessage(
-        FirebaseAuthException(
-          code: 'unknown',
-          message: 'Error code: 39 (17499)',
-        ),
-        isWeb: false,
+    final error39Message = firebasePhoneOtpMessage(
+      FirebaseAuthException(
+        code: 'unknown',
+        message: 'Error code: 39 (17499)',
       ),
-      contains('internal phone-verification error'),
+      isWeb: false,
     );
+    expect(error39Message, contains('could not send a verification code'));
+    expect(error39Message, isNot(contains('Firebase')));
+    expect(error39Message, isNot(contains('Play services')));
+    expect(error39Message, isNot(contains('diagnostics')));
     expect(
       firebasePhoneOtpMessage(
         FirebaseAuthException(

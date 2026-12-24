@@ -93,4 +93,38 @@ void main() {
     expect(find.text('Enter or choose your city'), findsOneWidget);
     expect(find.byType(SignupScreen), findsOneWidget);
   });
+
+  testWidgets('mobile validation error matches helper text without country code', (
+    tester,
+  ) async {
+    final state = await buildState(
+      MockClient(
+        (_) async => throw StateError('Invalid signup must not call the API'),
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: SignupScreen(state: state)));
+
+    await tester.enterText(find.byType(TextField).at(0), 'Test Partner');
+    await tester.enterText(find.byType(TextField).at(1), '07148');
+    await tester.tap(find.text('SEND OTP'));
+    await pumpDismissedToast(tester);
+
+    expect(
+      find.text('Include your number without the country code.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Enter a valid mobile number (6–13 digits, without the country code).',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Enter a valid mobile number with 8–15 digits including the country code.',
+      ),
+      findsNothing,
+    );
+  });
 }

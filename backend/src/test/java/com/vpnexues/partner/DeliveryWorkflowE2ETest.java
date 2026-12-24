@@ -487,6 +487,55 @@ class DeliveryWorkflowE2ETest {
             check("CROSS_PARTNER_LIST_ISOLATED", ((List<?>) otherCompleted.getBody()).stream()
                     .noneMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "order not leaked");
 
+            // Date-range regression: a delivery completed yesterday must not count as today,
+            // while "yesterday" earnings and "all time" order history still include it.
+            // The ledger is append-only, so briefly lift its immutability trigger to
+            // simulate a delivery that happened yesterday.
+            jdbc.execute("ALTER TABLE wallet_ledger DISABLE TRIGGER USER");
+            try {
+                jdbc.update("UPDATE wallet_ledger SET created_at = now() - interval '1 day' WHERE order_id = ?", orderId);
+            } finally {
+                jdbc.execute("ALTER TABLE wallet_ledger ENABLE TRIGGER USER");
+            }
+            jdbc.update("UPDATE orders SET delivered_at = now() - interval '1 day' WHERE id = ?", orderId);
+
+            ResponseEntity<List> completedToday = getList("/v1/orders?tab=completed&range=today", partnerToken);
+            record("ORDERS_COMPLETED_TODAY", "GET", "/v1/orders?tab=completed&range=today", 200, completedToday,
+                    "count=" + completedToday.getBody().size());
+            check("ORDERS_TODAY_EXCLUDES_YESTERDAY", ((List<?>) completedToday.getBody()).stream()
+                    .noneMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "yesterday order not under today");
+
+            ResponseEntity<List> completedAll = getList("/v1/orders?tab=completed&range=all", partnerToken);
+            record("ORDERS_COMPLETED_ALL", "GET", "/v1/orders?tab=completed&range=all", 200, completedAll,
+                    "count=" + completedAll.getBody().size());
+            check("ORDERS_ALL_INCLUDES_YESTERDAY", ((List<?>) completedAll.getBody()).stream()
+                    .anyMatch(o -> orderId.equals(String.valueOf(map(o).get("id")))), "yesterday order under all time");
+
+            ResponseEntity<Map> todayAfter = get("/v1/earnings/summary?range=today", partnerToken);
+            record("EARNINGS_TODAY_AFTER_BACKDATE", "GET", "/v1/earnings/summary?range=today", 200, todayAfter,
+                    "basePaise=" + todayAfter.getBody().get("basePaise") + ",deliveries=" + todayAfter.getBody().get("deliveries"));
+            check("EARNINGS_TODAY_EXCLUDES_YESTERDAY", num(todayAfter.getBody().get("basePaise")) == 0L
+                    && num(todayAfter.getBody().get("distancePaise")) == 0L
+                    && num(todayAfter.getBody().get("deliveries")) == 0L, "today excludes yesterday's delivery");
+            List<Map<String, Object>> todayByHour = (List<Map<String, Object>>) todayAfter.getBody().get("byHour");
+            check("EARNINGS_TODAY_BY_HOUR_EXCLUDES_YESTERDAY", todayByHour.isEmpty(), "today graph has no yesterday buckets");
+
+            ResponseEntity<Map> yesterdaySummary = get("/v1/earnings/summary?range=yesterday", partnerToken);
+            record("EARNINGS_YESTERDAY", "GET", "/v1/earnings/summary?range=yesterday", 200, yesterdaySummary,
+                    "basePaise=" + yesterdaySummary.getBody().get("basePaise") + ",distancePaise=" + yesterdaySummary.getBody().get("distancePaise"));
+            check("EARNINGS_YESTERDAY_STATUS", yesterdaySummary.getStatusCode().value() == 200, "yesterday range accepted");
+            check("EARNINGS_YESTERDAY_BASE", num(yesterdaySummary.getBody().get("basePaise")) == 4000L, "yesterday base=4000");
+            check("EARNINGS_YESTERDAY_DISTANCE", num(yesterdaySummary.getBody().get("distancePaise")) == 1000L, "yesterday distance=1000");
+            check("EARNINGS_YESTERDAY_EXTRAS", num(yesterdaySummary.getBody().get("extrasPaise")) == 500L, "yesterday extras=500");
+            check("EARNINGS_YESTERDAY_DELIVERIES", num(yesterdaySummary.getBody().get("deliveries")) == 1L, "yesterday deliveries=1");
+            List<Map<String, Object>> yesterdayByHour = (List<Map<String, Object>>) yesterdaySummary.getBody().get("byHour");
+            long yesterdayByHourPaise = yesterdayByHour.stream().mapToLong(h -> num(h.get("paise"))).sum();
+            Integer expectedHour = jdbc.queryForObject(
+                    "SELECT extract(hour FROM (now() - interval '1 day') AT TIME ZONE 'Asia/Kolkata')::int", Integer.class);
+            check("EARNINGS_YESTERDAY_BY_HOUR", yesterdayByHourPaise == 5500L
+                    && yesterdayByHour.stream().anyMatch(h -> num(h.get("hour")) == expectedHour && num(h.get("paise")) == 5500L),
+                    "yesterday byHour matches the delivery");
+
             // Local schema inventory for comparison with the verified remote Supabase schema.
             REPORT.append("===== LOCAL SCHEMA INVENTORY =====\n");
             List<Map<String, Object>> tableRows = jdbc.queryForList(

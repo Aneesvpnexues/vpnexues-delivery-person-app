@@ -109,6 +109,8 @@ ThemeData buildDarkTheme() {
     onSecondary: const Color(0xFF142018),
     surface: surface,
     onSurface: textPrimary,
+    onSurfaceVariant: textSecondary,
+    surfaceContainerHighest: const Color(0xFF233229),
     error: const Color(0xFFFF7777),
     outline: border,
   );
@@ -135,13 +137,101 @@ ThemeData buildDarkTheme() {
     ),
 
     textTheme: const TextTheme(
-      bodyMedium: TextStyle(
+      titleLarge: TextStyle(
         fontFamily: 'Inter',
+        fontWeight: FontWeight.w700,
+        color: textPrimary,
+      ),
+      titleMedium: TextStyle(
+        fontFamily: 'Inter',
+        fontWeight: FontWeight.w600,
         color: textPrimary,
       ),
       bodyLarge: TextStyle(
         fontFamily: 'Inter',
         color: textPrimary,
+      ),
+      bodyMedium: TextStyle(
+        fontFamily: 'Inter',
+        color: textPrimary,
+      ),
+      bodySmall: TextStyle(
+        fontFamily: 'Inter',
+        color: textSecondary,
+      ),
+      labelLarge: TextStyle(
+        fontFamily: 'Inter',
+        fontWeight: FontWeight.w600,
+        color: textPrimary,
+      ),
+    ),
+
+    cardTheme: CardThemeData(
+      color: surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: border),
+      ),
+    ),
+
+    dividerTheme: const DividerThemeData(
+      color: border,
+      thickness: 1,
+      space: 1,
+    ),
+
+    listTileTheme: const ListTileThemeData(
+      textColor: textPrimary,
+      iconColor: textSecondary,
+    ),
+
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return const Color(0xFF142018);
+        }
+        return textSecondary;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return primary;
+        }
+        return border;
+      }),
+    ),
+
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: primary,
+        foregroundColor: const Color(0xFF142018),
+        elevation: 0,
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: textPrimary,
+        side: const BorderSide(color: border),
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: primary,
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontWeight: FontWeight.w600,
+        ),
       ),
     ),
 
@@ -150,6 +240,10 @@ ThemeData buildDarkTheme() {
       fillColor: Colors.transparent,
       isDense: true,
       contentPadding: EdgeInsets.zero,
+      hintStyle: TextStyle(
+        fontFamily: 'Inter',
+        color: textSecondary,
+      ),
       border: InputBorder.none,
       enabledBorder: InputBorder.none,
       focusedBorder: InputBorder.none,

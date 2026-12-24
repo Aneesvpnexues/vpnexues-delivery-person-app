@@ -29,6 +29,14 @@ class EmergencyContactValidation {
       value = '+91${value.substring(1)}';
     }
     if (RegExp(r'^91[6-9]\d{9}$').hasMatch(value)) value = '+$value';
+    // Sri Lankan local mobile (e.g. 0712345678) -> +94712345678
+    if (RegExp(r'^07\d{8}$').hasMatch(value)) {
+      value = '+94${value.substring(1)}';
+    }
+    if (RegExp(r'^947\d{8}$').hasMatch(value)) value = '+$value';
+    if (RegExp(r'^\+940\d{9}$').hasMatch(value)) {
+      value = '+94${value.substring(4)}';
+    }
     return RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(value) ? value : null;
   }
 }

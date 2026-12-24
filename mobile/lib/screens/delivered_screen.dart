@@ -37,32 +37,36 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
     super.initState();
     if (widget.demoOrder != null) {
       _order = Map<String, dynamic>.from(widget.demoOrder!);
-      _today = {
-        'deliveries': 2,
-        'netPaise': 17000,
-        'availableBalancePaise': 17000,
-      };
       _loading = false;
-    } else {
-      _load();
     }
+    _load();
   }
 
   Future<void> _load() async {
     if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _order = Map<String, dynamic>.from(widget.demoOrder!);
-        _today = {
-          'deliveries': 2,
-          'netPaise': 17000,
-          'availableBalancePaise': 17000,
-        };
-        _loading = false;
-      });
+      final order = Map<String, dynamic>.from(widget.demoOrder!);
+      final cached = widget.state.earningsFor('today');
+      if (mounted) {
+        setState(() {
+          _order = order;
+          _today = cached == null ? _today : Map<String, dynamic>.from(cached);
+          _loading = false;
+        });
+      }
+      // Demo deliveries are local, so refresh shared earnings to merge them
+      // into the totals, hourly graph and breakdown.
+      await widget.state.refreshAllEarnings(force: true);
+      final summary = widget.state.earningsFor('today');
+      if (mounted && summary != null) {
+        setState(() => _today = Map<String, dynamic>.from(summary));
+      }
       return;
     }
 
+    // Refresh earnings in shared state alongside the order detail so Home and
+    // Earnings reflect this delivery as soon as the partner returns to them.
+    // `force` bypasses any pre-delivery poll that is still in flight.
+    final earningsRefresh = widget.state.refreshAllEarnings(force: true);
     try {
       // The order detail remains usable when the summary is unavailable.
       final order = await widget.state.api.get('/v1/orders/${widget.orderId}');
@@ -72,8 +76,9 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
         _loading = false;
       });
       try {
-        final summary = await widget.state.api.get('/v1/earnings/summary', query: {'range': 'today'});
-        if (mounted && summary is Map) {
+        await earningsRefresh;
+        final summary = widget.state.earningsFor('today');
+        if (mounted && summary != null) {
           setState(() => _today = Map<String, dynamic>.from(summary));
         }
       } catch (_) {

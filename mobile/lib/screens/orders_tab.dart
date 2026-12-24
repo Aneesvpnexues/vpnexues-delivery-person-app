@@ -77,13 +77,10 @@ class _OrdersTabState extends State<OrdersTab> {
   String? _rangeQueryFor(String range) {
     switch (range) {
       case 'today':
-        return 'today';
       case 'week':
-        return 'week';
       case 'month':
-        return 'month';
       case 'all':
-        return null; // backend default/all-time when omitted
+        return range;
     }
     return null;
   }
@@ -183,6 +180,12 @@ class _OrdersTabState extends State<OrdersTab> {
         final status = asString(o['status']).toLowerCase();
         return status != 'delivered' && status != 'cancelled';
       }).toList();
+    } else if (tab == 'upcoming') {
+      // Upcoming shows only orders that are still pending delivery.
+      local = widget.state.demoOrders.where((o) {
+        final status = asString(o['status']).toLowerCase();
+        return status != 'delivered' && status != 'cancelled';
+      }).toList();
     } else {
       local = const [];
     }
@@ -194,9 +197,28 @@ class _OrdersTabState extends State<OrdersTab> {
     ]) {
       final id = asString(order['id']);
       if (id.isNotEmpty && !seen.add(id)) continue;
+      if (!_statusMatchesTab(order, tab)) continue;
       out.add(order);
     }
     return out;
+  }
+
+  bool _statusMatchesTab(Map<String, dynamic> order, String tab) {
+    final status = asString(order['status']).toLowerCase().trim();
+    final isDelivered = status == 'delivered';
+    final isCancelled = status == 'cancelled';
+    switch (tab) {
+      case 'completed':
+        // Delivered orders must appear only in Completed.
+        return isDelivered || isCancelled;
+      case 'upcoming':
+        // Upcoming must never show delivered (or cancelled) orders.
+        return !isDelivered && !isCancelled;
+      case 'active':
+        return !isDelivered && !isCancelled;
+      default:
+        return true;
+    }
   }
 
   Future<void> _openLocalDemo() async {
@@ -241,19 +263,10 @@ class _OrdersTabState extends State<OrdersTab> {
       }
 
       // Refresh from backend so we show the real server order (not a local mock).
+      // Server trial orders stay on the backend only: keeping a local copy in
+      // `state.demoOrders` would make later screens treat it as an on-device
+      // demo order and shadow the server's delivered state.
       await _load();
-      Map<String, dynamic>? created;
-      for (final o in _items) {
-        if (asString(o['id']) == orderId) {
-          created = o;
-          break;
-        }
-      }
-      // If not in current tab/filter, fetch the specific order.
-      created ??= await _fetchOrderById(orderId);
-      if (created != null) {
-        widget.state.upsertDemoOrder(created);
-      }
 
       if (!mounted) return;
 
@@ -286,14 +299,6 @@ class _OrdersTabState extends State<OrdersTab> {
     } finally {
       if (mounted) setState(() => _creatingDemo = false);
     }
-  }
-
-  Future<Map<String, dynamic>?> _fetchOrderById(String id) async {
-    try {
-      final full = await widget.state.api.get('/v1/orders/$id');
-      if (full is Map) return Map<String, dynamic>.from(full);
-    } catch (_) {}
-    return null;
   }
 
   Future<void> _open(Map<String, dynamic> o) async {
@@ -547,9 +552,17 @@ class _OrdersTabState extends State<OrdersTab> {
                   children: [
                     Text(
                       [
-                        (_items.where((o) => o['status'] == 'delivered').length)
+                        (_items
+                                .where((o) =>
+                                    asString(o['status']).toLowerCase() ==
+                                    'delivered')
+                                .length)
                             .toString(),
-                        (_items.where((o) => o['status'] == 'cancelled').length)
+                        (_items
+                                .where((o) =>
+                                    asString(o['status']).toLowerCase() ==
+                                    'cancelled')
+                                .length)
                             .toString(),
                         asDouble(widget.state.partner?['rating'])
                             .toStringAsFixed(1),
@@ -641,10 +654,16 @@ class _OrdersTabState extends State<OrdersTab> {
                     hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.muted),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: Theme.of(context).brightness == Brightness.dark
+                        ? Theme.of(context).colorScheme.surface
+                        : Colors.white,
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(20),
-                      borderSide: const BorderSide(color: C.line),
+                      borderSide: BorderSide(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Theme.of(context).colorScheme.outline
+                            : C.line,
+                      ),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(20),
@@ -695,18 +714,28 @@ class _OrdersTabState extends State<OrdersTab> {
                 height: 460,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Theme.of(context).colorScheme.surface
+                        : Colors.white,
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: C.line),
+                    border: Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Theme.of(context).colorScheme.outline
+                          : C.line,
+                    ),
                   ),
                   child: ListView.separated(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, color: C.tint5),
+                    separatorBuilder: (_, _) => Divider(
+                      height: 1,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Theme.of(context).colorScheme.outline
+                          : C.tint5,
+                    ),
                     itemBuilder: (_, i) {
                       final d = filtered[i];
-                      final ok = d['status'] == 'delivered';
+                      final ok = asString(d['status']).toLowerCase() == 'delivered';
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         child: Row(
@@ -936,14 +965,16 @@ class _OrderCard extends StatelessWidget {
         ? 'Scheduled · ${dateTime(scheduled)}'
         : 'Assigned ${dateTime(order['createdAt'])} · ${asInt(order['crateCount'])} crates';
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       width: 372,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isDark ? scheme.surface : Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: C.line),
-        boxShadow: sh(8, 20, .04),
+        border: Border.all(color: isDark ? scheme.outline : C.line),
+        boxShadow: isDark ? const [] : sh(8, 20, .04),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

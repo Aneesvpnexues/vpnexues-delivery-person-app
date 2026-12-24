@@ -97,6 +97,8 @@ class PartnerApp extends StatelessWidget {
           title: title,
           debugShowCheckedModeBanner: false,
           theme: buildTheme(),
+          darkTheme: buildDarkTheme(),
+          themeMode: state.isDarkMode ? ThemeMode.dark : ThemeMode.light,
           // Screens use a fixed 412x915 design canvas, so very large phone
           // font sizes push text out of its boxes. Cap the text scale at 1.0.
           builder: (context, child) => MediaQuery.withClampedTextScaling(
