@@ -184,172 +184,214 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final trial = mapList(o?['crates']).any((c) => asString(c['trialQr']).isNotEmpty);
 
     return DesignCanvas(
-      child: Stack(
-        children: [
-          const Backdrop(),
-          BackBar(title: 'Hand over order', onBack: () => Navigator.of(context).maybePop()),
-          DBox(
-            x: 283,
-            y: 41,
-            w: 109,
-            h: 55,
-            r: 28,
-            bg: const Color(0xFFE0EFF3),
-            border: Border.all(color: const Color(0xFFCFE3EA)),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                SizedBox(
-                  width: 7,
-                  height: 7,
-                  child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
-                ),
-                SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'At doorstep',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)),
-                  ),
-                ),
-              ],
-            ),
-          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final mq = MediaQuery.of(context);
+          final usableHeight = (mq.size.height - mq.viewPadding.bottom).clamp(0.0, double.infinity);
+          final scale = constraints.maxHeight > 0 ? usableHeight / constraints.maxHeight : 1.0;
+          final keyboardLift = scale > 0 ? (mq.viewInsets.bottom / scale) : 0.0;
+          final bottomPad = (constraints.maxHeight - 816 - 56).clamp(0.0, constraints.maxHeight);
+          final btnBottom = (bottomPad + keyboardLift).clamp(bottomPad, constraints.maxHeight - 56 - 8);
+          final floating = keyboardLift > 0;
 
-          DBox(
-            x: 20,
-            y: 112,
-            w: 372,
-            h: 101,
-            r: 24,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF073E29), Color(0xFF1B7849)],
-            ),
-            shadow: sh(15, 25, .2),
-          ),
-          Positioned(
-            left: 38,
-            top: 135,
-            width: 56,
-            height: 56,
-            child: const Center(child: Icon(LucideIcons.package, size: 24, color: Color(0xFFB6DC45))),
-          ),
-          DTxt('#${asString(o?['orderCode'])} · $crates crates',
-              x: 108, y: 131, s: 12, wt: FontWeight.w700, lh: 16.8, c: const Color(0xFFCFE3D0)),
-          DTxt('Ask $who for their 4-digit delivery code',
-              x: 108, y: 150, w: 265, s: 18, wt: FontWeight.w700, lh: 24, c: Colors.white),
-
-          for (var i = 0; i < 4; i++)
-            Positioned(
-              left: 20 + i * 96.0,
-              top: 236,
-              width: 83,
-              height: 70,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: _focus == i ? C.green : C.line,
-                    width: _focus == i ? 1.5 : 1,
-                  ),
-                  boxShadow: _focus == i ? [BoxShadow(color: C.green.withValues(alpha: .08), spreadRadius: 4)] : null,
-                ),
-                alignment: Alignment.center,
-                child: TextField(
-                  controller: _controllers[i],
-                  focusNode: _nodes[i],
-                  onTap: () => _nodes[i].requestFocus(),
-                  onChanged: (v) => _set(i, v),
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(1)],
-                  textAlign: TextAlign.center,
-                  keyboardType: TextInputType.number,
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 28, fontWeight: FontWeight.w700, color: C.ink),
-                  decoration: const InputDecoration(
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    counterText: '',
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
+          return Stack(
+            children: [
+              const Backdrop(),
+              BackBar(title: 'Hand over order', onBack: () => Navigator.of(context).maybePop()),
+              DBox(
+                x: 283,
+                y: 41,
+                w: 109,
+                h: 55,
+                r: 28,
+                bg: const Color(0xFFE0EFF3),
+                border: Border.all(color: const Color(0xFFCFE3EA)),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: const [
+                    SizedBox(
+                      width: 7,
+                      height: 7,
+                      child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF145B73), shape: BoxShape.circle)),
+                    ),
+                    SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'At doorstep',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF145B73)),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          const DTxt('The customer sees this code in their app and by SMS.',
-              x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
-          if (trial)
-            const DTxt('Trial demo orders use code 7391',
-                x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
 
-          DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
-          for (var i = 0; i < 3; i++)
-            Positioned(
-              left: 36,
-              top: 415 + i * 73,
-              width: 340,
-              height: 73,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (i == 0) {
-                    showToast(context, 'Calls connect through a masked number ($masked). Coming soon.');
-                  } else {
-                    showToast(context, 'Open Help & support from your profile');
-                  }
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: i == 0 ? null : const Border(top: BorderSide(color: C.tint5)),
-                  ),
-                  child: Row(
-                    children: [
-                      Tile(
-                        s: 44,
-                        bg: i == 2 ? const Color(0xFFFFF3BF) : const Color(0xFFEEF5DB),
-                        icon: [LucideIcons.phone, LucideIcons.camera, LucideIcons.messageCircle][i],
-                        isize: 19,
+              DBox(
+                x: 20,
+                y: 112,
+                w: 372,
+                h: 101,
+                r: 24,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF073E29), Color(0xFF1B7849)],
+                ),
+                shadow: sh(15, 25, .2),
+              ),
+              Positioned(
+                left: 38,
+                top: 135,
+                width: 56,
+                height: 56,
+                child: const Center(child: Icon(LucideIcons.package, size: 24, color: Color(0xFFB6DC45))),
+              ),
+              DTxt('#${asString(o?['orderCode'])} · $crates crates',
+                  x: 108, y: 131, s: 12, wt: FontWeight.w700, lh: 16.8, c: const Color(0xFFCFE3D0)),
+              DTxt('Ask $who for their 4-digit delivery code',
+                  x: 108, y: 150, w: 265, s: 18, wt: FontWeight.w700, lh: 24, c: Colors.white),
+
+              for (var i = 0; i < 4; i++)
+                Positioned(
+                  left: 20 + i * 96.0,
+                  top: 236,
+                  width: 83,
+                  height: 70,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: _focus == i ? C.green : C.line,
+                        width: _focus == i ? 1.5 : 1,
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              ['Call $who', 'Leave with security', 'Contact support'][i],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
+                      boxShadow: _focus == i ? [BoxShadow(color: C.green.withValues(alpha: .08), spreadRadius: 4)] : null,
+                    ),
+                    alignment: Alignment.center,
+                    child: TextField(
+                      controller: _controllers[i],
+                      focusNode: _nodes[i],
+                      onTap: () => _nodes[i].requestFocus(),
+                      onChanged: (v) => _set(i, v),
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(1)],
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 28, fontWeight: FontWeight.w700, color: C.ink),
+                      decoration: const InputDecoration(
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        counterText: '',
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                ),
+              const DTxt('The customer sees this code in their app and by SMS.',
+                  x: 20, y: 324, w: 372, s: 13.5, wt: FontWeight.w500, lh: 20, c: C.muted, align: TextAlign.center),
+              if (trial)
+                const DTxt('Trial demo orders use code 7391',
+                    x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
+
+              DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+              const DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
+              for (var i = 0; i < 3; i++)
+                Positioned(
+                  left: 36,
+                  top: 415 + i * 73,
+                  width: 340,
+                  height: 73,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      if (i == 0) {
+                        showToast(context, 'Calls connect through a masked number ($masked). Coming soon.');
+                      } else {
+                        showToast(context, 'Open Help & support from your profile');
+                      }
+                    },
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: i == 0 ? null : const Border(top: BorderSide(color: C.tint5)),
+                      ),
+                      child: Row(
+                        children: [
+                          Tile(
+                            s: 44,
+                            bg: i == 2 ? const Color(0xFFFFF3BF) : const Color(0xFFEEF5DB),
+                            icon: [LucideIcons.phone, LucideIcons.camera, LucideIcons.messageCircle][i],
+                            isize: 19,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  ['Call $who', 'Leave with security', 'Contact support'][i],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  ['Number is masked for privacy', 'Photo proof · needs support approval', 'Average reply under 2 minutes'][i],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              ['Number is masked for privacy', 'Photo proof · needs support approval', 'Average reply under 2 minutes'][i],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
-                            ),
+                          ),
+                          const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+              if (floating)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: btnBottom - 16,
+                  height: 56 + 40,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            C.bg.withValues(alpha: 0),
+                            C.bg.withValues(alpha: 0.96),
+                            C.bg,
                           ],
+                          stops: const [0.0, 0.35, 1.0],
                         ),
                       ),
-                      const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
-                    ],
+                    ),
                   ),
                 ),
+              Positioned(
+                left: 20,
+                bottom: btnBottom,
+                child: Btn(
+                  label: _busy ? 'CONFIRMING…' : 'CONFIRM DELIVERY',
+                  onTap: _busy ? null : _confirm,
+                ),
               ),
-            ),
-
-          Btn(y: 816, label: _busy ? 'CONFIRMING…' : 'CONFIRM DELIVERY', onTap: _busy ? null : _confirm),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
