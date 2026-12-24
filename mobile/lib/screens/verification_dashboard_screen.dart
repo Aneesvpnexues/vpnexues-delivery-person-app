@@ -106,7 +106,7 @@ class _VerificationDashboardScreenState
           throw const FormatException('The verification response is invalid.');
         }
         final data = Map<String, dynamic>.from(response);
-        // Driving licence and vehicle insurance are mandatory, even when the
+        // Driving licence, RC and insurance are mandatory, even when the
         // server does not list them.
         final docs = data['documents'];
         final missing = data['missing'];
@@ -116,7 +116,7 @@ class _VerificationDashboardScreenState
             missing is List) {
           data['missing'] = [
             ...missing,
-            for (final t in ['driving_licence', 'vehicle_insurance'])
+            for (final t in ['driving_licence', 'vehicle_rc', 'vehicle_insurance'])
               if (!docs.any((d) => d is Map && d['type'] == t) &&
                   !missing.contains(t))
                 t,

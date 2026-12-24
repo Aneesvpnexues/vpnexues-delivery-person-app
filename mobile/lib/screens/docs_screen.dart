@@ -396,10 +396,10 @@ class _DocsScreenState extends State<DocsScreen> {
               ),
         )
         .toList();
-    // Driving licence and vehicle insurance are mandatory, even when the
+    // Driving licence, RC and insurance are mandatory, even when the
     // server does not list them.
     if (_data != null && _data!.requiredCount == null) {
-      for (final t in ['driving_licence', 'vehicle_insurance']) {
+      for (final t in ['driving_licence', 'vehicle_rc', 'vehicle_insurance']) {
         if (byType[t] == null && !missing.contains(t)) missing.add(t);
       }
     }
@@ -863,7 +863,7 @@ class _DocsScreenState extends State<DocsScreen> {
                           decoration: BoxDecoration(color: Color(0xFFA9C4A2)),
                         ),
                       ),
-                    if (type == 'driving_licence' || type == 'vehicle_insurance')
+                    if (const ['driving_licence', 'vehicle_rc', 'vehicle_insurance'].contains(type))
                       Positioned(
                         right: 8,
                         top: 6,
