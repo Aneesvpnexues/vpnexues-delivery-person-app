@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
+import '../i18n/tr_text.dart';
+import '../core/api_client.dart';
 
 class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({
@@ -87,9 +89,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -114,6 +117,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
@@ -132,8 +136,11 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     setState(() => _busy = true);
     try {
-      // Dev mode: skip the server call and go straight to the next page.
+      await widget.state.setPassword(_passwordController.text);
+      if (!mounted) return;
       HapticFeedback.mediumImpact();
+      _passwordController.clear();
+      _confirmController.clear();
       showToast(context, 'Password saved');
       if (widget.fromSettings) {
         Navigator.of(context).pop();
@@ -144,6 +151,12 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           ),
         );
       }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      showToast(context, e.message);
+    } catch (_) {
+      if (!mounted) return;
+      showToast(context, 'Could not save your password. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -624,16 +637,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
-    super.key,
     required this.width,
     required this.height,
-    this.opacity = 1,
   });
 
   final String asset;
   final double width;
   final double height;
-  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -643,7 +653,7 @@ class _DesignAsset extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height, opacity: opacity),
+          DSvg(asset, x: 0, y: 0, w: width, h: height),
         ],
       ),
     );
@@ -839,7 +849,7 @@ class _PasswordInputField extends StatelessWidget {
                 disabledBorder: InputBorder.none,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
-                hintText: hintText,
+                hintText: tr(context, hintText),
                 hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 16,
@@ -1174,16 +1184,14 @@ class _StickyPrimaryButton extends StatelessWidget {
           child: Ink(
             height: 56,
             decoration: BoxDecoration(
-              // HEAD's dark-green styling kept; Shizan's kGrad direction hook
-              // is reused so theme-level gradient direction stays shared.
-              gradient: LinearGradient(
-                colors: const [
-                  Color(0xFF064E32), // Dark green
-                  Color(0xFF0B6B43), // Slightly lighter green
-                ],
-                begin: kGrad.begin,
-                end: kGrad.end,
-              ),
+              gradient: const LinearGradient(
+  colors: [
+    Color(0xFF064E32), // Dark green
+    Color(0xFF0B6B43), // Slightly lighter green
+  ],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(

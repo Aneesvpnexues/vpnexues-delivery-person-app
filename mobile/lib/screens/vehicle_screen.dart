@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -85,15 +86,20 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _save() async {
-    if (_reg.text.trim().isEmpty) {
-      showToast(context, 'Enter the registration number');
+    final bad = Validators.vehicleReg(_reg.text) ??
+        Validators.year(_year.text) ??
+        (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
+            ? 'Enter a valid make & model'
+            : null);
+    if (bad != null) {
+      showToast(context, bad);
       return;
     }
     setState(() => _saving = true);
     try {
       await widget.state.api.put('/v1/vehicle', body: {
         'type': _type,
-        'registrationNumber': _reg.text.trim().toUpperCase(),
+        'registrationNumber': _reg.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' '),
         if (_model.text.trim().isNotEmpty) 'makeModel': _model.text.trim(),
         if (_year.text.trim().isNotEmpty) 'year': int.tryParse(_year.text.trim()),
         if (_colour.text.trim().isNotEmpty) 'colour': _colour.text.trim(),

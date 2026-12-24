@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -97,10 +98,11 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     final email = _email.text.trim();
-
-    if (email.isNotEmpty &&
-        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      showToast(context, 'Enter a valid email address');
+    final bad = Validators.email(email) ??
+        Validators.dob(_dob) ??
+        Validators.address(_addr.text);
+    if (bad != null) {
+      showToast(context, bad);
       return;
     }
 

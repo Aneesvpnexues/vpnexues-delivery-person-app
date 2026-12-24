@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/validators.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -335,8 +336,10 @@ Future<void> _sendHapticPattern() async {
     FocusScope.of(context).unfocus();
     final name = _name.text.trim();
     final phone = _phone.text.trim();
-    if (name.isEmpty || phone.replaceAll(RegExp(r'\D'), '').length < 10) {
-      showToast(context, 'Enter a name and a valid phone number');
+    final bad = Validators.name(name, what: "Enter the contact's name") ??
+        Validators.mobile(phone);
+    if (bad != null) {
+      showToast(context, bad);
       return;
     }
     setState(() => _saving = true);
@@ -347,7 +350,7 @@ Future<void> _sendHapticPattern() async {
       await widget.state.api.post('/v1/emergency-contacts', body: {
         'name': name,
         'relationship': _relationship,
-        'phone': phone,
+        'phone': Validators.normalizeMobile(phone),
       });
       savedToServer = true;
     } catch (e) {

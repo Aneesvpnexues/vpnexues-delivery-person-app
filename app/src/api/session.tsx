@@ -64,15 +64,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refreshMe = useCallback(async () => {
-    const mine = epoch.current
     try {
       const m = await api<Me>('/v1/me')
-      if (mine !== epoch.current || !getTokens()) return null // signed out while this was loading
       setMe(m)
       setStatus('in')
       return m
     } catch (e) {
-      if (mine !== epoch.current) return null
       if (!getTokens()) setStatus('out')
       else { setStatus('in'); showError(e) }
       return null
@@ -98,9 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     const t = getTokens()
-    // Sign out on this phone first, right away. Revoking the token on the server can take up to a minute when the
-    // free server is asleep, and must never keep the partner stuck on a screen they chose to leave.
-    epoch.current += 1
+    if (t) await api('/v1/auth/logout', { body: { refreshToken: t.refreshToken }, auth: false }).catch(() => {})
     setTokens(null)
     setMe(null) // This clears state and local storage
     setPendingState(null)

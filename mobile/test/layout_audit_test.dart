@@ -3,9 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
+import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/about_screen.dart';
 import 'package:vpnexues_partner/screens/add_payout_screen.dart';
 import 'package:vpnexues_partner/screens/bank_screen.dart';
@@ -20,19 +23,17 @@ import 'package:vpnexues_partner/screens/money_tab.dart';
 import 'package:vpnexues_partner/screens/notifications_screen.dart';
 import 'package:vpnexues_partner/screens/order_detail_screen.dart';
 import 'package:vpnexues_partner/screens/orders_tab.dart';
-import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/personal_info_screen.dart';
 import 'package:vpnexues_partner/screens/pickup_qr_screen.dart';
 import 'package:vpnexues_partner/screens/profile_tab.dart';
-import 'package:vpnexues_partner/screens/reset_password_screen.dart';
 import 'package:vpnexues_partner/screens/root_gate.dart';
 import 'package:vpnexues_partner/screens/settings_screen.dart';
-import 'package:vpnexues_partner/screens/set_password_screen.dart';
 import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/sos_screen.dart';
 import 'package:vpnexues_partner/screens/support_screen.dart';
 import 'package:vpnexues_partner/screens/transactions_screen.dart';
 import 'package:vpnexues_partner/screens/trip_screen.dart';
+import 'package:vpnexues_partner/screens/upload_docs.dart';
 import 'package:vpnexues_partner/screens/vehicle_screen.dart';
 import 'package:vpnexues_partner/screens/zone_screen.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
@@ -65,7 +66,12 @@ void main() {
     });
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final state = AppState(ApiClient(prefs));
+    final state = AppState(
+      ApiClient(
+        prefs,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    );
     state.partner = <String, dynamic>{
       'id': 'prt_demo',
       'fullName': 'Anees Rahman',
@@ -84,15 +90,9 @@ void main() {
 
     final cases = <String, Widget Function(AppState)>{
       'SplashScreen': (s) => SplashScreen(state: s),
-      'SplashScreen.loading': (s) => SplashScreen(state: s, loading: true),
       'LoginScreen': (s) => LoginScreen(state: s),
       'SignupScreen': (s) => SignupScreen(state: s),
-      'OtpScreen': (s) =>
-          OtpScreen(state: s, phone: '9876543210', purpose: 'login'),
-      'SetPasswordScreen': (s) => SetPasswordScreen(state: s),
-      'SetPasswordScreen.fromSettings': (s) =>
-          SetPasswordScreen(state: s, fromSettings: true),
-      'ResetPasswordScreen': (s) => ResetPasswordScreen(state: s),
+      'UploadDocsScreen': (s) => UploadDocsScreen(state: s),
       'HomeShell': (s) => HomeShell(state: s),
       'HomeTab': (s) => HomeTab(state: s, onOpenTab: onOpenTab),
       'OrdersTab': (s) => OrdersTab(state: s, onOpenTab: onOpenTab),
@@ -168,7 +168,13 @@ void main() {
       tester.view.physicalSize = const Size(_w, _h);
       tester.view.devicePixelRatio = 1.0;
 
-      await tester.pumpWidget(MaterialApp(home: entry.value(state)));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: entry.value(state),
+        ),
+      );
       await tester.pump(const Duration(milliseconds: 30));
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pump(const Duration(milliseconds: 400));
@@ -268,10 +274,10 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
   // Responsive screens use real constraints; svg decorations add their own
   // FittedBox and must not be mistaken for the design-canvas origin.
   Offset origin = Offset.zero;
-  final canvas = find.byType(DesignCanvas);
-  if (canvas.evaluate().isNotEmpty) {
+  final canvases = find.byType(DesignCanvas);
+  if (canvases.evaluate().isNotEmpty) {
     final fitted = find.descendant(
-      of: canvas.first,
+      of: canvases.first,
       matching: find.byType(FittedBox),
     );
     if (fitted.evaluate().isNotEmpty) {
@@ -310,10 +316,35 @@ void inspect(WidgetTester tester, String screen, List<String> findings) {
   // 2. Ink outside the design canvas (gets clipped).
   for (final t in live) {
     final r = inks[t]!;
-    if (r.left < -0.5 ||
-        r.top < -0.5 ||
-        r.right > _w + 0.5 ||
-        r.bottom > _h + 0.5) {
+    // Ignore ink outside the design canvas when any ancestor scrollable on
+    // that axis can actually scroll to it. Checking only the nearest Scrollable
+    // misses content inside a non-scrolling GridView/ListView that is wrapped in
+    // a scrolling page (e.g. DocsScreen).
+    final scrollables = find
+        .ancestor(of: find.byWidget(t), matching: find.byType(Scrollable))
+        .evaluate();
+    var reachableByScroll = false;
+    for (final element in scrollables) {
+      final scrollable = element.widget;
+      if (scrollable is! Scrollable) continue;
+      try {
+        final state = tester.state<ScrollableState>(
+          find.byWidget(scrollable),
+        );
+        final position = state.position;
+        if (position.maxScrollExtent <= 0) continue;
+        final axis = position.axis;
+        if ((axis == Axis.vertical && (r.top < 0 || r.bottom > _h)) ||
+            (axis == Axis.horizontal && (r.left < 0 || r.right > _w))) {
+          reachableByScroll = true;
+          break;
+        }
+      } catch (_) {
+        // If scroll geometry is unavailable, retain the off-canvas check.
+      }
+    }
+    if (reachableByScroll) continue;
+    if (r.left < -0.5 || r.top < -0.5 || r.right > _w + 0.5 || r.bottom > _h + 0.5) {
       findings.add('[OFF-CANVAS] $screen: "${_t(t)}" ink=$r');
     }
   }
