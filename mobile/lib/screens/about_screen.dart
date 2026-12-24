@@ -1,12 +1,13 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'privacy_policy_screen.dart';
+import '../i18n/tr_text.dart';
 
 class AboutScreen extends StatefulWidget {
   const AboutScreen({super.key, required this.state});

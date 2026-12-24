@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 class FirebasePhoneOtpResult {
   const FirebasePhoneOtpResult({
@@ -27,18 +28,27 @@ class FirebasePhoneSendResult {
 }
 
 class PhoneOtpService {
-  PhoneOtpService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
+  PhoneOtpService({FirebaseAuth? auth}) : _authOverride = auth;
 
-  final FirebaseAuth _auth;
+  final FirebaseAuth? _authOverride;
   bool _autoSignInStarted = false;
 
-  bool get isSignedIn => _auth.currentUser != null;
+  FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
+
+  bool get isSignedIn => _authOverride?.currentUser != null || (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
+
+  Future<void> _ensureFirebaseReady() async {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  }
 
   Future<FirebasePhoneSendResult> sendCode({
     required String phoneNumber,
     int? resendToken,
     void Function(FirebasePhoneOtpResult result)? onAutoVerified,
   }) async {
+    await _ensureFirebaseReady();
     _autoSignInStarted = false;
     final completer = Completer<FirebasePhoneSendResult>();
 
@@ -77,6 +87,7 @@ class PhoneOtpService {
   }
 
   Future<FirebasePhoneOtpResult> verifyCode(String verificationId, String smsCode) async {
+    await _ensureFirebaseReady();
     final vid = verificationId.trim();
     final code = smsCode.trim();
     if (vid.isEmpty) {
@@ -95,7 +106,8 @@ class PhoneOtpService {
     if (user == null) {
       throw FirebaseAuthException(code: 'user-not-found', message: 'Firebase sign-in did not return a user.');
     }
-    final idToken = await user.getIdToken(true);
+    // Use the freshly issued token; forcing a refresh adds avoidable latency.
+    final idToken = await user.getIdToken();
     if (idToken == null || idToken.isEmpty) {
       throw FirebaseAuthException(code: 'id-token-unavailable', message: 'Firebase did not return an ID token.');
     }
@@ -114,21 +126,40 @@ class PhoneOtpService {
 }
 
 String normalizeFirebasePhoneNumber(String input) {
-  final raw = input.trim().replaceAll(RegExp(r'[\s-()]'), '');
-  if (!raw.startsWith('+')) {
-    throw const FormatException('Phone number must include the selected country calling code.');
-  }
-  final phone = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
-  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone)) {
+  var raw = input.trim().replaceAll(RegExp(r'[\s\-().]'), '');
+  if (raw.isEmpty) {
     throw const FormatException('Enter a valid international mobile number.');
   }
-  return phone;
+  if (raw.startsWith('00')) raw = '+${raw.substring(2)}';
+  if (raw.startsWith('+')) {
+    raw = '+${raw.substring(1).replaceAll(RegExp(r'\D'), '')}';
+  } else {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    // Bare 10-digit numbers are Indian national numbers. Other bare numbers
+    // are assumed to already include a country calling code.
+    raw = digits.length == 10 ? '+91$digits' : '+$digits';
+  }
+  if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(raw)) {
+    throw const FormatException('Enter a valid international mobile number.');
+  }
+  return raw;
 }
 
 String firebasePhoneOtpMessage(Object error, {String? packageName, String? firebaseProjectId}) {
   if (error is FormatException || error is ArgumentError || error is StateError) {
-    final msg = error.toString();
-    return msg.replaceFirst('FormatException: ', '').replaceFirst('Bad state: ', '').replaceFirst('Invalid argument(s): ', '');
+    final msg = error
+        .toString()
+        .replaceFirst('FormatException: ', '')
+        .replaceFirst('Bad state: ', '')
+        .replaceFirst('Invalid argument(s): ', '')
+        .trim();
+    // Messages produced by this app's own OTP validation are already
+    // user-facing sentences. Anything else (short internal codes/state
+    // messages) is treated as an unexpected verification failure.
+    if (msg.split(RegExp(r'\s+')).length >= 3 && RegExp(r'[A-Za-z]').hasMatch(msg)) {
+      return msg;
+    }
+    return 'Phone verification failed. Please try again.';
   }
   if (error is FirebaseAuthException) {
     switch (error.code) {
@@ -143,13 +174,12 @@ String firebasePhoneOtpMessage(Object error, {String? packageName, String? fireb
       case 'too-many-requests':
         return 'Too many attempts. Please wait before trying again.';
       case 'quota-exceeded':
-        return 'SMS quota is exhausted. Please try again later.';
+        return 'Firebase SMS quota is exhausted. Please try again later.';
       case 'invalid-verification-code':
-        return 'The verification code is incorrect.';
       case 'invalid-verification-id':
       case 'session-expired':
       case 'code-expired':
-        return 'This verification code expired. Please request a new one.';
+        return 'That code is invalid or expired. Request a new one.';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'This number is already linked to another sign-in method.';

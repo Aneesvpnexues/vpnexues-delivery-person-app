@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class PersonalInfoScreen extends StatefulWidget {
   const PersonalInfoScreen({super.key, required this.state});
@@ -93,11 +94,35 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
     }
   }
 
+  static String _displayName(String raw, String phone) {
+    final name = raw.trim();
+    if (name.isEmpty) return 'Not added';
+    final nameDigits = name.replaceAll(RegExp(r'\D'), '');
+    final phoneDigits = phone.replaceAll(RegExp(r'\D'), '');
+    if (nameDigits.length >= 10 && (nameDigits == phoneDigits || phoneDigits.endsWith(nameDigits) || nameDigits.endsWith(phoneDigits))) {
+      return 'Not added';
+    }
+    return name;
+  }
+
+  static String _maskedPhone(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return 'Not added';
+    var local = digits;
+    if (local.length == 12 && local.startsWith('91')) local = local.substring(2);
+    if (local.length == 11 && local.startsWith('0')) local = local.substring(1);
+    if (local.length == 10) return '+91 ${local.substring(0, 5)} ${local.substring(5)}';
+    if (digits.length > 4) return '+${digits.substring(0, digits.length - 5)} ••••• ${digits.substring(digits.length - 5)}';
+    return raw.trim().isEmpty ? 'Not added' : raw.trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = widget.state.partner ?? {};
-    final phone = asString(me['phone']).replaceFirst('+91', '');
-    final masked = phone.length == 10 ? '+91 ${phone.substring(0, 5)} ${phone.substring(5)}' : '+91 $phone';
+    final rawPhone = asString(me['phone']);
+    final masked = _maskedPhone(rawPhone);
+    final phoneVerified = asBool(me['phoneVerified']) || asBool(me['isPhoneVerified']) || asBool(me['mobileVerified']);
+    final displayName = _displayName(asString(me['fullName']), rawPhone);
 
     return DesignCanvas(
       child: Stack(
@@ -152,10 +177,15 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      widget.state.name,
+                      displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: displayName == 'Not added' ? C.muted : C.ink,
+                      ),
                     ),
                   ),
                   Pill(w: 120, label: 'As on Aadhaar', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg),
@@ -178,11 +208,25 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(masked,
-                        style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink)),
+                    child: Text(
+                      masked,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: masked == 'Not added' ? C.muted : C.ink,
+                      ),
+                    ),
                   ),
-                  const Text('Verified',
-                      style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w700, color: C.accent)),
+                  Text(
+                    phoneVerified ? 'Verified' : 'Not verified',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: phoneVerified ? C.accent : C.muted,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -281,7 +325,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
               controller: _addr,
               maxLines: 3,
               style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.ink, height: 22 / 15),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -291,7 +335,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                 filled: false,
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(vertical: 8),
-                hintText: 'House, street, area, city, PIN',
+                hintText: tr(context, 'House, street, area, city, PIN'),
                 hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600, color: C.muted),
               ),
             ),
@@ -326,7 +370,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
                         Text(
                           _ec == null
                               ? 'Not added yet'
-                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) ┬╖ ${_mask(asString(_ec!['phone']))}',
+                              : '${asString(_ec!['name'])} (${asString(_ec!['relationship'])}) · ${_mask(asString(_ec!['phone']))}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: Color(0xFF333333)),
@@ -343,7 +387,7 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
             ),
           ),
 
-          Btn(y: 840, label: _busy ? 'SAVINGΓÇª' : 'SAVE CHANGES', onTap: _busy ? null : _save),
+          Btn(y: 840, label: _busy ? 'SAVING…' : 'SAVE CHANGES', onTap: _busy ? null : _save),
         ],
       ),
     );
@@ -352,6 +396,6 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
   static String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) return phone;
-    return '+91 ΓÇóΓÇóΓÇóΓÇóΓÇó ${digits.substring(digits.length - 5)}';
+    return '+91 ••••• ${digits.substring(digits.length - 5)}';
   }
 }

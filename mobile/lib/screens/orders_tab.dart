@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../ui/design.dart';
 import 'notifications_screen.dart';
 import 'order_detail_screen.dart';
 import 'zone_screen.dart';
+import '../i18n/tr_text.dart';
 
 class OrdersTab extends StatefulWidget {
   const OrdersTab({super.key, required this.state, required this.onOpenTab});
@@ -24,7 +25,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   String _range = 'today';
   final List<Map<String, dynamic>> _items = [];
   bool _loading = true;
+  bool _creatingDemo = false;
   bool _searchOpen = false;
+  bool _loadingInFlight = false;
   final _search = TextEditingController();
   late final AnimationController _enterCtrl;
 
@@ -43,7 +46,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   }
 
   void _onAppStateChanged() {
-    if (mounted) _load();
+    // Refresh when app state changes (e.g. demo order stored), but avoid
+    // overlapping requests.
+    if (mounted && !_loading) _load();
   }
 
   @override
@@ -54,27 +59,55 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     super.dispose();
   }
 
+  String? _rangeQueryFor(String range) {
+    switch (range) {
+      case 'today':
+        return 'today';
+      case 'week':
+        return 'week';
+      case 'month':
+        return 'month';
+      case 'all':
+        return null; // backend default/all-time when omitted
+    }
+    return null;
+  }
+
   Future<void> _load() async {
-    // Demo orders are held in AppState, so the Completed tab can refresh
-    // immediately without depending on the backend.
-    if (!mounted) return;
-    setState(() {
-      _items
-        ..clear()
-        ..addAll(
-          widget.state.demoOrders.where((order) {
-            final status = asString(order['status']);
-            if (_tab == 'completed') {
-              return status == 'delivered' || status == 'cancelled';
-            }
-            if (_tab == 'upcoming') {
-              return status == 'scheduled';
-            }
-            return status != 'delivered' && status != 'cancelled' && status != 'scheduled';
-          }).map((order) => Map<String, dynamic>.from(order)),
-        );
-      _loading = false;
-    });
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
+    final requestedTab = _tab;
+    final requestedRange = _range;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final query = <String, String>{'tab': requestedTab};
+      final range = _rangeQueryFor(requestedRange);
+      if (requestedTab == 'completed' && range != null) query['range'] = range;
+      final res = await widget.state.api.get('/v1/orders', query: query);
+      final list = res is List
+          ? res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      // Ignore stale responses after tab/range changes.
+      if (requestedTab != _tab || requestedRange != _range) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(list);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (requestedTab != _tab || requestedRange != _range) return;
+      setState(() => _loading = false);
+      showToast(context, e is ApiException ? e.message : 'Could not load orders');
+    } finally {
+      _loadingInFlight = false;
+      // If filters changed while a request was in flight, reload latest.
+      if (mounted && (requestedTab != _tab || requestedRange != _range)) {
+        Future.microtask(_load);
+      }
+    }
   }
 
   Future<void> _setOnline() async {
@@ -87,22 +120,74 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   }
 
   Future<void> _demo() async {
+    if (_creatingDemo) return;
+    setState(() => _creatingDemo = true);
     try {
       final res = await widget.state.api.post('/v1/demo-order');
-      final map = res is Map ? Map<String, dynamic>.from(res) : null;
-      if (!mounted || map == null) return;
+      final map = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+      final orderId = asString(map['orderId'], asString(map['id'])).trim();
+      if (orderId.isEmpty) {
+        if (mounted) {
+          showToast(context, 'Demo order was created but no order ID was returned. Pull to refresh orders.');
+          await _load();
+        }
+        return;
+      }
+
+      // Refresh from backend so we show the real server order (not a local mock).
       await _load();
+      Map<String, dynamic>? created;
+      for (final o in _items) {
+        if (asString(o['id']) == orderId) {
+          created = o;
+          break;
+        }
+      }
+      // If not in current tab/filter, fetch the specific order.
+      created ??= await _fetchOrderById(orderId);
+      if (created != null) {
+        widget.state.upsertDemoOrder(created);
+      }
+
       if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(map['orderId'])),
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: orderId,
+        ),
       ));
       await _load();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not create a demo order');
+      if (mounted) {
+        if (e is ApiException && e.status == 403) {
+          showToast(
+            context,
+            'Demo order is not available (HTTP 403). Your account/server is not configured for trial demo orders. Ask backend to allow demo orders for this environment/account.',
+          );
+        } else {
+          final msg = e is ApiException ? e.message : 'Could not create a demo order';
+          showToast(context, msg);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _creatingDemo = false);
     }
   }
 
+  Future<Map<String, dynamic>?> _fetchOrderById(String id) async {
+    try {
+      final full = await widget.state.api.get('/v1/orders/$id');
+      if (full is Map) return Map<String, dynamic>.from(full);
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _open(Map<String, dynamic> o) async {
+    final id = asString(o['id']).trim();
+    if (id.isEmpty) {
+      showToast(context, 'This order is missing an ID and cannot be opened.');
+      return;
+    }
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => OrderDetailScreen(
         state: widget.state,
@@ -660,7 +745,15 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           Positioned(
             left: 56,
             top: y + 305,
-            child: Btn(w: 300, h: 44, fs: 12, kind: BtnKind.yellow, icon: LucideIcons.packagePlus, label: 'CREATE A DEMO ORDER (TRIAL)', onTap: onDemo),
+            child: Btn(
+              w: 300,
+              h: 44,
+              fs: 12,
+              kind: BtnKind.yellow,
+              icon: LucideIcons.packagePlus,
+              label: _creatingDemo ? 'CREATING…' : 'CREATE A DEMO ORDER (TRIAL)',
+              onTap: _creatingDemo ? null : onDemo,
+            ),
           ),
       ],
     );

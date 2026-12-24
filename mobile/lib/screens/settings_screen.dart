@@ -11,6 +11,7 @@ import '../ui/design.dart';
 import 'about_screen.dart';
 import 'reset_password_screen.dart';
 import 'zone_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.state});

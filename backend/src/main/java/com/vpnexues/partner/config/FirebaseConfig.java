@@ -1,5 +1,6 @@
 package com.vpnexues.partner.config;
 
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
@@ -37,8 +38,20 @@ public class FirebaseConfig {
             }
             log.info("Firebase Admin initialized using service account file (path configured).");
         } else {
-            credentials = GoogleCredentials.getApplicationDefault();
-            log.info("Firebase Admin initialized using Application Default Credentials.");
+            // Application Default Credentials are optional for local tests and
+            // for deployments that only verify Firebase ID tokens against
+            // Google's public certificates. Fall back to placeholder
+            // credentials instead of failing application startup (and instead
+            // of hanging on the GCE metadata server outside Google Cloud).
+            try {
+                credentials = GoogleCredentials.getApplicationDefault();
+                log.info("Firebase Admin initialized using Application Default Credentials.");
+            } catch (IOException e) {
+                log.warn("Firebase Application Default Credentials are unavailable ({}); "
+                        + "starting with placeholder credentials. Set FIREBASE_SERVICE_ACCOUNT_PATH "
+                        + "or GOOGLE_APPLICATION_CREDENTIALS to enable Firebase token lookups.", e.getMessage());
+                credentials = GoogleCredentials.create(new AccessToken("firebase-unconfigured", null));
+            }
         }
 
         FirebaseOptions options = FirebaseOptions.builder()

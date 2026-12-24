@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'transactions_screen.dart';
+import '../i18n/tr_text.dart';
 
 class MoneyTab extends StatefulWidget {
   const MoneyTab({super.key, required this.state, required this.onOpenTab});
@@ -23,6 +24,7 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   String _range = 'today';
   bool _loading = true;
   bool _withdraw = false;
+  bool _loadingInFlight = false;
   Timer? _poll;
   late final AnimationController _enterCtrl;
 
@@ -70,8 +72,14 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
   }
 
   Future<void> _load() async {
-    await widget.state.refreshEarnings(range: _range);
-    if (mounted) setState(() => _loading = false);
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
+    try {
+      await widget.state.refreshEarnings(range: _range);
+      if (mounted) setState(() => _loading = false);
+    } finally {
+      _loadingInFlight = false;
+    }
   }
 
   Map<String, dynamic>? get _summary => widget.state.earningsFor(_range);
@@ -427,6 +435,8 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
               ),
             ),
         ],
+          ),
+        ),
       ),
     );
   }

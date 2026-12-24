@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'document_upload_screen.dart';
 import 'docs_screen.dart';
+import '../i18n/tr_text.dart';
 
 class VehicleScreen extends StatefulWidget {
   const VehicleScreen({super.key, required this.state});
@@ -127,7 +128,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
     for (final e in list) {
       if (e.$2 == v) return e.$1;
     }
-    return 'ΓÇô';
+    return '—';
   }
 
   @override
@@ -135,9 +136,9 @@ class _VehicleScreenState extends State<VehicleScreen> {
     final v = _vehicle;
     final me = widget.state.partner ?? {};
     final specs = [
-      ('MAKE & MODEL', asString(v?['makeModel'], 'ΓÇô')),
-      ('YEAR', v?['year'] == null ? 'ΓÇô' : asString(v!['year'])),
-      ('COLOUR', asString(v?['colour'], 'ΓÇô')),
+      ('MAKE & MODEL', asString(v?['makeModel'], '—')),
+      ('YEAR', v?['year'] == null ? '—' : asString(v!['year'])),
+      ('COLOUR', asString(v?['colour'], '—')),
       ('FUEL', _label(_fuels, asString(v?['fuel']))),
       ('OWNER', widget.state.name),
       ('TYPE', _label(_vtypes, asString(v?['type']))),
@@ -189,7 +190,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                     height: 38,
                     child: Center(
                       child: Text(
-                        v == null ? (_loading ? 'ΓÇª' : 'Tap to add') : asString(v['registrationNumber']),
+                        v == null ? (_loading ? 'Loading…' : 'Tap to add') : asString(v['registrationNumber']),
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: v == null ? 13 : 20,
@@ -207,7 +208,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
           DTxt(
             v == null
                 ? 'Add your vehicle to start delivering'
-                : '${_label(_vtypes, asString(v['type']))} ┬╖ ${_label(_fuels, asString(v['fuel']))} ┬╖ ${asString(me['status']) == 'active' ? 'Active for deliveries' : 'Pending approval'}',
+                : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : 'Pending approval'}',
             x: 20,
             y: 317,
             w: 372,
@@ -330,7 +331,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    Btn(w: 324, h: 48, label: _saving ? 'SAVINGΓÇª' : 'SAVE VEHICLE', onTap: _saving ? null : _save),
+                    Btn(w: 324, h: 48, label: _saving ? 'SAVING…' : 'SAVE VEHICLE', onTap: _saving ? null : _save),
                   ],
                 ),
               ),

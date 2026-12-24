@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft as ArrowLeftIcon, Bell, Home, Package, User, Wallet, type LucideIcon } from 'lucide-react'

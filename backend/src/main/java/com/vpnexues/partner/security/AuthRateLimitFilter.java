@@ -20,8 +20,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        return !"POST".equalsIgnoreCase(request.getMethod()) || path == null || !path.startsWith("/v1/auth/");
+        String path = request.getServletPath();
+        if (path == null || path.isBlank()) path = request.getRequestURI();
+        return !"POST".equalsIgnoreCase(request.getMethod()) || !path.startsWith("/v1/auth/");
     }
 
     @Override

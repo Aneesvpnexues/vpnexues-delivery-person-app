@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:country_code_picker/country_code_picker.dart';
@@ -11,6 +11,7 @@ import 'otp_screen.dart';
 import 'reset_password_screen.dart';
 import 'signup_screen.dart';
 import 'support_screen.dart';
+import '../i18n/tr_text.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.state});
@@ -54,9 +55,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -105,13 +107,14 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       if (_tab == 'password') {
         await widget.state.login(normalizedPhone, _password.text.trim());
-        await widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
         final otpService = PhoneOtpService();
         final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
-        await widget.state.saveLoginPhone(normalizedPhone);
+        // Persist locally without delaying navigation.
+        // ignore: discarded_futures
+        widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -623,7 +626,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     MediaQuery.sizeOf(context).height * 0.72,
                   ),
                   searchDecoration: InputDecoration(
-                    hintText: 'Search country or calling code',
+                    hintText: tr(context, 'Search country or calling code'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14,
@@ -709,13 +712,13 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -811,13 +814,13 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Your password',
+              hintText: tr(context, 'Your password'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,

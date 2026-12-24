@@ -1,13 +1,22 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
+import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.api) {
     api.onSessionExpired = () {
+      unawaited(
+        DeliveryOrderListener.instance
+            .setOnline(false, partnerId: '')
+            .catchError(
+              (Object e) => debugPrint('Delivery order listener stop failed: $e'),
+            ),
+      );
       partner = null;
       settings = {};
       unread = 0;
@@ -79,6 +88,22 @@ class AppState extends ChangeNotifier {
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
   final List<Map<String, dynamic>> demoOrders = [];
+
+  // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
+  final List<Map<String, dynamic>> demoOrders = [];
+
+  void upsertDemoOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    final copy = Map<String, dynamic>.from(order);
+    final index =
+        id.isEmpty ? -1 : demoOrders.indexWhere((o) => asString(o['id']) == id);
+    if (index >= 0) {
+      demoOrders[index] = copy;
+    } else {
+      demoOrders.insert(0, copy);
+    }
+    _notify();
+  }
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
@@ -209,9 +234,23 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _bootFuture;
 
+  static String displayNameFrom(String? raw, {String? phone, String fallback = 'Partner'}) {
+    final name = (raw ?? '').trim();
+    if (name.isEmpty) return fallback;
+    final nameDigits = name.replaceAll(RegExp(r'\D'), '');
+    final phoneDigits = (phone ?? '').replaceAll(RegExp(r'\D'), '');
+    if (nameDigits.length >= 10 &&
+        (phoneDigits.isNotEmpty && (nameDigits == phoneDigits || phoneDigits.endsWith(nameDigits) || nameDigits.endsWith(phoneDigits)))) {
+      return fallback;
+    }
+    // If name is just digits and looks like a phone number, don't show it as a name.
+    if (RegExp(r'^\+?[\d\s-]{8,}$').hasMatch(name)) return fallback;
+    return name;
+  }
+
   bool get loggedIn => partner != null;
   bool get online => asBool(partner?['isOnline']);
-  String get name => asString(partner?['fullName'], 'Partner');
+  String get name => displayNameFrom(asString(partner?['fullName']), phone: asString(partner?['phone']));
   String get kycStatus => asString(partner?['kycStatus'], 'not_started');
 
   Map<String, dynamic> get signupDraft => api.getSignupDraft() ?? {};
@@ -222,9 +261,12 @@ class AppState extends ChangeNotifier {
   bool get isLocalizationTestMode => partner?['id'] == 999;
 
   Locale get locale {
-    final String lang = isLocalizationTestMode
-        ? asString(settings['language'], 'en')
-        : asString(partner?['language'], asString(settings['language'], 'en'));
+    // The language picked on this phone wins over the server value.
+    final String lang = asString(
+        settings['appLanguage'],
+        isLocalizationTestMode
+            ? asString(settings['language'], 'en')
+            : asString(partner?['language'], asString(settings['language'], 'en')));
     switch (lang) {
       case 'en': return const Locale('en');
       case 'ta': return const Locale('ta');
@@ -254,7 +296,7 @@ class AppState extends ChangeNotifier {
 
   void applyLocalLanguage(String code) {
     if (partner != null) partner = {...partner!, 'language': code};
-    settings = {...settings, 'language': code};
+    settings = {...settings, 'language': code, 'appLanguage': code};
     api.saveLocalSettings(settings);
     _notify();
   }
@@ -267,7 +309,9 @@ class AppState extends ChangeNotifier {
 
   void _clearSessionState() {
     partner = null;
-    settings = {};
+    final lang = settings['appLanguage'];
+    settings = {'appLanguage': ?lang};
+    api.saveLocalSettings(settings);
     unread = 0;
   }
 
@@ -277,14 +321,41 @@ class AppState extends ChangeNotifier {
 
   Future<void> _runBoot() async {
     booting = true;
+    var openedFromCache = false;
     try {
       await api.restore();
-      await api.flushPendingLogout();
       settings = api.getLocalSettings();
-      await loadCities();
+
+      // Non-blocking: these are not required to decide the initial route.
+      unawaited(api.flushPendingLogout().catchError((Object e) {
+        debugPrint('Pending logout flush failed: $e');
+      }));
+      unawaited(loadCities());
+
       if (api.hasSession) {
+        final cachedPartner = api.getLocalPartner();
+        if (cachedPartner != null) {
+          // Open immediately with the cached session/profile, then refresh
+          // in the background so startup is not blocked by network calls.
+          partner = cachedPartner;
+          offline = false;
+          booting = false;
+          openedFromCache = true;
+          if (!_disposed) notifyListeners();
+          unawaited(_refreshSessionInBackground());
+          return;
+        }
+
         await api.ensureFreshToken();
         await loadMe();
+        try {
+          await DeliveryOrderListener.instance.setOnline(
+            online,
+            partnerId: asString(partner?['id']),
+          );
+        } catch (e) {
+          debugPrint('Delivery order listener setup failed: $e');
+        }
         offline = false;
       } else {
         offline = false;
@@ -301,9 +372,38 @@ class AppState extends ChangeNotifier {
       debugPrintStack(stackTrace: stack);
       offline = true;
     } finally {
-      booting = false;
-      if (!_disposed) notifyListeners();
+      if (!openedFromCache) {
+        booting = false;
+        if (!_disposed) notifyListeners();
+      }
     }
+  }
+
+  Future<void> _refreshSessionInBackground() async {
+    try {
+      await api.ensureFreshToken();
+      await loadMe();
+      try {
+        await DeliveryOrderListener.instance.setOnline(
+          online,
+          partnerId: asString(partner?['id']),
+        );
+      } catch (e) {
+        debugPrint('Delivery order listener setup failed: $e');
+      }
+      offline = false;
+    } on ApiException catch (e) {
+      if (_invalidSession(e)) {
+        await api.expireSession();
+        _clearSessionState();
+      } else {
+        offline = true;
+      }
+    } catch (e) {
+      debugPrint('Background session refresh failed: $e');
+      offline = true;
+    }
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> resumeSession() {
@@ -313,7 +413,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> _doResume() async {
     try {
-      await api.flushPendingLogout();
+      // Non-blocking: don't delay session refresh/user load on logout cleanup.
+      unawaited(api.flushPendingLogout().catchError((Object e) {
+        debugPrint('Pending logout flush failed: $e');
+      }));
       await api.ensureFreshToken();
       await loadMe();
       offline = false;
@@ -351,10 +454,13 @@ class AppState extends ChangeNotifier {
   Future<void> loadMe() async {
     final res = await api.get('/v1/me');
     partner = Map<String, dynamic>.from(res as Map);
-    await api.saveLocalPartner(partner!);
     if (!_disposed) notifyListeners();
-    await _loadSettings();
-    await refreshUnread();
+    // Persist profile and load secondary data in parallel to reduce latency.
+    await Future.wait([
+      api.saveLocalPartner(partner!),
+      _loadSettings(),
+      refreshUnread(),
+    ]);
   }
 
   Future<void> _loadSettings() async {
@@ -383,15 +489,19 @@ class AppState extends ChangeNotifier {
   Future<void> login(String phone, String password) async {
     final res = await api.post('/v1/auth/login', body: {'phone': phone, 'password': password});
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await api.saveLoginPhone(phone);
-    await loadMe();
+    await Future.wait([
+      api.saveLoginPhone(phone),
+      loadMe(),
+    ]);
   }
 
   Future<void> firebaseLogin({required String idToken, required String phone}) async {
     final res = await api.post('/v1/auth/login/firebase', body: {'idToken': idToken, 'phone': phone});
     await api.setTokens(Map<String, dynamic>.from(res as Map));
-    await api.saveLoginPhone(phone);
-    await loadMe();
+    await Future.wait([
+      api.saveLoginPhone(phone),
+      loadMe(),
+    ]);
   }
 
   Future<void> firebaseSignup({required String idToken}) async {
@@ -462,12 +572,20 @@ class AppState extends ChangeNotifier {
   Future<void> toggleOnline(bool value) async {
     final res = await api.put('/v1/me/online', body: {'online': value});
     partner?['isOnline'] = res is Map ? res['online'] : value;
+    await DeliveryOrderListener.instance.setOnline(
+      asBool(partner?['isOnline']),
+      partnerId: asString(partner?['id']),
+    );
     if (!_disposed) notifyListeners();
   }
 
   Future<void> saveSettings(Map<String, dynamic> patch) async {
     final res = await api.patch('/v1/me/settings', body: patch);
-    settings = res is Map ? Map<String, dynamic>.from(res) : {...settings, ...patch};
+    settings = {
+      ...settings,
+      ...patch,
+      if (res is Map) ...Map<String, dynamic>.from(res),
+    };
     await api.saveLocalSettings(settings);
     if (!_disposed) notifyListeners();
   }

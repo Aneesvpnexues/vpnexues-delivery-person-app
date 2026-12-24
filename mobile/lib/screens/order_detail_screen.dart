@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,6 +10,7 @@ import 'handover_screen.dart';
 import 'pickup_qr_screen.dart';
 import 'trip_screen.dart';
 import 'home_shell.dart';
+import '../i18n/tr_text.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({
@@ -71,11 +72,20 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
         _error = null;
       });
+
+      if (order != null &&
+          asString(order['id']) == widget.orderId &&
+          widget.state.demoOrders.any(
+            (item) => asString(item['id']) == widget.orderId,
+          )) {
+        widget.state.upsertDemoOrder(order);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -113,7 +123,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
         updatedOrder['status'] = 'accepted';
         updatedOrder['timeline'] = updatedTimeline;
-
+        widget.state.upsertDemoOrder(updatedOrder);
         if (!mounted) return;
         setState(() {
           _order = updatedOrder;
@@ -124,7 +134,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           PickupQrScreen(
             state: widget.state,
             orderId: widget.orderId,
-            demoOrder: o,
+            demoOrder: _order ?? o,
           ),
         );
       } else {

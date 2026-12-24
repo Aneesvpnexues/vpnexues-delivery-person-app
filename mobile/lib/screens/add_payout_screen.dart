@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class AddPayoutScreen extends StatefulWidget {
   const AddPayoutScreen({super.key, required this.state, required this.mode});
@@ -222,7 +223,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         child: TextField(
           controller: _bank,
           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             filled: false,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
@@ -232,7 +233,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             focusedErrorBorder: InputBorder.none,
             isDense: true,
             contentPadding: EdgeInsets.zero,
-            hintText: 'Bank name (e.g. HDFC Bank)',
+            hintText: tr(context, 'Bank name (e.g. HDFC Bank)'),
             hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
           ),
         ),
