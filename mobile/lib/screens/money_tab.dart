@@ -128,6 +128,134 @@ class _MoneyTabState extends State<MoneyTab> {
     return null;
   }
 
+  List<Map<String, dynamic>> _localByDay(String range) {
+    final orders = widget.state.demoDeliveredOrdersFor(range);
+    final byDay = <String, Map<String, dynamic>>{};
+    for (final order in orders) {
+      final deliveredAt = _orderDeliveredAt(order);
+      if (deliveredAt == null) continue;
+      final local = deliveredAt.toLocal();
+      final key = '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+      final paise = asInt(order['payBasePaise'] ?? order['basePaise']) +
+          asInt(order['payDistancePaise'] ?? order['distancePaise']) +
+          asInt(order['tipPaise'] ?? order['extrasPaise']);
+      final existing = byDay[key];
+      if (existing == null) {
+        byDay[key] = {'day': key, 'dow': local.weekday, 'paise': paise};
+      } else {
+        existing['paise'] = asInt(existing['paise']) + paise;
+      }
+    }
+    final list = byDay.values.toList();
+    list.sort((a, b) => asString(a['day']).compareTo(asString(b['day'])));
+    return list;
+  }
+
+  List<Map<String, dynamic>> _localByMonth() {
+    final orders = widget.state.demoDeliveredOrdersFor('year');
+    final byMonth = <int, int>{};
+    for (final order in orders) {
+      final deliveredAt = _orderDeliveredAt(order);
+      if (deliveredAt == null) continue;
+      final local = deliveredAt.toLocal();
+      final paise = asInt(order['payBasePaise'] ?? order['basePaise']) +
+          asInt(order['payDistancePaise'] ?? order['distancePaise']) +
+          asInt(order['tipPaise'] ?? order['extrasPaise']);
+      byMonth[local.month] = (byMonth[local.month] ?? 0) + paise;
+    }
+    final list = byMonth.entries.map((e) => {'month': e.key, 'paise': e.value}).toList();
+    list.sort((a, b) => asInt(a['month']).compareTo(asInt(b['month'])));
+    return list;
+  }
+
+  ({List<int> buckets, List<String> labels, String subtitle, String title}) _chartForRange(Map<String, dynamic>? d) {
+    final local = _localSummary(_range);
+    final rawHour = mapList(d?['byHour'] ?? d?['by_hour']);
+    final rawDay = mapList(d?['byDay'] ?? d?['by_day']);
+    final rawMonth = mapList(d?['byMonth'] ?? d?['by_month']);
+
+    List<int> hourlyBuckets() {
+      final hours = rawHour.isEmpty ? mapList(local['byHour']) : rawHour;
+      final buckets = List<int>.filled(_hours.length, 0);
+      for (final x in hours) {
+        final hr = asInt(x['hour'] ?? x['hr']);
+        final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
+        if (hr < _hours[1]) {
+          buckets[0] += paise;
+        } else if (hr >= _hours.last) {
+          buckets[buckets.length - 1] += paise;
+        } else {
+          for (var i = 1; i < _hours.length - 1; i++) {
+            if (hr >= _hours[i] && hr < _hours[i] + 2) {
+              buckets[i] += paise;
+              break;
+            }
+          }
+        }
+      }
+      return buckets;
+    }
+
+    if (_range == 'today' || _range == 'yesterday') {
+      return (
+        buckets: hourlyBuckets(),
+        labels: _hourLabels,
+        subtitle: '7 AM \u2013 9 PM',
+        title: _range == 'today' ? 'Today by hour' : 'Yesterday by hour',
+      );
+    }
+
+    if (_range == 'week') {
+      const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      final days = rawDay.isNotEmpty ? rawDay : _localByDay(_range);
+      final hasDayData = days.any((x) => asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise']) > 0);
+      // Fallback to hourly distribution if the backend doesn't provide day buckets yet.
+      if (!hasDayData && rawHour.isNotEmpty) {
+        return (buckets: hourlyBuckets(), labels: _hourLabels, subtitle: '7 AM \u2013 9 PM', title: 'This week by hour');
+      }
+      final buckets = List<int>.filled(7, 0);
+      for (final x in days) {
+        final dow = asInt(x['dow'] ?? x['weekday']);
+        final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
+        if (dow >= 1 && dow <= 7) buckets[dow - 1] += paise;
+      }
+      return (buckets: buckets, labels: labels, subtitle: 'Mon \u2013 Sun', title: 'This week');
+    }
+
+    if (_range == 'month') {
+      const labels = ['1-4', '5-8', '9-12', '13-16', '17-20', '21-24', '25+'];
+      final days = rawDay.isNotEmpty ? rawDay : _localByDay(_range);
+      final hasDayData = days.any((x) => asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise']) > 0);
+      if (!hasDayData && rawHour.isNotEmpty) {
+        return (buckets: hourlyBuckets(), labels: _hourLabels, subtitle: '7 AM \u2013 9 PM', title: 'This month by hour');
+      }
+      final buckets = List<int>.filled(7, 0);
+      for (final x in days) {
+        final dayStr = asString(x['day']);
+        final dayNum = dayStr.length >= 10 ? int.tryParse(dayStr.substring(8, 10)) ?? 0 : asInt(x['dayNum'] ?? x['day_num']);
+        final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
+        final idx = dayNum <= 0 ? -1 : ((dayNum - 1) / 4).floor().clamp(0, 6);
+        if (idx >= 0) buckets[idx] += paise;
+      }
+      return (buckets: buckets, labels: labels, subtitle: 'Day of month', title: 'This month');
+    }
+
+    // year
+    const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final months = rawMonth.isNotEmpty ? rawMonth : _localByMonth();
+    final hasMonthData = months.any((x) => asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise']) > 0);
+    if (!hasMonthData && rawHour.isNotEmpty) {
+      return (buckets: hourlyBuckets(), labels: _hourLabels, subtitle: '7 AM \u2013 9 PM', title: 'This year by hour');
+    }
+    final buckets = List<int>.filled(12, 0);
+    for (final x in months) {
+      final m = asInt(x['month']);
+      final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
+      if (m >= 1 && m <= 12) buckets[m - 1] += paise;
+    }
+    return (buckets: buckets, labels: labels, subtitle: 'Jan \u2013 Dec', title: 'This year');
+  }
+
   String get _tag {
     final now = DateTime.now();
     final yesterday = now.subtract(const Duration(days: 1));
@@ -140,13 +268,7 @@ class _MoneyTabState extends State<MoneyTab> {
     };
   }
 
-  String get _chartTitle => switch (_range) {
-        'today' => 'Today by hour',
-        'yesterday' => 'Yesterday by hour',
-        'week' => 'This week by hour',
-        'month' => 'This month by hour',
-        _ => 'This year by hour',
-      };
+
 
   static String _wd(int d) => const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][d - 1];
   static String _mon(int m) => const ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][m - 1];
@@ -161,27 +283,11 @@ class _MoneyTabState extends State<MoneyTab> {
     final widths = [base, dist, extras]
         .map<double>((v) => total == 0 || v == 0 ? 0 : (v / total * 326).clamp(6, 326).toDouble())
         .toList();
-    var rawHours = mapList(d?['byHour'] ?? d?['by_hour']);
-    if (rawHours.isEmpty) {
-      rawHours = mapList(_localSummary(_range)['byHour']);
-    }
-    final buckets = List<int>.filled(_hours.length, 0);
-    for (final x in rawHours) {
-      final hr = asInt(x['hour'] ?? x['hr']);
-      final paise = asInt(x['paise'] ?? x['amountPaise'] ?? x['amount_paise'] ?? x['netPaise'] ?? x['net_paise']);
-      if (hr < _hours[1]) {
-        buckets[0] += paise;
-      } else if (hr >= _hours.last) {
-        buckets[buckets.length - 1] += paise;
-      } else {
-        for (var i = 1; i < _hours.length - 1; i++) {
-          if (hr >= _hours[i] && hr < _hours[i] + 2) {
-            buckets[i] += paise;
-            break;
-          }
-        }
-      }
-    }
+    final chart = _chartForRange(d);
+    final buckets = chart.buckets;
+    final chartLabels = chart.labels;
+    final chartSubtitle = chart.subtitle;
+    final chartTitle = chart.title;
     final peak = buckets.fold<int>(1, (a, b) => b > a ? b : a);
     final hot = buckets.indexOf(buckets.reduce((a, b) => b > a ? b : a));
     final deliveries = asInt(d?['deliveries']);
@@ -299,39 +405,57 @@ class _MoneyTabState extends State<MoneyTab> {
             ),
 
           DBox(x: 20, y: 391, w: 372, h: 167, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          DTxt(_chartTitle, x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
-          const DTxt('7 AM – 9 PM', x: 255, y: 410, w: 120, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
-          for (var i = 0; i < buckets.length; i++) ...[
-            () {
-              final hasData = buckets[i] > 0;
-              final barH = hasData ? (buckets[i] / peak * 82).round().clamp(8, 82) : 14;
-              return Positioned(
-                left: 37 + i * 49.5,
-                top: (518 - barH).toDouble(),
-                width: 42,
-                height: barH.toDouble(),
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: hasData && i == hot
-                        ? const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1F7945), Color(0xFF063A2A)])
-                        : null,
-                    color: hasData && i == hot ? null : (hasData ? const Color(0xFFB7D7B8) : const Color(0xFFD1D8C8)),
-                    borderRadius: BorderRadius.circular((barH > 10 ? 10 : 4).toDouble()),
+          DTxt(chartTitle, x: 37, y: 408, s: 16, wt: FontWeight.w700, lh: 22.4),
+          DTxt(chartSubtitle, x: 245, y: 410, w: 130, s: 12, wt: FontWeight.w600, lh: 17, c: C.muted, align: TextAlign.right),
+          ...() {
+            final n = buckets.length;
+            const chartLeft = 37.0;
+            const chartWidth = 338.0;
+            final gap = n > 8 ? 4.0 : 7.5;
+            final barW = ((chartWidth - gap * (n - 1)) / n).clamp(10.0, 42.0);
+            final totalW = n * barW + (n - 1) * gap;
+            final startX = chartLeft + (chartWidth - totalW) / 2;
+            return [
+              for (var i = 0; i < n; i++) ...[
+                () {
+                  final hasData = buckets[i] > 0;
+                  final barH = hasData ? (buckets[i] / peak * 82).round().clamp(8, 82) : 14;
+                  return Positioned(
+                    left: startX + i * (barW + gap),
+                    top: (518 - barH).toDouble(),
+                    width: barW,
+                    height: barH.toDouble(),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: hasData && i == hot
+                            ? const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1F7945), Color(0xFF063A2A)])
+                            : null,
+                        color: hasData && i == hot ? null : (hasData ? const Color(0xFFB7D7B8) : const Color(0xFFD1D8C8)),
+                        borderRadius: BorderRadius.circular((barH > 10 ? 10 : 4).toDouble()),
+                      ),
+                    ),
+                  );
+                }(),
+                Positioned(
+                  left: startX + i * (barW + gap) - 2,
+                  top: 532,
+                  width: barW + 4,
+                  child: Text(
+                    chartLabels[i],
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: n > 8 ? 9 : 11,
+                      fontWeight: FontWeight.w600,
+                      color: C.muted,
+                    ),
                   ),
                 ),
-              );
-            }(),
-            Positioned(
-              left: 37 + i * 49.5,
-              top: 532,
-              width: 42,
-              child: Text(
-                _hourLabels[i],
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: C.muted),
-              ),
-            ),
-          ],
+              ],
+            ];
+          }(),
           if (buckets.every((b) => b == 0))
             const DTxt('No earnings in this period yet',
                 x: 37, y: 448, w: 338, s: 12, wt: FontWeight.w500, lh: 16, c: C.muted, align: TextAlign.center),
