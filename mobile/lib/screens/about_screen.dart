@@ -142,23 +142,37 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _submitRating() async {
+    final stars = _stars;
     setState(() => _rate = false);
 
     try {
-      await widget.state.api.post(
-        '/v1/app-rating',
-        body: {'stars': _stars, 'appVersion': '0.1.0'},
-      );
-
-      if (!mounted) return;
-      showToast(context, 'Thanks for the $_stars-star rating!');
-    } catch (e) {
-      if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not submit the rating',
+      Future<dynamic> submit(String path) {
+        return widget.state.api.post(
+          path,
+          body: {'stars': stars, 'appVersion': '1.0.0'},
         );
       }
+
+      try {
+        await submit('/v1/app-ratings');
+      } on ApiException catch (e) {
+        if (e.status == 403 || e.status == 404) {
+          await submit('/v1/app-rating');
+        } else {
+          rethrow;
+        }
+      }
+
+      if (!mounted) return;
+      showToast(context, 'Thanks for the $stars-star rating!');
+    } catch (e) {
+      if (!mounted) return;
+      final message = e is ApiException
+          ? (e.status == 403
+              ? 'Unable to submit your rating right now. Please try again later.'
+              : e.message)
+          : 'Could not submit the rating';
+      showToast(context, message);
     }
   }
 

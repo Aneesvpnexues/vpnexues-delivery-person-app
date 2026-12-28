@@ -1402,9 +1402,9 @@ class _ChangeCityScreenState extends State<ChangeCityScreen> {
             height: 46,
             child: TextField(
               onChanged: (v) => setState(() => _query = v),
-              decoration: const InputDecoration(
-                hintText: 'Search city or state',
-                hintStyle: TextStyle(
+              decoration: InputDecoration(
+                hintText: tr(context, 'Search city or state'),
+                hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 14,
                   color: C.muted,

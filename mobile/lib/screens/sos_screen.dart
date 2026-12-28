@@ -67,6 +67,7 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
   String _incident = 'road_accident';
   List _contacts = [];
   bool _loading = true;
+  bool _loadFailed = false;
   bool _add = false;
   final _name = TextEditingController();
   final _phone = TextEditingController();
@@ -114,9 +115,15 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
       setState(() {
         _contacts = mapList(res);
         _loading = false;
+        _loadFailed = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
@@ -366,7 +373,12 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
     _raiseBusy = true;
     try {
       if (_contacts.isEmpty) {
-        showToast(context, 'Add an emergency contact first.');
+        showToast(
+          context,
+          _loadFailed
+              ? 'Could not load your contacts.'
+              : 'Add an emergency contact first.',
+        );
         return;
       }
       final contact = await showDialog<Map<String, dynamic>>(
@@ -978,6 +990,28 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
                                   fontSize: 12.5,
                                   color: C.muted,
                                 ),
+                              )
+                            else if (_loadFailed && _contacts.isEmpty)
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Could not load your contacts.',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12.5,
+                                        color: C.muted,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () {
+                                      setState(() => _loading = true);
+                                      _loadContacts();
+                                    },
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
                               )
                             else if (_contacts.isEmpty)
                               Row(
