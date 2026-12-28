@@ -81,20 +81,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
     }
 
-    final rawMobile = _mobile.text.trim();
-    final compactMobile = rawMobile.replaceAll(RegExp(r'[\s()\-]'), '');
-    if (compactMobile.isEmpty || !RegExp(r'^\d+$').hasMatch(compactMobile)) {
-      HapticFeedback.lightImpact();
-      showToast(context, 'Enter a valid international mobile number');
-      return;
-    }
-    final nationalNumber = compactMobile.replaceFirst(RegExp(r'^0+'), '');
+    final nationalNumber = _mobile.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0+'), '');
     final phone = '$_selectedCountryCode$nationalNumber';
     String normalizedPhone;
     try {
@@ -118,28 +110,12 @@ class _LoginScreenState extends State<LoginScreen> {
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
-        final otpService = LegacyPhoneOtpService();
-        FirebasePhoneOtpResult? autoVerified;
-        final sent = await otpService.sendCode(
-          phoneNumber: normalizedPhone,
-          onAutoVerified: (result) => autoVerified = result,
-        );
+        final otpService = PhoneOtpService();
+        final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
         // Persist locally without delaying navigation.
         // ignore: discarded_futures
         widget.state.saveLoginPhone(normalizedPhone);
         if (!mounted) return;
-        if (autoVerified != null) {
-          // Firebase verified the number instantly, so there is no code to
-          // enter. Complete the backend login instead of opening an OTP screen
-          // with an empty verification id.
-          await widget.state.firebaseLogin(
-            idToken: autoVerified!.idToken,
-            phone: normalizedPhone,
-          );
-          if (!mounted) return;
-          Navigator.of(context).popUntil((r) => r.isFirst);
-          return;
-        }
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => OtpScreen(
@@ -148,13 +124,11 @@ class _LoginScreenState extends State<LoginScreen> {
               purpose: 'login',
               verificationId: sent.verificationId,
               resendToken: sent.resendToken,
-              otpService: otpService,
             ),
           ),
         );
       }
     } catch (e) {
-      debugLogFirebasePhoneAuthError(e, stage: _tab == 'password' ? 'login.password' : 'login.sendCode');
       if (!mounted) return;
       final msg = e is ApiException
           ? e.message
@@ -311,7 +285,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             _LoginPrimaryButton(
                               label: _busy
-                                  ? 'PLEASE WAIT…'
+                                  ? 'PLEASE WAIT...'
                                   : (_tab == 'password'
                                       ? 'LOG IN'
                                       : 'SEND CODE'),
@@ -344,17 +318,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                           height: 17,
                                         ),
                                         SizedBox(width: 8),
-                                        Flexible(
-                                          child: Text(
-                                            'Log in with fingerprint',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.4,
-                                              color: C.green,
-                                            ),
+                                        Text(
+                                          'Log in with fingerprint',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.4,
+                                            color: C.green,
                                           ),
                                         ),
                                       ],
@@ -550,12 +521,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _buildMobileField() {
     final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final fullDigits =
-        '$_selectedCountryCode$digits'.replaceAll(RegExp(r'\D'), '');
-    // E.164 allows 8–15 digits including the calling code; do not assume a
-    // 10-digit national number because the country picker allows any country.
-    final hasError = _submittedOnce &&
-        (fullDigits.length < 8 || fullDigits.length > 15);
+    final hasError = _submittedOnce && digits.length < 10;
 
     return Column(
       key: _mobileKey,
@@ -788,25 +754,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 color: C.ink,
               ),
             ),
-            Flexible(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ResetPasswordScreen(state: widget.state),
-                  ),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ResetPasswordScreen(state: widget.state),
                 ),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    'Forgot password?',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: C.green,
-                    ),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  'Forgot password?',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: C.green,
                   ),
                 ),
               ),

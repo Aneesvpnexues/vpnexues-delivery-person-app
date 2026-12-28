@@ -4,12 +4,8 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
-import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
-import 'grievance_officer_screen.dart';
-import 'open_source_licenses_screen.dart';
-import 'partner_terms_screen.dart';
 import 'privacy_policy_screen.dart';
 import '../i18n/tr_text.dart';
 
@@ -63,53 +59,7 @@ class _AboutScreenState extends State<AboutScreen> {
   ];
 
   bool _rate = false;
-  int _stars = 0;
-  bool _submitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadRating();
-  }
-
-  Future<void> _loadRating() async {
-    if (!widget.state.loggedIn) return;
-    try {
-      dynamic res;
-      try {
-        res = await widget.state.api.get('/v1/app-rating');
-      } on ApiException catch (e) {
-        if (e.status == 403 || e.status == 404) {
-          res = await widget.state.api.get('/v1/app-ratings');
-        } else {
-          rethrow;
-        }
-      }
-      if (!mounted) return;
-      final rating = res is Map ? res['rating'] : null;
-      if (rating is Map) {
-        final stars = asInt(rating['stars'], 0);
-        if (stars >= 1 && stars <= 5) {
-          setState(() => _stars = stars);
-        }
-      }
-    } catch (_) {}
-  }
-
-  void _openLink(String label) {
-    final Widget? screen = switch (label) {
-      'Partner terms of service' => const PartnerTermsScreen(),
-      'Privacy policy' => const PrivacyPolicyScreen(),
-      'Grievance officer' => const GrievanceOfficerScreen(),
-      'Open-source licences' => const OpenSourceLicensesScreen(),
-      _ => null,
-    };
-    if (screen == null) {
-      showToast(context, '$label will open here once it’s published');
-      return;
-    }
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
-  }
+  int _stars = 5;
 
   List<Widget> _buildLinks(double y) {
     const heights = [48.0, 48.0, 72.0, 48.0];
@@ -131,7 +81,19 @@ class _AboutScreenState extends State<AboutScreen> {
           height: h,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _openLink(_links[i].$1),
+            onTap: () {
+              if (_links[i].$1 == 'Privacy policy') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+                );
+                return;
+              }
+              showToast(
+                context,
+                "${_links[i].$1} will open here once itG''s published. "
+                "This content isn't available yet.",
+              );
+            },
             child: Row(
               children: [
                 Expanded(
@@ -180,43 +142,23 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _submitRating() async {
-    if (_submitting || _stars < 1) return;
-    final stars = _stars;
-    setState(() => _submitting = true);
+    setState(() => _rate = false);
 
     try {
-      Future<dynamic> submit(String path) {
-        return widget.state.api.post(
-          path,
-          body: {'stars': stars, 'appVersion': '0.1.0'},
+      await widget.state.api.post(
+        '/v1/app-rating',
+        body: {'stars': _stars, 'appVersion': '0.1.0'},
+      );
+
+      if (!mounted) return;
+      showToast(context, 'Thanks for the $_stars-star rating!');
+    } catch (e) {
+      if (mounted) {
+        showToast(
+          context,
+          e is ApiException ? e.message : 'Could not submit the rating',
         );
       }
-
-      try {
-        await submit('/v1/app-ratings');
-      } on ApiException catch (e) {
-        // Some deployments expose the same resource under the singular path.
-        if (e.status == 403 || e.status == 404) {
-          await submit('/v1/app-rating');
-        } else {
-          rethrow;
-        }
-      }
-
-      if (!mounted) return;
-      // Confirmation only after the server accepted the submission.
-      setState(() => _rate = false);
-      showToast(context, 'Thanks for the $stars-star rating!');
-    } catch (e) {
-      if (!mounted) return;
-      final message = e is ApiException
-          ? (e.status == 403
-              ? 'Unable to submit your rating right now. Please try again later.'
-              : e.message)
-          : 'Could not submit the rating';
-      showToast(context, message);
-    } finally {
-      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -380,7 +322,10 @@ class _AboutScreenState extends State<AboutScreen> {
                                       color: C.tint5,
                                     ),
                                   InkWell(
-                                    onTap: () => _openLink(_links[i].$1),
+                                    onTap: () => showToast(
+                                      context,
+                                      '${_links[i].$1} will open here once itG''s published',
+                                    ),
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 16,
@@ -437,10 +382,7 @@ class _AboutScreenState extends State<AboutScreen> {
                       SizedBox(
                         height: 54,
                         child: OutlinedButton.icon(
-                          onPressed: () => setState(() {
-                            _rate = true;
-                            _stars = 0;
-                          }),
+                          onPressed: () => setState(() => _rate = true),
                           icon: const Icon(
                             LucideIcons.star,
                             size: 18,
@@ -474,10 +416,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
           if (_rate)
             Modal(
-              onClose: () => setState(() {
-                _rate = false;
-                _submitting = false;
-              }),
+              onClose: () => setState(() => _rate = false),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -511,13 +450,11 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: _submitting
-                              ? null
-                              : () => setState(() => _stars = n),
+                          onTap: () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
-                              n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded,
+                              LucideIcons.star,
                               size: 34,
                               color: n <= _stars
                                   ? const Color(0xFFE0B021)
@@ -531,9 +468,7 @@ class _AboutScreenState extends State<AboutScreen> {
                   SizedBox(
                     height: 48,
                     child: ElevatedButton(
-                      onPressed: (_submitting || _stars < 1)
-                          ? null
-                          : _submitRating,
+                      onPressed: _submitRating,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: C.green,
                         foregroundColor: Colors.white,
@@ -542,9 +477,9 @@ class _AboutScreenState extends State<AboutScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      child: Text(
-                        _submitting ? 'SUBMITTING…' : 'SUBMIT RATING',
-                        style: const TextStyle(
+                      child: const Text(
+                        'SUBMIT RATING',
+                        style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -635,7 +570,11 @@ class _AboutScreenState extends State<AboutScreen> {
                   const SizedBox(
                     width: 76,
                     height: 76,
-                    child: Stack(children: [Logo(x: 0, y: 0, s: 76)]),
+                    child: Stack(
+                      children: [
+                        Logo(x: 0, y: 0, s: 76),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -665,10 +604,7 @@ class _AboutScreenState extends State<AboutScreen> {
       kind: BtnKind.outline,
       label: 'RATE THE PARTNER APP',
       icon: LucideIcons.star,
-      onTap: () => setState(() {
-        _rate = true;
-        _stars = 0;
-      }),
+      onTap: () => setState(() => _rate = true),
     );
   }
 
@@ -860,10 +796,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
           if (_rate)
             Modal(
-              onClose: () => setState(() {
-                _rate = false;
-                _submitting = false;
-              }),
+              onClose: () => setState(() => _rate = false),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -897,13 +830,11 @@ class _AboutScreenState extends State<AboutScreen> {
                     children: [
                       for (var n = 1; n <= 5; n++)
                         GestureDetector(
-                          onTap: _submitting
-                              ? null
-                              : () => setState(() => _stars = n),
+                          onTap: () => setState(() => _stars = n),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Icon(
-                              n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded,
+                              LucideIcons.star,
                               size: 34,
                               color: n <= _stars
                                   ? const Color(0xFFE0B021)
@@ -917,9 +848,8 @@ class _AboutScreenState extends State<AboutScreen> {
                   Btn(
                     w: 324,
                     h: 46,
-                    kind: (_submitting || _stars < 1) ? BtnKind.muted : BtnKind.primary,
-                    label: _submitting ? 'SUBMITTING…' : 'SUBMIT RATING',
-                    onTap: (_submitting || _stars < 1) ? null : _submitRating,
+                    label: 'SUBMIT RATING',
+                    onTap: _submitRating,
                   ),
                 ],
               ),
