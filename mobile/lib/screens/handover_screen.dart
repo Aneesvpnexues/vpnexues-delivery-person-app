@@ -32,9 +32,15 @@ class _HandOverScreenState extends State<HandOverScreen> {
   Map<String, dynamic>? _order;
   bool _loading = true;
   bool _busy = false;
+  static const _sentinel = '\u200b';
   int _focus = 0;
-  final _controllers = List.generate(4, (_) => TextEditingController());
+  final _controllers = List.generate(4, (_) => TextEditingController(text: _sentinel));
   final _nodes = List.generate(4, (_) => FocusNode());
+
+  bool _isBoxEmpty(int i) {
+    final t = _controllers[i].text;
+    return t.isEmpty || t == _sentinel;
+  }
 
   @override
   void initState() {
@@ -42,7 +48,9 @@ class _HandOverScreenState extends State<HandOverScreen> {
     for (var i = 0; i < _nodes.length; i++) {
       final idx = i;
       _nodes[i].addListener(() {
-        if (_nodes[idx].hasFocus && mounted) setState(() => _focus = idx);
+        if (_nodes[idx].hasFocus && mounted && _focus != idx) {
+          setState(() => _focus = idx);
+        }
       });
     }
     if (widget.demoOrder != null) {
@@ -77,8 +85,10 @@ class _HandOverScreenState extends State<HandOverScreen> {
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (order != null) widget.state.upsertOrder(order);
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
       });
     } catch (e) {
@@ -89,21 +99,56 @@ class _HandOverScreenState extends State<HandOverScreen> {
   }
 
   void _set(int i, String v) {
-    final digit = v.replaceAll(RegExp(r'\D'), '');
-    _controllers[i].text = digit.isEmpty ? '' : digit.substring(digit.length - 1);
-    _controllers[i].selection = TextSelection.collapsed(offset: _controllers[i].text.length);
-    if (digit.isEmpty) return;
+    final raw = v.replaceAll(_sentinel, '');
+    final digit = raw.replaceAll(RegExp(r'\D'), '');
+    if (digit.isEmpty) {
+      // Backspace removed sentinel/digit: clear this box and move back.
+      _controllers[i].value = const TextEditingValue(
+        text: _sentinel,
+        selection: TextSelection.collapsed(offset: 1),
+      );
+      if (i > 0) {
+        _focus = i - 1;
+        _nodes[i - 1].requestFocus();
+        // Keep previous box's digit but place cursor at end so next backspace clears it.
+        final prev = _controllers[i - 1].text.replaceAll(_sentinel, '');
+        if (prev.isNotEmpty) {
+          _controllers[i - 1].value = TextEditingValue(
+            text: prev,
+            selection: TextSelection.collapsed(offset: prev.length),
+          );
+        }
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+    final d = digit.substring(digit.length - 1);
+    _controllers[i].value = TextEditingValue(
+      text: d,
+      selection: const TextSelection.collapsed(offset: 1),
+    );
     if (i < 3) {
+      _focus = i + 1;
       _nodes[i + 1].requestFocus();
+      // Ensure next box has sentinel so backspace works there.
+      if (_controllers[i + 1].text.isEmpty) {
+        _controllers[i + 1].value = const TextEditingValue(
+          text: _sentinel,
+          selection: TextSelection.collapsed(offset: 1),
+        );
+      }
     } else {
-      // The last digit is in: dismiss the keyboard so it cannot cover the
-      // confirm button at the bottom of the screen.
       _nodes[i].unfocus();
     }
+    if (mounted) setState(() {});
   }
 
+
+
+
+
   Future<void> _confirm() async {
-    final code = _controllers.map((c) => c.text).join();
+    final code = _controllers.map((c) => c.text.replaceAll(_sentinel, '')).join();
     if (!RegExp(r'^\d{4}$').hasMatch(code)) {
       showToast(context, 'Enter the 4-digit code from the customer');
       return;
@@ -112,7 +157,10 @@ class _HandOverScreenState extends State<HandOverScreen> {
       if (code != '7391') {
         showToast(context, 'Demo delivery code is incorrect. Use 7391.');
         for (final controller in _controllers) {
-          controller.clear();
+          controller.value = const TextEditingValue(
+            text: _sentinel,
+            selection: TextSelection.collapsed(offset: 1),
+          );
         }
         _nodes[0].requestFocus();
         return;
@@ -168,11 +216,13 @@ class _HandOverScreenState extends State<HandOverScreen> {
       // before the summary request finishes (and even if it fails or is stale).
       final order = _order;
       if (order != null) {
-        widget.state.recordDeliveryCredit({
+        final delivered = {
           ...order,
           'status': 'delivered',
           'deliveredAt': DateTime.now().toUtc().toIso8601String(),
-        });
+        };
+        widget.state.recordDeliveryCredit(delivered);
+        widget.state.upsertOrder(delivered);
       }
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
@@ -287,27 +337,56 @@ class _HandOverScreenState extends State<HandOverScreen> {
                       boxShadow: _focus == i ? [BoxShadow(color: C.green.withValues(alpha: .08), spreadRadius: 4)] : null,
                     ),
                     alignment: Alignment.center,
-                    child: TextField(
-                      controller: _controllers[i],
-                      focusNode: _nodes[i],
-                      onTap: () => _nodes[i].requestFocus(),
-                      onChanged: (v) => _set(i, v),
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(1)],
-                      textAlign: TextAlign.center,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 28, fontWeight: FontWeight.w700, color: C.ink),
-                      decoration: const InputDecoration(
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        disabledBorder: InputBorder.none,
-                        errorBorder: InputBorder.none,
-                        focusedErrorBorder: InputBorder.none,
-                        counterText: '',
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
-                      ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        AnimatedOpacity(
+                          opacity: _isBoxEmpty(i) ? 1 : 0,
+                          duration: const Duration(milliseconds: 120),
+                          curve: Curves.easeOut,
+                          child: Container(
+                            width: 10,
+                            height: 2,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFB9C7BE),
+                              borderRadius: BorderRadius.circular(1),
+                            ),
+                          ),
+                        ),
+                        TextField(
+                          controller: _controllers[i],
+                          focusNode: _nodes[i],
+                          onTap: () {
+                            if (_isBoxEmpty(i)) {
+                              _controllers[i].value = const TextEditingValue(
+                                text: _sentinel,
+                                selection: TextSelection.collapsed(offset: 1),
+                              );
+                            } else {
+                              final t = _controllers[i].text;
+                              _controllers[i].selection = TextSelection.collapsed(offset: t.length);
+                            }
+                            _nodes[i].requestFocus();
+                          },
+                          onChanged: (v) => _set(i, v),
+                          inputFormatters: [LengthLimitingTextInputFormatter(2)],
+                          textAlign: TextAlign.center,
+                          keyboardType: TextInputType.number,
+                          style: const TextStyle(fontFamily: 'Inter', fontSize: 28, fontWeight: FontWeight.w700, color: C.ink),
+                          decoration: const InputDecoration(
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            errorBorder: InputBorder.none,
+                            focusedErrorBorder: InputBorder.none,
+                            counterText: '',
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

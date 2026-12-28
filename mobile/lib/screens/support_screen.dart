@@ -184,6 +184,7 @@ class _SupportScreenState extends State<SupportScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(context, firstName(asString(me['fullName']))),
+            const SizedBox(height: 16),
             Padding(
               padding: EdgeInsets.fromLTRB(
   16,
@@ -420,6 +421,7 @@ class _SupportScreenState extends State<SupportScreen> {
           ),
         ),
         child: Stack(
+          fit: StackFit.loose,
           children: [
             Positioned(
               right: 15,
@@ -437,8 +439,9 @@ class _SupportScreenState extends State<SupportScreen> {
               ),
             ),
             Padding(
-              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 22),
+              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 26),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(

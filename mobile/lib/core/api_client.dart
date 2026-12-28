@@ -82,6 +82,7 @@ class ApiClient {
   String? sessionId;
   String? partnerId;
   void Function()? onSessionExpired;
+  bool _sessionExpiredNotified = false;
 
   Future<bool>? _refreshing;
   Future<void>? _expiring;
@@ -355,6 +356,7 @@ class ApiClient {
     expiresAt = pair.expiresAt;
     sessionId = pair.sessionId;
     partnerId = null;
+    _sessionExpiredNotified = false;
     return epoch;
   }
 
@@ -379,6 +381,12 @@ class ApiClient {
 
   Future<void> removePendingLogout(String token) =>
       _serializeStorage(() => _vault.removePendingRevocation(token));
+
+  void _notifySessionExpired() {
+    if (_sessionExpiredNotified) return;
+    _sessionExpiredNotified = true;
+    onSessionExpired?.call();
+  }
 
   Future<void> clearIfSessionGeneration(int epoch) async {
     if (epoch == _sessionEpoch) await clear();
@@ -408,7 +416,7 @@ class ApiClient {
     try {
       await clear();
     } finally {
-      onSessionExpired?.call();
+      _notifySessionExpired();
     }
   }
 
@@ -558,6 +566,17 @@ class ApiClient {
         );
       }
     }
+    // Authenticated request hit an auth challenge but refresh was unavailable.
+    if (isAuthChallenge && auth && !path.contains('/auth/refresh')) {
+      if (requestEpoch != _sessionEpoch) throw _sessionChanged();
+      await clearIfSessionGeneration(requestEpoch);
+      _notifySessionExpired();
+      throw ApiException(
+        401,
+        'UNAUTHENTICATED',
+        'Your session has expired. Sign in again.',
+      );
+    }
     try {
       final decoded = _decode(res);
       if (diagnosticRequest) {
@@ -639,7 +658,7 @@ class ApiClient {
     if (sessionEpoch != _sessionEpoch) throw _sessionChanged();
     if (!ok) {
       await clearIfSessionGeneration(sessionEpoch);
-      onSessionExpired?.call();
+      _notifySessionExpired();
       throw ApiException(
         401,
         'UNAUTHENTICATED',
@@ -682,7 +701,7 @@ class ApiClient {
         } catch (_) {
           await _revokeRefreshToken(pair.refreshToken);
           await clearIfSessionGeneration(sessionEpoch);
-          onSessionExpired?.call();
+          _notifySessionExpired();
           throw ApiException(
             0,
             'SECURE_STORAGE_FAILED',
