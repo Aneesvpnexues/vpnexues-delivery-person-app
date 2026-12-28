@@ -444,8 +444,6 @@ class _MoneyTabState extends State<MoneyTab> with SingleTickerProviderStateMixin
               ),
             ),
         ],
-          ),
-        ),
       ),
     );
   }

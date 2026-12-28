@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
@@ -34,43 +37,61 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   final List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
-  bool _creating = false;
+  bool _loadingInFlight = false;
+  bool _showMap = false;
+  LatLng? _myLocation;
+  double? _myAccuracy;
+  LatLng? _hubLocation;
+  int? _hubRadiusKm;
+  final MapController _mapController = MapController();
+  late final AnimationController _mapReveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+    reverseDuration: const Duration(milliseconds: 360),
+  );
+  late int _session;
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
-
-  late final AnimationController _enterCtrl;
-  late final AnimationController _pulseCtrl;
 
   @override
   void initState() {
     super.initState();
-    _enterCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 440),
-    )..forward();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat();
+    _session = widget.state.sessionRevision;
     widget.state.addListener(_onAppStateChanged);
     _load();
     // Keep the bell badge, active orders, and today's earnings fresh.
     _unreadPoll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      if (widget.state.loggedIn) {
         widget.state.refreshUnread();
         _load();
       }
     });
-    _orderSub = DeliveryOrderListener.instance.stream.listen((req) {
+    _orderSub = DeliveryOrderListener.instance.stream.listen((req) async {
       if (!mounted) return;
-      Navigator.of(context).push(
+      final view = await Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => NewOrderAlertScreen(request: req)),
       );
+      if (!mounted || view != true) return;
+      // Open the authenticated order detail only for an API order identifier.
+      final id = req.orderId.trim();
+      if (RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(id)) {
+        await _openOrder({'id': id});
+      } else {
+        await _load();
+        if (mounted) showToast(context, 'Check Orders for your assigned order.');
+      }
     });
   }
 
   void _onAppStateChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_session != widget.state.sessionRevision) {
+      _session = widget.state.sessionRevision;
+      setState(() { _orders.clear(); _loading = false; });
+      if (widget.state.loggedIn) _load();
+      return;
+    }
+    setState(() {});
   }
 
   @override
@@ -84,26 +105,27 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _enterCtrl.dispose();
-    _pulseCtrl.dispose();
     widget.state.removeListener(_onAppStateChanged);
     _unreadPoll?.cancel();
     _orderSub?.cancel();
+    _mapReveal.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     if (_loadingInFlight) return;
     _loadingInFlight = true;
+    final session = widget.state.sessionRevision;
     try {
-      if (widget.state.loggedIn && !widget.state.api.isLocalSession) {
+      if (widget.state.loggedIn) {
         try {
           final results = await Future.wait<dynamic>([
             widget.state.refreshEarnings(range: 'today'),
             widget.state.api.get('/v1/orders', query: {'tab': 'active', 'limit': '20'}),
           ]);
           final ordersRes = results[1];
-          if (ordersRes is List && mounted) {
+          if (ordersRes is List && mounted && session == widget.state.sessionRevision) {
             _orders
               ..clear()
               ..addAll(
@@ -115,11 +137,32 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         } catch (_) {
           // Keep last known orders/earnings if offline.
         }
+        try {
+          final zoneRes = await widget.state.api.get('/v1/me/zone');
+          if (zoneRes is Map && mounted && session == widget.state.sessionRevision) {
+            final z = Map<String, dynamic>.from(zoneRes);
+            final lat = double.tryParse('${z['lat']}');
+            final lng = double.tryParse('${z['lng']}');
+            final hasHub = z['hubId'] != null || z['hub_id'] != null || asString(z['hubName'], asString(z['hub_name'])).trim().isNotEmpty;
+            LatLng? hubPoint;
+            if (hasHub && lat != null && lng != null && lat.isFinite && lng.isFinite && lat.abs() <= 90 && lng.abs() <= 180 && !(lat == 0 && lng == 0)) {
+              hubPoint = LatLng(lat, lng);
+            }
+            final radiusKm = asInt(z['deliveryRadiusKm']);
+            setState(() {
+              _hubLocation = hubPoint ?? _hubLocation;
+              if (radiusKm > 0) _hubRadiusKm = radiusKm;
+            });
+          }
+        } catch (_) {
+          // Keep last known orders/earnings if offline.
+        }
       }
-      if (!mounted) return;
+      if (!mounted || session != widget.state.sessionRevision) return;
       setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
+      if (mounted && widget.state.loggedIn && session != widget.state.sessionRevision) _load();
     }
   }
 
@@ -137,14 +180,29 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
 
   Future<void> _toggleOnline(bool value) async {
     try {
-      if (value) {
+      if (!value) {
+        final hasActiveAcceptedOrder = _bannerOrders().any((o) {
+          final s = asString(o['status']);
+          return s == 'accepted' ||
+              s == 'at_pickup' ||
+              s == 'picked_up' ||
+              s == 'arrived';
+        });
+        if (hasActiveAcceptedOrder) {
+          if (mounted) {
+            showToast(context, 'Complete your active order before going offline.');
+          }
+          return;
+        }
+      }
+      if (value && !widget.state.api.isLocalSession) {
         final ok = await _ensureLocationReady();
         if (!ok) return;
       }
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: widget.state)));
+        _closeRadarMap();
       } else {
         // Coming online must immediately pull any orders already waiting.
         await _load();
@@ -157,46 +215,140 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _createDemo() async {
-    if (_creating) return;
-    setState(() => _creating = true);
-    final demoOrder = <String, dynamic>{
-      'id': 'DEMO-VPN-2025',
-      'orderCode': 'VPN-2025',
-      'status': 'assigned',
-      'distanceKm': 3.2,
-      'etaMinutes': 18,
-      'payBasePaise': 8500,
-      'payDistancePaise': 0,
-      'tipPaise': 0,
-      'customerName': 'Priya Sharma',
-      'customerPhoneMasked': 'XXXXXX',
-      'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
-      'dropInstructions': 'Ring the bell twice. Leave with security if not home.',
-      'dropLat': 0,
-      'dropLng': 0,
-      'pickup': <String, dynamic>{'lat': 0, 'lng': 0},
-      'crates': <Map<String, dynamic>>[],
-      'timeline': <Map<String, dynamic>>[
-        <String, dynamic>{
-          'status': 'assigned',
-          'at': DateTime.now().toIso8601String(),
-        },
-      ],
-    };
+  Future<void> _openRadarMap() async {
+    if (!widget.state.online || _loading) return;
+    setState(() => _showMap = true);
+    _mapReveal.forward();
+    await _refreshMyLocation();
+  }
+
+  void _closeRadarMap() {
+    if (!_showMap && _mapReveal.value == 0) return;
+    setState(() => _showMap = false);
+    _mapReveal.reverse();
+  }
+
+  Future<void> _refreshMyLocation() async {
     try {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => OrderDetailScreen(
-            state: widget.state,
-            orderId: 'DEMO-VPN-2025',
-            demoOrder: demoOrder,
-          ),
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && mounted) {
+        final point = LatLng(last.latitude, last.longitude);
+        setState(() {
+          _myLocation = point;
+          _myAccuracy = last.accuracy;
+        });
+        _moveMapTo(point);
+      }
+    } catch (_) {}
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+      );
+      if (!mounted) return;
+      final point = LatLng(pos.latitude, pos.longitude);
+      setState(() {
+        _myLocation = point;
+        _myAccuracy = pos.accuracy;
+      });
+      _moveMapTo(point);
+    } catch (_) {
+      // Keep last known location if available.
+    }
+  }
+
+  double _zoomForRadiusKm(int km) {
+    if (km <= 2) return 14.5;
+    if (km <= 3) return 14.0;
+    if (km <= 5) return 13.2;
+    if (km <= 8) return 12.5;
+    return 12.0;
+  }
+
+  LatLng? get _effectiveHubLocation {
+    final hubMap = widget.state.partner?['hub'];
+    final hubLat = hubMap is Map ? asDouble(hubMap['lat']) : 0.0;
+    final hubLng = hubMap is Map ? asDouble(hubMap['lng']) : 0.0;
+    if (hubLat != 0 && hubLng != 0) return LatLng(hubLat, hubLng);
+    return _hubLocation;
+  }
+
+  int get _effectiveRadiusKm =>
+      asInt(widget.state.partner?['deliveryRadiusKm'], _hubRadiusKm ?? 5);
+
+  void _moveMapTo(LatLng point) {
+    try {
+      _mapController.move(point, _zoomForRadiusKm(_effectiveRadiusKm));
+    } catch (_) {
+      // Map may not be ready yet (first build uses initialCenter).
+    }
+  }
+
+  Future<void> _openHubInMaps() async {
+    final hub = _effectiveHubLocation;
+    if (hub == null) {
+      if (mounted) showToast(context, 'Hub location is unavailable.');
+      return;
+    }
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${hub.latitude},${hub.longitude}',
+    });
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Report launch failures without exposing location data.
+    }
+    if (mounted) showToast(context, 'Could not open the hub location.');
+  }
+
+  Future<bool> _ensureLocationReady() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      if (!mounted) return false;
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable location'),
+          content: const Text('Location is turned off. Turn on location to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Not now')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open settings')),
+          ],
         ),
       );
-    } finally {
-      if (mounted) setState(() => _creating = false);
+      if (goSettings == true) {
+        await Geolocator.openLocationSettings();
+      }
+      return false;
     }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      if (mounted) showToast(context, 'Location permission is required to go online.');
+      return false;
+    }
+    if (permission == LocationPermission.deniedForever) {
+      if (!mounted) return false;
+      final openApp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Location permission needed'),
+          content: const Text('Location permission is permanently denied. Allow it in app settings to go online.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Open app settings')),
+          ],
+        ),
+      );
+      if (openApp == true) {
+        await Geolocator.openAppSettings();
+      }
+      return false;
+    }
+    return true;
   }
 
   String _greeting(AppLocalizations l) {
@@ -238,31 +390,113 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   }
 
   Future<void> _openOrder(Map<String, dynamic> order) async {
+    final id = asString(order['id']);
+    Map<String, dynamic>? demo;
+    for (final item in widget.state.demoOrders) {
+      if (asString(item['id']) == id) {
+        demo = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrderDetailScreen(state: widget.state, orderId: asString(order['id'])),
+      builder: (_) => OrderDetailScreen(
+        state: widget.state,
+        orderId: id,
+        demoOrder: demo,
+      ),
     ));
     await _load();
   }
 
-  Widget _stagger(int tier, Widget child) =>
-      StaggerFadeSlide(animation: _enterCtrl, tier: tier, step: 0.14, child: child);
+  /// Active orders for the dashboard banner: trial/demo orders first (they
+  /// update locally on every action), then server orders. Orders already on
+  /// the road are shown before newly assigned ones.
+  List<Map<String, dynamic>> _bannerOrders() {
+    final merged = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final order in [...widget.state.demoOrders, ..._orders]) {
+      final status = asString(order['status']).toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') continue;
+      final id = asString(order['id']);
+      if (id.isNotEmpty && !seen.add(id)) continue;
+      merged.add(Map<String, dynamic>.from(order));
+    }
+    int rank(Map<String, dynamic> order) {
+      switch (asString(order['status']).toLowerCase()) {
+        case 'arrived':
+          return 5;
+        case 'picked_up':
+          return 4;
+        case 'at_pickup':
+          return 3;
+        case 'accepted':
+          return 2;
+        case 'assigned':
+          return 1;
+        default:
+          return 0;
+      }
+    }
+
+    final indexed = merged.asMap().entries.toList()
+      ..sort((a, b) {
+        final byRank = rank(b.value).compareTo(rank(a.value));
+        return byRank != 0 ? byRank : a.key.compareTo(b.key);
+      });
+    return indexed.map((entry) => entry.value).toList();
+  }
+
+  /// Hub name for the banner, with safe fallbacks for orders whose list row
+  /// does not include the hub details.
+  String _bannerHubName(Map<String, dynamic> order) {
+    final hubName = asString(order['hubName']).trim();
+    if (hubName.isNotEmpty) return hubName;
+    final pickup = order['pickup'];
+    if (pickup is Map) {
+      final pickupName = asString(pickup['name']).trim();
+      if (pickupName.isNotEmpty) return pickupName;
+    }
+    final partnerHub = nestedMap(widget.state.partner?['hub']);
+    final partnerHubName = asString(partnerHub['name']).trim();
+    if (partnerHubName.isNotEmpty) return partnerHubName;
+    return 'Pickup hub';
+  }
+
+  /// Number of crates for the banner, using the crate list when the summary
+  /// count is missing (for example on trial orders or order details).
+  int _bannerCrateCount(Map<String, dynamic> order) {
+    final crates = mapList(order['crates']).length;
+    final raw = order['crateCount'];
+    final count = raw == null ? 0 : asInt(raw);
+    return count > 0 ? count : crates;
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final state = widget.state;
     final partner = state.partner ?? {};
-    final hub = partner['hub'] is Map ? Map<String, dynamic>.from(partner['hub'] as Map) : const <String, dynamic>{};
+    final hub = nestedMap(partner['hub']);
     final online = state.online;
-    final next = _orders.isNotEmpty ? _orders.first : null;
-    final queued = _orders.length - 1;
-    // Include locally completed demo deliveries in the Home summary.
-    // Real backend earnings can be connected here when API loading is enabled.
-    final net = state.todayEarningsPaise + state.demoEarningsToday;
-    final available = state.availableBalancePaise + state.demoAvailableEarnings;
-    final deliveries = state.todayDeliveries + state.demoDeliveriesToday;
-    final hubName = asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '');
-    final radiusKm = asInt(partner['deliveryRadiusKm'], 5);
+    final bannerOrders = _bannerOrders();
+    final next = bannerOrders.isNotEmpty ? bannerOrders.first : null;
+    final queued = bannerOrders.length - 1;
+    final hubName = next == null ? '' : _bannerHubName(next);
+    final crateCount = next == null ? 0 : _bannerCrateCount(next);
+    final net = state.todayEarningsPaise;
+    final available = state.availableBalancePaise;
+    final deliveries = state.todayDeliveries;
+    final searching = online && next == null && !_loading;
+    if (!searching && (_showMap || _mapReveal.value != 0.0)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_showMap || _mapReveal.value != 0.0) {
+          _mapReveal.stop();
+          _mapReveal.value = 0.0;
+          setState(() => _showMap = false);
+        }
+      });
+    }
 
     return DesignCanvas(
       bottomNav: BottomNav(
@@ -272,1287 +506,1072 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       child: Stack(
         children: [
           const Backdrop(),
-
-          // Top partner header
           Positioned(
             left: 20,
-            top: 38,
+            top: 40,
             width: 372,
             height: 66,
-            child: _stagger(
-              0,
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: C.green.withValues(alpha: 0.14), width: 1.5),
-                      boxShadow: sh(6, 14, .08),
-                    ),
-                    child: const Logo(s: 42),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Logo(s: 44),
+                const SizedBox(width: 12),
+                Expanded(
+                  // Shrinks the text to fit when a translation is long or tall.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _today(l),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _today(l),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             height: 16.8 / 12,
-                            color: C.muted,
-                          ),
-                        ),
-                        Text(
-                          '${_greeting(l)},\n${firstName(state.name)}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.onSurfaceVariant
+                                : C.muted),
+                      ),
+                      Text(
+                        '${_greeting(l)},\n${firstName(state.name)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                             height: 22.5 / 18,
-                            color: C.ink,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  BouncyTap(
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: state))),
-                    child: Container(
-                      width: 81,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFFD82E2F), C.danger],
-                        ),
-                        borderRadius: BorderRadius.circular(23),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: C.danger.withValues(alpha: 0.28),
-                            offset: const Offset(0, 8),
-                            blurRadius: 18,
-                          ),
-                        ],
-                      ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(LucideIcons.alertTriangle, size: 15, color: Colors.white),
-                          SizedBox(width: 6),
-                          Text(
-                            'SOS',
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  BouncyTap(
-                    onTap: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationsScreen(state: state)));
-                      state.refreshUnread();
-                    },
-                    child: Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: C.line.withValues(alpha: 0.85)),
-                        boxShadow: sh(6, 14, .06),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          const Icon(LucideIcons.bell, size: 20, color: C.green),
-                          if (state.unread > 0)
-                            Positioned(
-                              right: 11,
-                              top: 11,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFE5484D),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 1.5),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Enhanced animated Online / Offline duty bar
-          Positioned(
-            left: 20,
-            top: 118,
-            width: 372,
-            height: 56,
-            child: _stagger(
-              1,
-              _DutyControlBar(
-                online: online,
-                statusText: online ? l.online : l.offline,
-                zoneText: '$hubName · $radiusKm km',
-                changeLabel: l.change,
-                pulse: _pulseCtrl,
-                onZoneTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: state))),
-                onToggle: _toggleOnline,
-              ),
-            ),
-          ),
-
-          // Premium Hero Card
-          Positioned(
-            left: 20,
-            top: 186,
-            width: 372,
-            height: 354,
-            child: _stagger(
-              2,
-              _HeroCard(
-                online: online,
-                loading: _loading,
-                creating: _creating,
-                next: next,
-                pulse: _pulseCtrl,
-                l: l,
-                statusBuilder: (s) => _status(l, s),
-                onCreateDemo: _createDemo,
-                onOpenOrder: next == null ? null : () => _openOrder(next),
-              ),
-            ),
-          ),
-
-          // Secondary Summary Card
-          Positioned(
-            left: 20,
-            top: 552,
-            width: 372,
-            height: 158,
-            child: _stagger(
-              3,
-              _SummaryCard(
-                online: online,
-                next: next,
-                queued: queued,
-                net: net,
-                deliveries: deliveries,
-                l: l,
-                statusText: next != null ? _status(l, asString(next['status'])) : (online ? l.online : l.offline),
-                onViewEarnings: () => widget.onOpenTab(2),
-              ),
-            ),
-          ),
-
-          // Today Earned / Available to Withdraw Card
-          Positioned(
-            left: 20,
-            top: 722,
-            width: 372,
-            height: 72,
-            child: _stagger(
-              3,
-              BouncyTap(
-                onTap: _openBankPayout,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFFEEF5DB), Color(0xFFE3EFC6)],
-                    ),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: const Color(0xFFD4E5B2)),
-                    boxShadow: sh(8, 18, .07),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.88),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFD4E5B2)),
-                        ),
-                        child: const Icon(LucideIcons.banknote, size: 20, color: C.green),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              l.todayEarned(money(net)),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                height: 19 / 14,
-                                color: C.ink,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              l.availableToWithdraw(money(available)),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                height: 15 / 11.5,
-                                color: C.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(LucideIcons.chevronRight, size: 17, color: C.green),
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.onSurface
+                                : C.ink),
                       ),
                     ],
                   ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DutyControlBar extends StatelessWidget {
-  const _DutyControlBar({
-    required this.online,
-    required this.statusText,
-    required this.zoneText,
-    required this.changeLabel,
-    required this.pulse,
-    required this.onZoneTap,
-    required this.onToggle,
-  });
-
-  final bool online;
-  final String statusText;
-  final String zoneText;
-  final String changeLabel;
-  final Animation<double> pulse;
-  final VoidCallback onZoneTap;
-  final ValueChanged<bool> onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.symmetric(horizontal: 11),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: online
-              ? const [Colors.white, Color(0xFFF0F8F2)]
-              : const [Colors.white, Color(0xFFFAFBF8)],
-        ),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: online ? C.accent.withValues(alpha: 0.36) : C.line,
-          width: 1.2,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: (online ? C.accent : C.green).withValues(alpha: online ? 0.14 : 0.06),
-            offset: const Offset(0, 8),
-            blurRadius: 18,
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Animated duty beacon
-          SizedBox(
-            width: 26,
-            height: 26,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (online)
-                  AnimatedBuilder(
-                    animation: pulse,
-                    builder: (_, _) {
-                      final t = pulse.value;
-                      return Transform.scale(
-                        scale: 0.85 + t * 0.75,
-                        child: Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: C.accent.withValues(alpha: (1 - t) * 0.28),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SosScreen(state: state))),
+                  child: Container(
+                    width: 81,
+                    height: 48,
+                    decoration: BoxDecoration(color: C.danger, borderRadius: BorderRadius.circular(24), boxShadow: sh(10, 20, .2)),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(LucideIcons.alertTriangle, size: 16, color: Colors.white),
+                        SizedBox(width: 6),
+                        Text('SOS',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationsScreen(state: state)));
+                    state.refreshUnread();
+                  },
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Theme.of(context).colorScheme.surface
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: sh(4, 12, .05),
+                    ),
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: 14,
+                          top: 14,
+                          child: Icon(
+                            LucideIcons.bell,
+                            size: 20,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Theme.of(context).colorScheme.primary
+                                : C.green,
                           ),
                         ),
-                      );
-                    },
-                  ),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  width: 22,
-                  height: 22,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: online ? const Color(0xFFD9F0DF) : C.tint5,
-                    shape: BoxShape.circle,
-                  ),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 240),
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: online ? const Color(0xFF2FB463) : const Color(0xFF9AA69E),
-                      shape: BoxShape.circle,
-                      boxShadow: online
-                          ? [
-                              BoxShadow(
-                                color: const Color(0xFF2FB463).withValues(alpha: 0.45),
-                                blurRadius: 6,
-                              ),
-                            ]
-                          : null,
+                        if (state.unread > 0)
+                          const Positioned(
+                            left: 29,
+                            top: 21,
+                            child: SizedBox(
+                              width: 5,
+                              height: 5,
+                              child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFE5484D), shape: BoxShape.circle)),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 7),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
-            child: Text(
-              statusText,
-              key: ValueKey(online),
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                height: 18 / 13.5,
-                color: online ? C.green : C.ink,
-              ),
+
+          // online bar
+          const DBox(x: 20, y: 121, w: 372, h: 50, r: 25, bg: Colors.white),
+          Positioned(
+            left: 20,
+            top: 121,
+            width: 372,
+            height: 50,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const SizedBox(width: 11),
+                Container(
+                  width: 23,
+                  height: 23,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: online ? const Color(0xFFD9F0DF) : const Color(0xFFE6E9E4),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: online ? const Color(0xFF2FB463) : const Color(0xFF9AA69E),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  online ? l.online : l.offline,
+                  style: const TextStyle(
+                      fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700, height: 19.6 / 14, color: C.ink),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ZoneScreen(state: state))),
+                    // Shrinks long translations instead of cutting them off.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                      children: [
+                        Text(
+                            '· ${asString(hub['name'], l.noHub).replaceAll(RegExp(r' Hub$'), '')} · ${asInt(partner['deliveryRadiusKm'], 5)} km',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
+                        ),
+                        Text(
+                          ' · ${l.change}',
+                          maxLines: 1,
+                          style: const TextStyle(
+                              fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w500, height: 19.6 / 12, color: C.muted),
+                        ),
+                      ],
+                    ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ToggleSwitch(on: online, onChanged: _toggleOnline),
+                const SizedBox(width: 10),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onZoneTap,
+
+          // hero card
+          DBox(
+            x: 20,
+            y: 188,
+            w: 372,
+            h: 352,
+            r: 32,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF063A2A), Color(0xFF1F7945)],
+            ),
+            shadow: sh(18, 28, .2),
+          ),
+          if (next != null) ...[
+            Pill(
+              x: 117,
+              y: 210,
+              w: 168,
+              label: next['status'] == 'assigned'
+                  ? l.newOrderPill
+                  : 'Next · ${_status(l, asString(next['status'])).toLowerCase()}',
+              bg: const Color(0xFF356D35),
+              fg: const Color(0xFFDFEE91),
+            ),
+            DTxt(
+              (next['status'] == 'picked_up' || next['status'] == 'arrived')
+                  ? l.orderOnWay(asString(next['orderCode']))
+                  : l.orderAtHub(asString(next['orderCode'])),
+              x: 33,
+              y: 246,
+              w: 346,
+              s: 20,
+              wt: FontWeight.w700,
+              lh: 26,
+              c: Colors.white,
+              align: TextAlign.center,
+              maxLines: 1,
+            ),
+            const DBox(x: 110, y: 292, w: 184, h: 184, r: 92, border: null),
+            Positioned(
+              left: 110,
+              top: 292,
+              width: 184,
+              height: 184,
               child: Container(
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 9),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF3F6F0),
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(color: C.line.withValues(alpha: 0.7)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(LucideIcons.mapPin, size: 12, color: C.accent),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        zoneText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: C.muted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      changeLabel,
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: C.green,
-                      ),
-                    ),
-                    const SizedBox(width: 1),
-                    const Icon(LucideIcons.chevronRight, size: 12, color: C.green),
-                  ],
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFB9C74A), style: BorderStyle.solid),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          _DutyToggle(on: online, onChanged: onToggle),
-        ],
-      ),
-    );
-  }
-}
-
-class _DutyToggle extends StatefulWidget {
-  const _DutyToggle({required this.on, required this.onChanged});
-
-  final bool on;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  State<_DutyToggle> createState() => _DutyToggleState();
-}
-
-class _DutyToggleState extends State<_DutyToggle> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = widget.on;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: () => widget.onChanged(!on),
-      child: AnimatedScale(
-        scale: _pressed ? 0.93 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-          width: 62,
-          height: 34,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            gradient: on
-                ? const LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [C.green, C.accent],
-                  )
-                : const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFFD7DFD9), Color(0xFFC7D1CA)],
-                  ),
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(
-              color: on ? C.lime.withValues(alpha: 0.45) : const Color(0xFFB8C4BB),
-              width: 1,
-            ),
-            boxShadow: on
-                ? [
-                    BoxShadow(
-                      color: C.accent.withValues(alpha: 0.34),
-                      offset: const Offset(0, 4),
-                      blurRadius: 10,
-                    ),
-                  ]
-                : [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.06),
-                      offset: const Offset(0, 2),
-                      blurRadius: 4,
-                    ),
-                  ],
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Subtle ON/OFF micro indicator dot on opposite side of track
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            DBox(x: 119, y: 301, w: 166, h: 166, r: 83, bg: const Color(0xE6286034)),
+            DBox(x: 128, y: 310, w: 148, h: 148, r: 74, bg: const Color(0xFF41652F)),
+            DBox(
+              x: 136,
+              y: 318,
+              w: 132,
+              h: 132,
+              r: 66,
+              gradient: const RadialGradient(
+                center: Alignment(0, -.24),
+                radius: .9,
+                colors: [Color(0xFFFFF27A), Color(0xFFF8DC36), Color(0xFFEFC81F)],
+              ),
+              onTap: () => _openOrder(next),
+              child: Stack(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 7),
-                    child: AnimatedOpacity(
-                      opacity: on ? 0.9 : 0.0,
-                      duration: const Duration(milliseconds: 180),
-                      child: Container(
-                        width: 4,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDFEE91),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
+                  const Positioned(left: 45, top: 23, child: Icon(LucideIcons.scan, size: 42, color: C.ink)),
+                  Positioned(
+                    left: 0,
+                    top: 66,
+                    width: 132,
+                    child: Text(
+                      next['status'] == 'assigned' ? l.viewOrder : l.continueBtn,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.green),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: AnimatedOpacity(
-                      opacity: on ? 0.0 : 0.65,
-                      duration: const Duration(milliseconds: 180),
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: C.muted, width: 1.5),
-                        ),
-                      ),
+                  Positioned(
+                    left: 0,
+                    top: 94,
+                    width: 132,
+                    child: Text(
+                      _status(l, asString(next['status'])),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontFamily: 'Inter', fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF49622D)),
                     ),
                   ),
                 ],
               ),
-              AnimatedAlign(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutBack,
-                alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.18),
-                        offset: const Offset(0, 2),
-                        blurRadius: 5,
-                      ),
-                    ],
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    transitionBuilder: (child, anim) => RotationTransition(
-                      turns: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
-                      child: FadeTransition(opacity: anim, child: child),
-                    ),
-                    child: Icon(
-                      LucideIcons.power,
-                      key: ValueKey(on),
-                      size: 13.5,
-                      color: on ? C.accent : C.muted,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HeroCard extends StatelessWidget {
-  const _HeroCard({
-    required this.online,
-    required this.loading,
-    required this.creating,
-    required this.next,
-    required this.pulse,
-    required this.l,
-    required this.statusBuilder,
-    required this.onCreateDemo,
-    required this.onOpenOrder,
-  });
-
-  final bool online;
-  final bool loading;
-  final bool creating;
-  final Map<String, dynamic>? next;
-  final Animation<double> pulse;
-  final AppLocalizations l;
-  final String Function(String) statusBuilder;
-  final VoidCallback onCreateDemo;
-  final VoidCallback? onOpenOrder;
-
-  @override
-  Widget build(BuildContext context) {
-    final activeNext = next;
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(32),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF063A2A), Color(0xFF135837), Color(0xFF1F7945)],
-          stops: [0.0, 0.52, 1.0],
-        ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1),
-        boxShadow: sh(18, 30, .22),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(32),
-        child: Stack(
-          children: [
-            // Ambient radial highlights
+            ),
+            Pill(x: 44, y: 500.5, w: 175, label: hubName, bg: const Color(0xFF34825A), fg: Colors.white),
+            Pill(
+              x: 235.75,
+              y: 500.5,
+              w: 132,
+              label: l.crates(crateCount),
+              bg: const Color(0xFF34825A),
+              fg: Colors.white,
+            ),
+          ] else if (online && !_loading) ...[
             Positioned(
-              right: -46,
-              top: -46,
-              child: Container(
-                width: 190,
-                height: 190,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      C.lime.withValues(alpha: 0.18),
-                      C.lime.withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -60,
-              bottom: -70,
-              child: Container(
-                width: 220,
-                height: 220,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      const Color(0xFF2FA160).withValues(alpha: 0.24),
-                      const Color(0xFF2FA160).withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            // Subtle decorative arcs
-            Positioned(
-              left: 46,
-              top: 76,
-              child: IgnorePointer(
-                child: Container(
-                  width: 280,
-                  height: 280,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.045), width: 1),
-                  ),
-                ),
-              ),
-            ),
-
-            if (activeNext != null)
-              _buildActiveOrder(activeNext)
-            else
-              _buildStandby(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStandby() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
-      child: Column(
-        children: [
-          _GlassPill(
-            label: loading ? l.checkingOrders : l.allCaughtUp,
-            dotColor: const Color(0xFFDFEE91),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            loading ? l.loadingOrders : l.noOrders,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              height: 28.2 / 22,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Text(
-              online ? l.stayOnline : l.goOnline,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                height: 18.5 / 13,
-                color: Color(0xFFCFE3D0),
-              ),
-            ),
-          ),
-          const Spacer(),
-          // Animated radar-medallion emblem
-          SizedBox(
-            width: 146,
-            height: 146,
-            child: AnimatedBuilder(
-              animation: pulse,
-              builder: (_, child) {
-                final wave = (math.sin(pulse.value * math.pi * 2) + 1) / 2;
-                final ringScale = 0.88 + pulse.value * 0.28;
-                final ringAlpha = (1 - pulse.value) * 0.22;
-                return Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Transform.scale(
-                      scale: ringScale,
-                      child: Container(
-                        width: 128,
-                        height: 128,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: const Color(0xFFDFEE91).withValues(alpha: ringAlpha),
-                            width: 1.5,
+              left: 20,
+              top: 188,
+              width: 372,
+              height: 352,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(32),
+                child: AnimatedBuilder(
+                  animation: _mapReveal,
+                  builder: (context, _) {
+                    final t = Curves.easeInOutCubic.transform(_mapReveal.value);
+                    final showMapLayer = _mapReveal.value > 0.001;
+                    // Radar animates from its big position to the top-left chip.
+                    const big = Rect.fromLTWH(101, 142, 170, 170);
+                    const small = Rect.fromLTWH(22, 22, 38, 38);
+                    final radarRect = Rect.lerp(big, small, t)!;
+                    return Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        // Map layer (fades in behind).
+                        if (showMapLayer)
+                          Positioned.fill(
+                            child: Opacity(
+                              opacity: t,
+                              child: () {
+                                final hubPoint = _effectiveHubLocation;
+                                final hasHubCoords = hubPoint != null;
+                                if (_myLocation == null && !hasHubCoords) {
+                                  return Container(
+                                    color: const Color(0xFF0D5A3A),
+                                    alignment: Alignment.center,
+                                    child: const Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CircularProgressIndicator(color: Color(0xFFDFEE91)),
+                                        SizedBox(height: 12),
+                                        Text(
+                                          'Getting your location...',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFFD8E8D9),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+                                final radiusKm = _effectiveRadiusKm;
+                                return FlutterMap(
+                                      mapController: _mapController,
+                                      options: MapOptions(
+                                        initialCenter: hubPoint ?? _myLocation!,
+                                        initialZoom: _zoomForRadiusKm(radiusKm),
+                                        interactionOptions: const InteractionOptions(
+                                          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                                        ),
+                                      ),
+                                      children: [
+                                        TileLayer(
+                                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                          userAgentPackageName: 'com.vpnexues.delivery',
+                                        ),
+                                        Builder(builder: (context) {
+                                          final hub = _effectiveHubLocation;
+                                          final accuracy = _myAccuracy;
+                                          return CircleLayer(
+                                            circles: [
+                                              if (hub != null)
+                                                CircleMarker(
+                                                  point: hub,
+                                                  radius: radiusKm * 1000,
+                                                  useRadiusInMeter: true,
+                                                  color: const Color(0xFF9CC42C).withValues(alpha: 0.18),
+                                                  borderColor: C.green,
+                                                  borderStrokeWidth: 2.2,
+                                                ),
+                                              if (_myLocation != null && accuracy != null && accuracy > 0 && accuracy < 500)
+                                                CircleMarker(
+                                                  point: _myLocation!,
+                                                  radius: accuracy.clamp(20, 200),
+                                                  useRadiusInMeter: true,
+                                                  color: const Color(0xFF2F80ED).withValues(alpha: 0.10),
+                                                  borderColor: const Color(0xFF2F80ED).withValues(alpha: 0.35),
+                                                  borderStrokeWidth: 1,
+                                                ),
+                                            ],
+                                          );
+                                        }),
+                                        MarkerLayer(
+                                          markers: [
+                                            if (hubPoint != null)
+                                              Marker(
+                                                point: hubPoint,
+                                                width: 54,
+                                                height: 64,
+                                                alignment: Alignment.topCenter,
+                                                child: const _HubMarker(),
+                                              ),
+                                            if (_myLocation != null)
+                                              Marker(
+                                                point: _myLocation!,
+                                                width: 44,
+                                                height: 44,
+                                                alignment: Alignment.center,
+                                                child: const _MyLocationMarker(),
+                                              ),
+                                          ].whereType<Marker>().toList(),
+                                        ),
+                                      ],
+                                    );
+                              }(),
+                            ),
                           ),
-                        ),
-                      ),
-                    ),
-                    Container(
-                      width: 110 + wave * 6,
-                      height: 110 + wave * 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withValues(alpha: 0.05),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.09),
-                          width: 1,
-                        ),
-                      ),
-                    ),
-                    Transform.translate(
-                      offset: Offset(0, -2.5 * wave),
-                      child: child,
-                    ),
-                  ],
-                );
-              },
-              child: Container(
-                width: 82,
-                height: 82,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Colors.white.withValues(alpha: 0.16),
-                      Colors.white.withValues(alpha: 0.06),
-                    ],
-                  ),
-                  border: Border.all(
-                    color: const Color(0xFFDFEE91).withValues(alpha: 0.35),
-                    width: 1.2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.18),
-                      offset: const Offset(0, 10),
-                      blurRadius: 20,
-                    ),
-                  ],
-                ),
-                child: const Icon(LucideIcons.packagePlus, size: 36, color: Color(0xFFDFEE91)),
-              ),
-            ),
-          ),
-          const Spacer(),
-          if (!loading)
-            BouncyTap(
-              onTap: creating ? null : onCreateDemo,
-              child: Container(
-                width: 300,
-                height: 42,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFFFFEA57), C.yellow],
-                  ),
-                  borderRadius: BorderRadius.circular(21),
-                  boxShadow: [
-                    BoxShadow(
-                      color: C.yellow.withValues(alpha: 0.30),
-                      offset: const Offset(0, 8),
-                      blurRadius: 18,
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      creating ? LucideIcons.loader : LucideIcons.sparkles,
-                      size: 15,
-                      color: C.green,
-                    ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        creating ? l.creating : l.createDemo,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: C.green,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildActiveOrder(Map<String, dynamic> activeNext) {
-    final st = asString(activeNext['status']);
-    final isAssigned = st == 'assigned';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-      child: Column(
-        children: [
-          _GlassPill(
-            label: isAssigned ? l.newOrderPill : 'Next · ${statusBuilder(st).toLowerCase()}',
-            dotColor: const Color(0xFFDFEE91),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            (st == 'picked_up' || st == 'arrived')
-                ? l.orderOnWay(asString(activeNext['orderCode']))
-                : l.orderAtHub(asString(activeNext['orderCode'])),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              height: 26 / 20,
-              color: Colors.white,
-            ),
-          ),
-          const Spacer(),
-          BouncyTap(
-            onTap: onOpenOrder,
-            child: SizedBox(
-              width: 188,
-              height: 188,
-              child: AnimatedBuilder(
-                animation: pulse,
-                builder: (_, child) {
-                  final wave = (math.sin(pulse.value * math.pi * 2) + 1) / 2;
-                  return Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Transform.scale(
-                        scale: 0.96 + wave * 0.04,
-                        child: Container(
-                          width: 184,
-                          height: 184,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: const Color(0xFFB9C74A).withValues(alpha: 0.55 + wave * 0.35),
-                              width: 1.4,
+                        // Scrim behind the small radar chip when map is visible.
+                        if (showMapLayer)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: 120,
+                            child: IgnorePointer(
+                              child: Opacity(
+                                opacity: t,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        const Color(0xFF063A2A).withValues(alpha: 0.88),
+                                        const Color(0xFF063A2A).withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        // Status text (fades out as map opens).
+                        Positioned(
+                          left: 81,
+                          top: 22,
+                          width: 210,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF356D35),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Text(
+                                  'Searching for orders',
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFDFEE91)),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Container(
-                        width: 166,
-                        height: 166,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xE6286034),
+                        Positioned(
+                          left: 23,
+                          top: 56,
+                          width: 326,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  _loading ? l.loadingOrders : l.noOrders,
+                                  maxLines: 1,
+                                  style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 28.2 / 22, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      Container(
-                        width: 148,
-                        height: 148,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFF41652F),
+                        Positioned(
+                          left: 33,
+                          top: 92,
+                          width: 306,
+                          child: IgnorePointer(
+                            ignoring: t > 0.5,
+                            child: Opacity(
+                              opacity: (1 - t * 1.4).clamp(0.0, 1.0),
+                              child: Text(
+                                l.stayOnline,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, height: 19 / 13, color: Color(0xFFCFE3D0)),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      child!,
-                    ],
-                  );
-                },
-                child: Container(
-                  width: 132,
-                  height: 132,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const RadialGradient(
-                      center: Alignment(0, -.24),
-                      radius: .9,
-                      colors: [Color(0xFFFFF27A), Color(0xFFF8DC36), Color(0xFFEFC81F)],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: C.yellow.withValues(alpha: 0.32),
-                        offset: const Offset(0, 8),
-                        blurRadius: 20,
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(LucideIcons.scan, size: 38, color: C.ink),
-                      const SizedBox(height: 6),
-                      Text(
-                        isAssigned ? l.viewOrder : l.continueBtn,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                          color: C.green,
+                        // Tap/swipe area for opening map (only when mostly closed).
+                        if (t < 0.5)
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: _openRadarMap,
+                              onVerticalDragEnd: (d) {
+                                if ((d.primaryVelocity ?? 0) < -120) _openRadarMap();
+                              },
+                              child: const SizedBox.expand(),
+                            ),
+                          ),
+                        // Small radar chip label (fades in).
+                        Positioned(
+                          left: 14,
+                          top: 14,
+                          child: IgnorePointer(
+                            ignoring: t < 0.5,
+                            child: Opacity(
+                              opacity: ((t - 0.35) / 0.65).clamp(0.0, 1.0),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeRadarMap,
+                                onVerticalDragEnd: (d) {
+                                  if ((d.primaryVelocity ?? 0) > 120) _closeRadarMap();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xCC0A3F2D),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: const Color(0x66DFEE91)),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(width: 38, height: 38),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Searching for orders',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFDFEE91),
+                                        ),
+                                      ),
+                                      SizedBox(width: 4),
+                                      Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFFDFEE91), size: 20),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        statusBuilder(st),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF49622D),
+                        // Map action buttons (fade in with map).
+                        if (showMapLayer)
+                          Positioned(
+                            right: 14,
+                            bottom: 14,
+                            child: Opacity(
+                              opacity: t,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _openHubInMaps,
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(context).brightness == Brightness.dark
+                                            ? Theme.of(context).colorScheme.surface
+                                            : Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
+                                        boxShadow: sh(4, 10, .12),
+                                      ),
+                                      child: const Icon(LucideIcons.externalLink, size: 20, color: C.green),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _refreshMyLocation,
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(context).brightness == Brightness.dark
+                                            ? Theme.of(context).colorScheme.surface
+                                            : Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
+                                        boxShadow: sh(4, 10, .12),
+                                      ),
+                                      child: const Icon(LucideIcons.locateFixed, size: 20, color: C.green),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        // The radar itself animates from center-big to chip-small.
+                        Positioned(
+                          left: radarRect.left,
+                          top: radarRect.top,
+                          width: radarRect.width,
+                          height: radarRect.height,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: t < 0.5 ? _openRadarMap : _closeRadarMap,
+                            onVerticalDragEnd: (d) {
+                              final v = d.primaryVelocity ?? 0;
+                              if (t < 0.5 && v < -120) _openRadarMap();
+                              if (t >= 0.5 && v > 120) _closeRadarMap();
+                            },
+                            child: const _RadarSearching(),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
-          ),
-          const Spacer(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: _GlassChip(
-                  icon: LucideIcons.mapPin,
-                  label: asString(activeNext['hubName']),
-                ),
-              ),
-              const SizedBox(width: 10),
-              _GlassChip(
-                icon: LucideIcons.package,
-                label: l.crates(asInt(activeNext['crateCount'])),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GlassPill extends StatelessWidget {
-  const _GlassPill({required this.label, required this.dotColor});
-
-  final String label;
-  final Color dotColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: dotColor.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: dotColor,
+          ] else ...[
+            Pill(
+              x: 86,
+              y: 210,
+              w: 240,
+              label: _loading ? l.checkingOrders : l.allCaughtUp,
+              bg: const Color(0xFF356D35),
+              fg: const Color(0xFFDFEE91),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GlassChip extends StatelessWidget {
-  const _GlassChip({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12.5, color: const Color(0xFFDFEE91)),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.online,
-    required this.next,
-    required this.queued,
-    required this.net,
-    required this.deliveries,
-    required this.l,
-    required this.statusText,
-    required this.onViewEarnings,
-  });
-
-  final bool online;
-  final Map<String, dynamic>? next;
-  final int queued;
-  final int net;
-  final int deliveries;
-  final AppLocalizations l;
-  final String statusText;
-  final VoidCallback onViewEarnings;
-
-  @override
-  Widget build(BuildContext context) {
-    final activeNext = next;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(17, 15, 17, 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: C.line.withValues(alpha: 0.85)),
-        boxShadow: sh(10, 24, .06),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  activeNext != null ? l.thenDeliverTo : l.yourDaySoFar,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    height: 21 / 16,
-                    color: C.ink,
-                  ),
-                ),
-              ),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Pill(
-                  key: ValueKey(statusText),
-                  label: statusText,
-                  bg: activeNext != null ? C.green : (online ? pillOk.bg : pillWarn.bg),
-                  fg: activeNext != null ? const Color(0xFFD6EE75) : (online ? pillOk.fg : pillWarn.fg),
-                  dot: activeNext != null ? const Color(0xFFD6EE75) : (online ? pillOk.fg : pillWarn.fg),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: activeNext != null ? const Color(0xFFFFF3BF) : const Color(0xFFEEF5DB),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  activeNext != null ? LucideIcons.mapPin : LucideIcons.wallet,
-                  size: 20,
-                  color: C.green,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      activeNext != null ? asString(activeNext['customerName']) : l.deliveriesToday(deliveries),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        height: 20 / 15,
-                        color: C.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      activeNext != null ? asString(activeNext['dropAddress']) : l.earningsCreditNote,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        height: 16.5 / 12,
-                        color: C.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                child: Text(
-                  activeNext != null ? money(asInt(activeNext['earningPaise'])) : money(net),
-                  key: ValueKey(activeNext != null ? activeNext['earningPaise'] : net),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    height: 23 / 18,
-                    color: C.accent,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const Spacer(),
-          Container(height: 1, color: C.tint5),
-          const SizedBox(height: 10),
-          if (activeNext != null)
-            Text(
-              '${asDouble(activeNext['distanceKm'])} km${asInt(activeNext['etaMinutes']) > 0 ? ' · ${asInt(activeNext['etaMinutes'])} min' : ''} · ${l.crates(asInt(activeNext['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                height: 17 / 12.5,
-                color: C.muted,
-              ),
-            )
-          else
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onViewEarnings,
-              child: Row(
+            // One column, so a two-line title pushes the subtitle down.
+            Positioned(
+              left: 43,
+              top: 244,
+              width: 326,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    l.viewEarnings,
+                    _loading ? l.loadingOrders : l.noOrders,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      height: 28.2 / 22,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    online ? l.stayOnline : l.goOnline,
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 18 / 13,
-                      color: C.green,
+                      fontWeight: FontWeight.w500,
+                      height: 19 / 13,
+                      color: Color(0xFFCFE3D0),
                     ),
                   ),
-                  const SizedBox(width: 5),
-                  const Icon(LucideIcons.arrowRight, size: 14, color: C.green),
                 ],
               ),
             ),
+            const Positioned(
+              left: 136,
+              top: 340,
+              width: 140,
+              height: 140,
+              child: Center(
+                child: Icon(LucideIcons.packagePlus, size: 50, color: Color(0xFFDFEE91)),
+              ),
+            ),
+          ],
+
+          // secondary card
+          DBox(
+            x: 20,
+            y: 556,
+            w: 372,
+            h: 157,
+            r: 24,
+            bg: Theme.of(context).brightness == Brightness.dark
+                ? Theme.of(context).colorScheme.surface
+                : Colors.white,
+            border: Theme.of(context).brightness == Brightness.dark
+                ? Border.all(color: Theme.of(context).colorScheme.outline)
+                : null,
+            shadow: Theme.of(context).brightness == Brightness.dark
+                ? const []
+                : sh(8, 22, .05),
+          ),
+          if (next != null) ...[
+            // Stops before the status pill at x 240.
+            Positioned(
+              left: 37,
+              top: 574,
+              width: 196,
+              height: 23,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.thenDeliverTo,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            Pill(x: 240, y: 572, w: 135, label: _status(l, asString(next['status']))),
+            const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
+            DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt(asString(next['dropAddress']), x: 85, y: 629, w: 215, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
+            DTxt(
+              money(
+                asInt(next['earningPaise']) > 0
+                    ? asInt(next['earningPaise'])
+                    : (asInt(next['payBasePaise']) +
+                        asInt(next['payDistancePaise']) +
+                        asInt(next['tipPaise'])),
+              ),
+              x: 300,
+              y: 609,
+              w: 75,
+              s: 17,
+              wt: FontWeight.w700,
+              lh: 23.8,
+              c: C.accent,
+              align: TextAlign.right,
+            ),
+            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
+            DTxt(
+              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(crateCount)}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              x: 37,
+              y: 668,
+              w: 338,
+              s: 13,
+              wt: FontWeight.w500,
+              lh: 18.2,
+              c: C.muted,
+            ),
+          ] else ...[
+            Positioned(
+              left: 37,
+              top: 574,
+              width: 190,
+              height: 23,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.yourDaySoFar,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            Pill(
+              x: 235,
+              y: 572,
+              w: 140,
+              label: online ? l.online : l.offline,
+              bg: online ? pillOk.bg : pillWarn.bg,
+              fg: online ? pillOk.fg : pillWarn.fg,
+              dot: online ? pillOk.fg : pillWarn.fg,
+            ),
+            const Tile(x: 37, y: 609, icon: LucideIcons.wallet),
+            DTxt(l.deliveriesToday(deliveries), x: 85, y: 608, s: 15, wt: FontWeight.w700, lh: 21),
+            DTxt(l.earningsCreditNote, x: 85, y: 629, w: 290, s: 11, lh: 13.5, c: C.muted, maxLines: 2),
+            DTxt(money(net), x: 260, y: 609, w: 115, s: 17, wt: FontWeight.w700, lh: 23.8, c: C.accent, align: TextAlign.right),
+            const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
+            DTxt(l.viewEarnings, x: 37, y: 668, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.green, onTap: () => widget.onOpenTab(2)),
+          ],
+
+          // Entire Today Earned / Available to withdraw card opens Bank payout.
+          DBox(
+            x: 20,
+            y: 724,
+            w: 372,
+            h: 70,
+            r: 22,
+            bg: const Color(0xFFEEF5DB),
+            onTap: _openBankPayout,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(17, 12, 48, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    l.todayEarned(money(net)),
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      height: 22.4 / 14,
+                      color: C.ink,
+                    ),
+                  ),
+                  Text(
+                    l.availableToWithdraw(money(available)),
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      height: 18.2 / 11,
+                      color: C.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Positioned(
+            left: 350,
+            top: 749,
+            child: Icon(LucideIcons.chevronRight, size: 20, color: C.green),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _RadarSearching extends StatefulWidget {
+  const _RadarSearching();
+
+  @override
+  State<_RadarSearching> createState() => _RadarSearchingState();
+}
+
+class _RadarSearchingState extends State<_RadarSearching>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
+      ..repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduced) {
+      _c
+        ..stop()
+        ..value = 0.25;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        return CustomPaint(
+          painter: _RadarPainter(progress: _c.value),
+          size: Size.infinite,
+        );
+      },
+    );
+  }
+}
+
+class _RadarPainter extends CustomPainter {
+  const _RadarPainter({required this.progress});
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    final angle = progress * 2 * math.pi;
+
+    // Concentric rings.
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    for (var i = 1; i <= 3; i++) {
+      final r = radius * (i / 3);
+      ringPaint.color = const Color(0xFFB9D96A).withValues(alpha: i == 3 ? 0.34 : 0.16);
+      canvas.drawCircle(center, r, ringPaint);
+    }
+
+    // Crosshair guides.
+    final crossPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = const Color(0xFFB9D96A).withValues(alpha: 0.10);
+    canvas.drawLine(Offset(center.dx - radius, center.dy),
+        Offset(center.dx + radius, center.dy), crossPaint);
+    canvas.drawLine(Offset(center.dx, center.dy - radius),
+        Offset(center.dx, center.dy + radius), crossPaint);
+
+    // Sweep wedge.
+    const sweepSpan = math.pi / 2.2;
+    final start = angle - sweepSpan;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final sweepPath = Path()
+      ..moveTo(center.dx, center.dy)
+      ..arcTo(rect, start, sweepSpan, false)
+      ..close();
+    canvas.drawPath(
+      sweepPath,
+      Paint()
+        ..shader = SweepGradient(
+          startAngle: start,
+          endAngle: angle,
+          colors: [
+            const Color(0xFFDFEE91).withValues(alpha: 0.0),
+            const Color(0xFFDFEE91).withValues(alpha: 0.18),
+          ],
+        ).createShader(rect)
+        ..style = PaintingStyle.fill,
+    );
+
+    // Leading edge.
+    final end = Offset(
+      center.dx + radius * math.cos(angle),
+      center.dy + radius * math.sin(angle),
+    );
+    canvas.drawLine(
+      center,
+      end,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFFDFEE91).withValues(alpha: 0.85),
+    );
+
+    // Center dot.
+    final dotRadius = (radius * 0.10).clamp(3.0, 7.0);
+    canvas.drawCircle(
+      center,
+      dotRadius + 4,
+      Paint()..color = const Color(0xFFDFEE91).withValues(alpha: 0.18),
+    );
+    canvas.drawCircle(center, dotRadius, Paint()..color = const Color(0xFFDFEE91));
+
+    // Soft blips that light up after the sweep passes.
+    const blips = <Offset>[
+      Offset(0.70, 0.34),
+      Offset(0.30, 0.66),
+      Offset(0.74, 0.70),
+    ];
+    for (final b in blips) {
+      final pos = Offset(size.width * b.dx, size.height * b.dy);
+      final a = math.atan2(pos.dy - center.dy, pos.dx - center.dx);
+      var diff = (angle - a) % (2 * math.pi);
+      if (diff < 0) diff += 2 * math.pi;
+      final intensity = (1.0 - (diff / (2 * math.pi))).clamp(0.0, 1.0);
+      final pulse = math.pow(intensity, 4).toDouble();
+      if (pulse > 0.04) {
+        final blipR = (radius * 0.04).clamp(1.5, 3.0);
+        canvas.drawCircle(
+          pos,
+          blipR + 3.5,
+          Paint()..color = const Color(0xFFD9F27A).withValues(alpha: 0.08 * pulse),
+        );
+        canvas.drawCircle(
+          pos,
+          blipR,
+          Paint()..color = const Color(0xFFDFEE91).withValues(alpha: 0.18 + 0.75 * pulse),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RadarPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
+class _HubMarker extends StatelessWidget {
+  const _HubMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: C.green,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: C.green.withValues(alpha: 0.35),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: const Icon(LucideIcons.store, color: Colors.white, size: 18),
+        ),
+        Container(
+          width: 3,
+          height: 10,
+          decoration: BoxDecoration(
+            color: C.green,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        Container(
+          width: 10,
+          height: 4,
+          decoration: BoxDecoration(
+            color: C.green.withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MyLocationMarker extends StatelessWidget {
+  const _MyLocationMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xFF2F80ED).withValues(alpha: 0.15),
+            shape: BoxShape.circle,
+          ),
+        ),
+        Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            color: const Color(0xFF2F80ED),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF2F80ED).withValues(alpha: 0.35),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
