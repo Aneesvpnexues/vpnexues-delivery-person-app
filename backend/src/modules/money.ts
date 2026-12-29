@@ -24,9 +24,8 @@ const bankSchema = z.object({
 const upiSchema = z.object({
   type: z.literal('upi'),
   upiVpa: z.string().trim().toLowerCase().regex(/^[\w.-]{2,256}@[a-z]{2,64}$/, 'Enter a valid UPI ID'),
-  makePrimary: z.boolean().default(true),
-  keepBankAsBackup: z.boolean().default(false),
-  makeBackup: z.boolean().optional(),
+  makePrimary: z.boolean().default(false),
+  keepBankAsBackup: z.boolean().default(true),
 })
 
 /** Payout methods, earnings, transactions and payouts. */
@@ -43,8 +42,7 @@ export default async function moneyRoutes(app: FastifyInstance) {
     const pid = partnerId(req)
     const m = await tx(async (db) => {
       if (b.makePrimary) await query(`UPDATE payout_methods SET is_primary = false WHERE partner_id = $1 AND is_primary`, [pid], db)
-      const keepBackup = b.type === 'upi' && (b.keepBankAsBackup || b.makeBackup === true)
-      if (keepBackup && b.makePrimary) {
+      if (b.type === 'upi' && b.makePrimary && b.keepBankAsBackup) {
         await query(`UPDATE payout_methods SET is_backup = true WHERE partner_id = $1 AND type = 'bank_account' AND deleted_at IS NULL`, [pid], db)
       }
       return b.type === 'bank_account'
@@ -82,80 +80,42 @@ export default async function moneyRoutes(app: FastifyInstance) {
 
   app.get('/earnings/summary', async (req) => {
     const { range } = parse(z.object({ range: z.enum(['today', 'yesterday', 'week', 'month', 'year']).default('today') }), req.query)
+    const isYesterday = range === 'yesterday'
+    const trunc = { today: 'day', yesterday: 'day', week: 'week', month: 'month', year: 'year' }[range]
     const pid = partnerId(req)
-
-    // Time window in Asia/Kolkata. "yesterday" needs an upper bound; others run to now.
-    const window = {
-      today: {
-        from: `date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-        to: `now()`,
-      },
-      yesterday: {
-        from: `(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata'`,
-        to: `date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-      },
-      week: {
-        from: `date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-        to: `now()`,
-      },
-      month: {
-        from: `date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-        to: `now()`,
-      },
-      year: {
-        from: `date_trunc('year', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`,
-        to: `now()`,
-      },
-    }[range]
-
-    const [totals, byHour, byDay, byMonth, balance, nextPayout] = await Promise.all([
+    const boundsCte = `WITH bounds AS (
+      SELECT
+        CASE
+          WHEN $3::boolean THEN (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata'
+          ELSE date_trunc($2, now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+        END AS from_ts,
+        CASE
+          WHEN $3::boolean THEN date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+          ELSE NULL
+        END AS to_ts
+    )`
+    const [totals, byHour, balance, nextPayout] = await Promise.all([
       one(
-        `SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise,
+        `${boundsCte}
+         SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise,
                 COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0)     AS base_paise,
                 COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise,
                 COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise,
-                count(DISTINCT order_id) FILTER (WHERE type = 'delivery_base') AS deliveries
-         FROM wallet_ledger
-         WHERE partner_id = $1
-           AND created_at >= ${window.from}
-           AND created_at < ${window.to}`,
-        [pid]),
+                count(DISTINCT order_id) FILTER (WHERE order_id IS NOT NULL AND type IN ('delivery_base','delivery_distance','tip')) AS deliveries
+         FROM wallet_ledger, bounds b
+         WHERE partner_id = $1 AND created_at >= b.from_ts AND (b.to_ts IS NULL OR created_at < b.to_ts)`,
+        [pid, trunc, isYesterday]),
       query(
-        `SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise)::bigint AS paise
-         FROM wallet_ledger
-         WHERE partner_id = $1
-           AND type IN ('delivery_base','delivery_distance','tip','bonus','incentive')
-           AND created_at >= ${window.from}
-           AND created_at < ${window.to}
-         GROUP BY 1 ORDER BY 1`,
-        [pid]),
-      // Day buckets for week/month ranges (and harmless for others).
-      query(
-        `SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day,
-                extract(isodow FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS dow,
-                sum(amount_paise)::bigint AS paise
-         FROM wallet_ledger
-         WHERE partner_id = $1
-           AND type IN ('delivery_base','delivery_distance','tip','bonus','incentive')
-           AND created_at >= ${window.from}
-           AND created_at < ${window.to}
-         GROUP BY 1, 2 ORDER BY 1`,
-        [pid]),
-      // Month buckets for year range.
-      query(
-        `SELECT extract(month FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS month,
-                sum(amount_paise)::bigint AS paise
-         FROM wallet_ledger
-         WHERE partner_id = $1
-           AND type IN ('delivery_base','delivery_distance','tip','bonus','incentive')
-           AND created_at >= ${window.from}
-           AND created_at < ${window.to}
-         GROUP BY 1 ORDER BY 1`,
-        [pid]),
+        `${boundsCte}
+         SELECT extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, sum(amount_paise) AS paise
+         FROM wallet_ledger, bounds b
+         WHERE partner_id = $1 AND type IN ('delivery_base','delivery_distance','tip','bonus','incentive')
+           AND created_at >= b.from_ts AND (b.to_ts IS NULL OR created_at < b.to_ts)
+         GROUP BY 1 ORDER BY 1`, [pid, trunc, isYesterday]),
       one(`SELECT COALESCE(sum(amount_paise), 0) AS paise FROM wallet_ledger WHERE partner_id = $1`, [pid]),
       one(`SELECT (date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata') + interval '7 days 18 hours') AT TIME ZONE 'Asia/Kolkata' AS at`),
     ])
-    return { range, ...totals, byHour, byDay, byMonth, availableBalancePaise: balance!.paise, nextWeeklyPayoutAt: nextPayout!.at }
+    return { range, ...totals, byHour, availableBalancePaise: balance!.paise, nextWeeklyPayoutAt: nextPayout!.at }
   })
 
   /** Transactions screen: search + filter chips, cursor pagination. */

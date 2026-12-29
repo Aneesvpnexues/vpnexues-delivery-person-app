@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart' hide Text;
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
-import '../core/firebase_phone_auth.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 
@@ -21,10 +22,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   final _password = TextEditingController();
   bool _sent = false;
   bool _loading = false;
+  bool _obscurePw = true;
   String? _devCode;
-  // The E.164 number that was actually sent to the backend, reused for the
-  // verify step so the two requests can never disagree.
-  String? _normalizedPhone;
 
   @override
   void dispose() {
@@ -34,24 +33,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     super.dispose();
   }
 
-  /// Converts the typed number to E.164 without guessing a country. A bare
-  /// local number is rejected because it is ambiguous (it could belong to any
-  /// country), so the user must include the calling code.
-  String? _normalizedInput() {
-    try {
-      return normalizeFirebasePhoneNumber(_phone.text);
-    } on FormatException {
-      return null;
-    }
-  }
-
   Future<void> _send() async {
-    final phone = _normalizedInput();
-    if (phone == null) {
-      showToast(
-        context,
-        'Enter your mobile number with country code, e.g. +91 98765 43210',
-      );
+    final phone = _phone.text.trim();
+    if (phone.replaceAll(RegExp(r'\D'), '').length != 10) {
+      showToast(context, 'Enter your 10-digit mobile number');
       return;
     }
     setState(() => _loading = true);
@@ -61,7 +46,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       final dev = res['devCode']?.toString();
       setState(() {
         _sent = true;
-        _normalizedPhone = phone;
         _devCode = dev;
         if (dev != null) _code.text = dev;
       });
@@ -74,11 +58,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   Future<void> _reset() async {
-    final phone = _normalizedPhone ?? _normalizedInput();
-    if (phone == null) {
-      showToast(context, 'Request a new code for your number');
-      return;
-    }
+    final phone = _phone.text.trim();
     final code = _code.text.trim();
     if (code.length != 6) {
       showToast(context, 'Enter the 6-digit code');
@@ -108,92 +88,273 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: DesignCanvas(
-        child: Stack(
+    final media = MediaQuery.of(context);
+    final keyboardInset = media.viewInsets.bottom;
+    final bottomSafe = media.padding.bottom;
+    final topPad = math.max(14.0, media.padding.top + 10);
+
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).unfocus(),
+      behavior: HitTestBehavior.translucent,
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        backgroundColor: C.bg,
+        body: Stack(
           children: [
-            const Backdrop(),
-            BackBar(title: 'Reset password', onBack: () => Navigator.of(context).maybePop()),
-            const DBox(x: 20, y: 130, w: 56, h: 56, r: 14, bg: Color(0xFFEEF5DB)),
-            const Positioned(left: 37, top: 147, child: Icon(LucideIcons.shieldCheck, size: 22, color: C.green)),
-            const DTxt('Forgot your password?', x: 90, y: 135, w: 302, s: 20, wt: FontWeight.w700, lh: 28),
-            DTxt(
-              _sent ? 'Enter the code we sent and choose a new password.' : 'We will text you a 6-digit code to reset it.',
-              x: 90,
-              y: 162,
-              w: 307,
-              s: 13,
-              wt: FontWeight.w500,
-              lh: 18.2,
-              c: C.muted,
-            ),
-
-            Field(
-              y: 210,
-              label: 'Mobile number (with country code)',
-              controller: _phone,
-              icon: LucideIcons.smartphone,
-              placeholder: 'e.g. +91 98765 43210',
-              keyboard: TextInputType.phone,
-              readOnly: _sent,
-            ),
-
-            if (_sent) ...[
-              Field(
-                y: 306,
-                label: 'Verification code',
-                controller: _code,
-                icon: LucideIcons.keyRound,
-                placeholder: '6-digit code',
-                keyboard: TextInputType.number,
-              ),
-              Field(
-                y: 402,
-                label: 'New password',
-                controller: _password,
-                icon: LucideIcons.lock,
-                placeholder: 'New password',
-                obscure: true,
-              ),
-              if (_devCode != null) ...[
-                DBox(
-                  x: 20,
-                  y: 492,
-                  w: 372,
-                  h: 48,
-                  r: 16,
-                  bg: const Color(0xFFE5F4E9),
-                  border: Border.all(color: const Color(0xFFC4E7CE)),
+            // Full-bleed decorative backdrop immune to keyboard resizing
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: kDesignW,
+                    height: kDesignH,
+                    child: Backdrop(),
+                  ),
                 ),
-                const DSvg('assets/ui/check-green.svg', x: 36, y: 508, w: 16, h: 16),
-                DTxt('Trial code: $_devCode', x: 64, y: 506, w: 314, s: 13.5, wt: FontWeight.w500, lh: 18.9, c: C.green),
-              ],
-            ],
-
-            PrimaryButton(
-              y: 839,
-              label: _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
-              onTap: _loading ? null : (_sent ? _reset : _send),
-            ),
-            if (_sent)
-              DTxt(
-                'Use a different number',
-                x: 20,
-                y: 795,
-                w: 372,
-                s: 13,
-                wt: FontWeight.w700,
-                c: C.green,
-                align: TextAlign.center,
-                onTap: _loading
-                    ? null
-                    : () => setState(() {
-                          _sent = false;
-                          _devCode = null;
-                          _normalizedPhone = null;
-                          _code.clear();
-                        }),
               ),
+            ),
+
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Top navigation bar safely below the system status bar
+                Padding(
+                  padding: EdgeInsets.fromLTRB(20, topPad, 20, 12),
+                  child: Row(
+                    children: [
+                      BouncyTap(
+                        onTap: () => Navigator.of(context).maybePop(),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: C.line),
+                            boxShadow: sh(6, 14, .06),
+                          ),
+                          child: const Icon(LucideIcons.arrowLeft, size: 19, color: C.ink),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Text(
+                          'Reset password',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: C.ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Scrollable form body
+                Expanded(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const ClampingScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 54,
+                              height: 54,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF5DB),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFD5E5B4)),
+                              ),
+                              child: const Icon(LucideIcons.shieldCheck, size: 24, color: C.green),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Forgot your password?',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      height: 26 / 20,
+                                      color: C.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _sent
+                                        ? 'Enter the code we sent and choose a new password.'
+                                        : 'We will text you a 6-digit code to reset it.',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      height: 18.2 / 13,
+                                      color: C.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+                        Field(
+                          label: 'Mobile number',
+                          controller: _phone,
+                          icon: LucideIcons.smartphone,
+                          placeholder: '10-digit number',
+                          keyboard: TextInputType.phone,
+                          readOnly: _sent,
+                        ),
+                        if (_sent) ...[
+                          const SizedBox(height: 16),
+                          Field(
+                            label: 'Verification code',
+                            controller: _code,
+                            icon: LucideIcons.keyRound,
+                            placeholder: '6-digit code',
+                            keyboard: TextInputType.number,
+                          ),
+                          const SizedBox(height: 16),
+                          Field(
+                            label: 'New password',
+                            controller: _password,
+                            icon: LucideIcons.lock,
+                            placeholder: 'New password',
+                            obscure: _obscurePw,
+                            suffix: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => setState(() => _obscurePw = !_obscurePw),
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: Icon(
+                                  _obscurePw ? LucideIcons.eye : LucideIcons.eyeOff,
+                                  size: 18,
+                                  color: C.muted,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (_devCode != null) ...[
+                            const SizedBox(height: 16),
+                            Container(
+                              height: 48,
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE5F4E9),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFC4E7CE)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(LucideIcons.checkCircle2, size: 17, color: C.green),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Trial code: $_devCode',
+                                      style: const TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: C.green,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Pinned CTA stays above the keyboard without zooming out the UI
+                AnimatedPadding(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    8,
+                    20,
+                    (keyboardInset > 0 ? keyboardInset : bottomSafe) + 18,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_sent) ...[
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _loading
+                              ? null
+                              : () => setState(() {
+                                    _sent = false;
+                                    _devCode = null;
+                                    _code.clear();
+                                  }),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'Use a different number',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: C.green,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      BouncyTap(
+                        onTap: _loading ? null : (_sent ? _reset : _send),
+                        child: Container(
+                          height: 54,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [C.green, C.accent],
+                            ),
+                            borderRadius: BorderRadius.circular(27),
+                            boxShadow: sh(10, 18, .18),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            _loading ? 'PLEASE WAIT…' : (_sent ? 'UPDATE PASSWORD' : 'SEND CODE'),
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              letterSpacing: .3,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),

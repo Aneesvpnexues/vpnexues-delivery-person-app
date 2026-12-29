@@ -83,6 +83,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
       final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (order != null) widget.state.upsertOrder(order);
       setState(() {
         _order = order;
         _loading = false;
@@ -168,6 +169,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         await widget.state.api.post('/v1/orders/${widget.orderId}/accept');
         await DeliveryOrderListener.instance.stopAlert();
         if (!mounted) return;
+        final accepted = {...o, 'status': 'accepted'};
+        widget.state.upsertOrder(accepted);
+        setState(() => _order = accepted);
         showToast(context, 'Order accepted. Head to the hub.');
         await _load();
       } catch (e) {
@@ -228,6 +232,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         'reason': 'Rejected by partner',
       });
       if (!mounted) return;
+      widget.state.upsertOrder({...o, 'status': 'cancelled', 'cancelReason': 'Rejected by partner'});
       showToast(context, 'Order rejected.');
       Navigator.of(context).maybePop();
     } catch (e) {

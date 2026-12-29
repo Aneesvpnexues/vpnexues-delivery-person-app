@@ -66,8 +66,10 @@ class _TripScreenState extends State<TripScreen> {
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (order != null) widget.state.upsertOrder(order);
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
       });
     } catch (e) {
@@ -111,6 +113,12 @@ class _TripScreenState extends State<TripScreen> {
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/arrive', body: const <String, dynamic>{});
       if (!mounted) return;
+      final arrived = <String, dynamic>{
+        ...?(_order),
+        'id': widget.orderId,
+        'status': 'arrived',
+      };
+      widget.state.upsertOrder(arrived);
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => HandOverScreen(state: widget.state, orderId: widget.orderId),
       ));
@@ -165,6 +173,7 @@ class _TripScreenState extends State<TripScreen> {
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
           RoundBtn(
             icon: LucideIcons.arrowLeft,
+            x: 20,
             y: 54,
             onTap: () {
               if (Navigator.of(context).canPop()) {
@@ -181,9 +190,9 @@ class _TripScreenState extends State<TripScreen> {
             },
           ),
           DBox(
-            x: 95,
+            x: 80,
             y: 48,
-            w: 297,
+            w: 312,
             h: 58,
             r: 24,
             bg: const Color(0xFF073D2A),
@@ -213,24 +222,42 @@ class _TripScreenState extends State<TripScreen> {
               ],
             ),
           ),
-          DBox(
-            x: 340,
-            y: 300,
-            w: 52,
-            h: 52,
-            r: 26,
-            bg: const Color(0xFFC92526),
-            shadow: sh(10, 20, .2),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SosScreen(state: widget.state),
+          // Single clean SOS button — lower-right map area
+          Positioned(
+            right: 20,
+            top: 310,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => SosScreen(state: widget.state)),
+                );
+              },
+              child: Container(
+                width: 52,
+                height: 52,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFC92526),
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFC92526).withValues(alpha: 0.35),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
-              );
-            },
-            child: const Center(
-              child: Text('SOS',
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                child: const Text(
+                  'SOS',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
             ),
           ),
 

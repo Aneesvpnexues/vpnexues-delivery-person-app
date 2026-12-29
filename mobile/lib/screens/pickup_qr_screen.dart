@@ -130,8 +130,10 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     try {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
+      final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (order != null) widget.state.upsertOrder(order);
       setState(() {
-        _order = res is Map ? Map<String, dynamic>.from(res) : null;
+        _order = order;
         _loading = false;
         _loadFailed = false;
       });
@@ -392,6 +394,12 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     try {
       await widget.state.api.post('/v1/orders/${widget.orderId}/pickup', body: const <String, dynamic>{});
       if (!mounted) return;
+      final pickedUp = <String, dynamic>{
+        ...?(_order),
+        'id': widget.orderId,
+        'status': 'picked_up',
+      };
+      widget.state.upsertOrder(pickedUp);
       showToast(context, 'Pickup confirmed. Trip started.');
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => TripScreen(state: widget.state, orderId: widget.orderId),
