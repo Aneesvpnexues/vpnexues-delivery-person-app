@@ -144,7 +144,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             // (which includes crates) so the dashboard shows the real count.
             for (var i = 0; i < loaded.length; i++) {
               final order = loaded[i];
-              final hasCount = order['crateCount'] != null;
+              final hasCount = order['crateCount'] != null || order['cratesCount'] != null;
               final hasCrates = mapList(order['crates']).isNotEmpty;
               if (hasCount || hasCrates) continue;
               final id = asString(order['id']);
@@ -504,7 +504,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   /// count is missing (for example on trial orders or order details).
   int _bannerCrateCount(Map<String, dynamic> order) {
     final crates = mapList(order['crates']).length;
-    final raw = order['crateCount'];
+    final raw = order['crateCount'] ?? order['cratesCount'];
     final count = raw == null ? 0 : asInt(raw);
     return count > 0 ? count : crates;
   }

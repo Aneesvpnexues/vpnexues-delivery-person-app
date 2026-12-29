@@ -66,6 +66,11 @@ public class OrderController {
         return service.deliver(id, body);
     }
 
+    @PostMapping("/{id}/call")
+    public Map<String, Object> call(@PathVariable String id) {
+        return service.initiateCall(id);
+    }
+
     @PostMapping("/{id}/feedback")
     public Map<String, Object> feedback(@PathVariable String id, @Valid @RequestBody Dtos.FeedbackBody body) {
         return service.feedback(id, body);

@@ -43,6 +43,8 @@ class _OtpScreenState extends State<OtpScreen> {
   static const _otpLength = 6;
   final _otpController = TextEditingController();
   final _otpFocus = FocusNode();
+  final _digitControllers =
+      List.generate(_otpLength, (_) => TextEditingController());
   final _otpRowKey = GlobalKey();
   final _scrollController = ScrollController();
   LegacyPhoneOtpService? _defaultOtpService;
@@ -71,7 +73,22 @@ class _OtpScreenState extends State<OtpScreen> {
     _resendToken = widget.resendToken;
     _otpFocus.addListener(_handleFocus);
     _otpController.addListener(_normalizeSelection);
+    _otpController.addListener(_syncDigitControllers);
     _startTimer();
+  }
+
+  /// Mirrors the single source-of-truth code into the six display boxes.
+  void _syncDigitControllers() {
+    final text = _otpController.text;
+    for (var i = 0; i < _otpLength; i++) {
+      final char = i < text.length ? text[i] : '';
+      if (_digitControllers[i].text != char) {
+        _digitControllers[i].value = TextEditingValue(
+          text: char,
+          selection: TextSelection.collapsed(offset: char.length),
+        );
+      }
+    }
   }
 
   /// Keeps the (invisible) caret at the end so a tap in the middle of the row
@@ -119,7 +136,11 @@ class _OtpScreenState extends State<OtpScreen> {
     _scrollController.dispose();
     _otpFocus.dispose();
     _otpController.removeListener(_normalizeSelection);
+    _otpController.removeListener(_syncDigitControllers);
     _otpController.dispose();
+    for (final controller in _digitControllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -280,11 +301,22 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   String get _masked {
-    final digits = widget.phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 4) return widget.phone;
+    final trimmed = widget.phone.trim();
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 4) return trimmed;
     final visible = digits.substring(digits.length - 4);
-    final prefix = widget.phone.startsWith('+') ? widget.phone.substring(0, widget.phone.indexOf(RegExp(r'\d')) + (widget.phone.length - digits.length)).replaceAll(RegExp(r'\d'), '') : '+';
-    return '$prefix••••••$visible';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length > 1 && parts.first.startsWith('+')) {
+      final natDigits = parts.skip(1).join().replaceAll(RegExp(r'\D'), '');
+      final maskLen = (natDigits.length - 4).clamp(4, 8);
+      return '${parts.first} ${'•' * maskLen}$visible';
+    }
+    if (digits.length > 10) {
+      final cc = digits.substring(0, digits.length - 10);
+      return '+$cc ${'•' * 6}$visible';
+    }
+    final maskLen = (digits.length - 4).clamp(4, 6);
+    return '${trimmed.startsWith('+') ? '+' : ''}${'•' * maskLen}$visible';
   }
 
   @override
@@ -463,6 +495,46 @@ class _OtpScreenState extends State<OtpScreen> {
     );
   }
 
+  Widget _buildOtpBox(int i, String code, int focusedIndex) {
+    final char = i < code.length ? code[i] : '';
+    final isFocused = i == focusedIndex;
+    final hasValue = char.isNotEmpty;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      height: 60,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: isFocused ? C.green : (hasValue ? C.green.withValues(alpha: 0.45) : C.line), width: isFocused ? 1.6 : 1.0),
+        boxShadow: isFocused ? [BoxShadow(color: C.green.withValues(alpha: 0.09), spreadRadius: 3.5, blurRadius: 0)] : null,
+      ),
+      alignment: Alignment.center,
+      child: IgnorePointer(
+        child: TextField(
+          controller: _digitControllers[i],
+          readOnly: true,
+          canRequestFocus: false,
+          enableInteractiveSelection: false,
+          showCursor: false,
+          textAlign: TextAlign.center,
+          textAlignVertical: TextAlignVertical.center,
+          style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 1.2, color: C.ink),
+          decoration: const InputDecoration(
+            isDense: true,
+            counterText: '',
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildOtpRow() {
     final code = _otpController.text;
     final focusedIndex = _otpFocus.hasFocus ? code.length.clamp(0, _otpLength - 1) : -1;
@@ -473,61 +545,40 @@ class _OtpScreenState extends State<OtpScreen> {
       child: Stack(
         children: [
           Row(
-            children: List.generate(_otpLength, (i) {
-              final char = i < code.length ? code[i] : '';
-              final isFocused = i == focusedIndex;
-              final hasValue = char.isNotEmpty;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(right: i < _otpLength - 1 ? 8 : 0),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(color: isFocused ? C.green : (hasValue ? C.green.withValues(alpha: 0.45) : C.line), width: isFocused ? 1.6 : 1.0),
-                      boxShadow: isFocused ? [BoxShadow(color: C.green.withValues(alpha: 0.09), spreadRadius: 3.5, blurRadius: 0)] : null,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      char,
-                      style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 1.2, color: C.ink),
-                    ),
-                  ),
-                ),
-              );
-            }),
+            children: [
+              for (var i = 0; i < _otpLength; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: _buildOtpBox(i, code, focusedIndex)),
+              ],
+            ],
           ),
-          // A single invisible field owns the whole code. Backspace therefore
+          // A single invisible editor owns the whole code. Backspace therefore
           // removes exactly one digit instead of cascading across the boxes.
+          // It is an EditableText (not a TextField) so the six boxes above are
+          // the only TextFields rendered in the row.
           Positioned.fill(
             child: Opacity(
               opacity: 0,
-              child: TextField(
-                controller: _otpController,
-                focusNode: _otpFocus,
-                enabled: !_busy,
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.done,
-                autofillHints: const [AutofillHints.oneTimeCode],
-                enableInteractiveSelection: false,
-                showCursor: false,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(_otpLength),
-                ],
-                onChanged: _onCodeChanged,
-                onSubmitted: (_) { if (!_busy) _verify(); },
-                decoration: const InputDecoration(
-                  isDense: true,
-                  counterText: '',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
+              child: IgnorePointer(
+                ignoring: _busy,
+                child: EditableText(
+                  controller: _otpController,
+                  focusNode: _otpFocus,
+                  readOnly: _busy,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  enableInteractiveSelection: false,
+                  showCursor: false,
+                  style: const TextStyle(fontFamily: 'Inter', fontSize: 22, fontWeight: FontWeight.w700, height: 1.2, color: C.ink),
+                  cursorColor: Colors.transparent,
+                  backgroundCursorColor: Colors.transparent,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_otpLength),
+                  ],
+                  onChanged: _onCodeChanged,
+                  onSubmitted: (_) { if (!_busy) _verify(); },
                 ),
               ),
             ),

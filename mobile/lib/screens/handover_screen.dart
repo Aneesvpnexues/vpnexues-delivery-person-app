@@ -4,10 +4,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/order_actions.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'delivered_screen.dart';
-import 'support_screen.dart';
 import '../i18n/tr_text.dart';
 
 class HandOverScreen extends StatefulWidget {
@@ -147,24 +147,31 @@ class _HandOverScreenState extends State<HandOverScreen> {
 
 
 
+  bool get _isTrialOrder {
+    if (widget.isDemo) return true;
+    final crates = mapList(_order?['crates']);
+    return crates.any((c) => asString(c['trialQr']).isNotEmpty) ||
+        asBool(_order?['isTrial']);
+  }
+
   Future<void> _confirm() async {
     final code = _controllers.map((c) => c.text.replaceAll(_sentinel, '')).join();
     if (!RegExp(r'^\d{4}$').hasMatch(code)) {
       showToast(context, 'Enter the 4-digit code from the customer');
       return;
     }
-    if (widget.isDemo) {
-      if (code != '7391') {
-        showToast(context, 'Demo delivery code is incorrect. Use 7391.');
-        for (final controller in _controllers) {
-          controller.value = const TextEditingValue(
-            text: _sentinel,
-            selection: TextSelection.collapsed(offset: 1),
-          );
-        }
-        _nodes[0].requestFocus();
-        return;
+    if (_isTrialOrder && code != '7391') {
+      showToast(context, 'Delivery code is incorrect. Trial orders use 7391.');
+      for (final controller in _controllers) {
+        controller.value = const TextEditingValue(
+          text: _sentinel,
+          selection: TextSelection.collapsed(offset: 1),
+        );
       }
+      _nodes[0].requestFocus();
+      return;
+    }
+    if (widget.isDemo) {
       final deliveredOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
       deliveredOrder['status'] = 'delivered';
       deliveredOrder['deliveredAt'] = DateTime.now().toIso8601String();
@@ -247,9 +254,8 @@ class _HandOverScreenState extends State<HandOverScreen> {
       return const DesignCanvas(child: Center(child: CircularProgressIndicator(color: C.green)));
     }
     final who = firstName(asString(o?['customerName'], 'Customer'));
-    final masked = asString(o?['customerPhoneMasked']);
     final crates = mapList(o?['crates']).length;
-    final trial = mapList(o?['crates']).any((c) => asString(c['trialQr']).isNotEmpty);
+    final trial = _isTrialOrder;
 
     return DesignCanvas(
       child: LayoutBuilder(
@@ -408,11 +414,21 @@ class _HandOverScreenState extends State<HandOverScreen> {
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
                       if (i == 0) {
-                        showToast(context, 'Calls connect through a masked number ($masked). Coming soon.');
+                        callMaskedCustomer(
+                          context,
+                          widget.state,
+                          o ?? const <String, dynamic>{},
+                          isDemo: widget.isDemo,
+                        );
+                      } else if (i == 1) {
+                        openOrderSupportChat(
+                          context,
+                          widget.state,
+                          o,
+                          topic: 'Leave with security \u00b7 #${asString(o?['orderCode'])}',
+                        );
                       } else {
-                        Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => SupportScreen(state: widget.state),
-                        ));
+                        openOrderSupportScreen(context, widget.state, o);
                       }
                     },
                     child: Container(

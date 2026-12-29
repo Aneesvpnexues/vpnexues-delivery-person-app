@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
+import '../core/order_actions.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
@@ -244,27 +244,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
   }
 
-  Future<void> _navigate(Map<String, dynamic> o, bool toPickup) async {
-    if (widget.isDemo) {
-      showToast(context, 'Navigation is unavailable for demo orders.');
-      return;
-    }
-
-    final lat = toPickup
-        ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lat'] : null)
-        : asDouble(o['dropLat']);
-    final lng = toPickup
-        ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lng'] : null)
-        : asDouble(o['dropLng']);
-    final uri = Uri.parse(
-      'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=two-wheeler',
-    );
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (mounted) showToast(context, 'Could not open Maps');
-    }
-  }
+  Future<void> _navigate(Map<String, dynamic> o, bool toPickup) =>
+      openOrderMaps(context, o, toPickup: toPickup);
 
   void _goHome() {
     widget.state.setHomeTabIndex(0);
@@ -591,9 +572,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             icon: LucideIcons.phone,
             x: 328,
             y: 611,
-            onTap: () => showToast(
+            onTap: () => callMaskedCustomer(
               context,
-              'Calls connect through a masked number (${asString(o['customerPhoneMasked'])}). Coming soon.',
+              widget.state,
+              o,
+              isDemo: widget.isDemo,
             ),
           ),
 

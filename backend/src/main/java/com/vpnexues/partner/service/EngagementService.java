@@ -133,6 +133,10 @@ public class EngagementService {
     }
 
     public Map<String, Object> addContact(Dtos.ContactBody b) {
+        String name = b.name().trim().replaceAll("\\s+", " ");
+        if (name.length() < 2 || name.length() > 60 || !name.matches("^[\\p{L}][\\p{L} .'-]*$")) {
+            throw ApiException.badRequest("INVALID_NAME", "Contact name must use letters only (digits are not allowed)");
+        }
         if (!RELATIONSHIPS.contains(b.relationship())) {
             throw ApiException.badRequest("INVALID_RELATIONSHIP", "Choose a valid relationship");
         }
@@ -145,7 +149,7 @@ public class EngagementService {
             if (primary) db.update("UPDATE emergency_contacts SET is_primary = false WHERE partner_id = ? AND is_primary", pid);
             return db.one("INSERT INTO emergency_contacts (partner_id, name, relationship, phone, is_primary) " +
                             "VALUES (?, ?, ?, ?, ?) RETURNING id, name, relationship, phone, is_primary, created_at",
-                    pid, b.name().trim(), b.relationship(), phone, primary);
+                    pid, name, b.relationship(), phone, primary);
         });
     }
 

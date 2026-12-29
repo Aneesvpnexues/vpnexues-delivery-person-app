@@ -110,7 +110,15 @@ export default async function engagementRoutes(app: FastifyInstance) {
     query(`SELECT id, name, relationship, phone, is_primary FROM emergency_contacts WHERE partner_id = $1 ORDER BY is_primary DESC, created_at`, [partnerId(req)]))
 
   app.post('/emergency-contacts', async (req, reply) => {
-    const b = parse(z.object({ name: z.string().trim().min(2).max(60), relationship: z.string().trim().min(2).max(30), phone: phoneSchema, isPrimary: z.boolean().default(false) }), req.body)
+    const b = parse(z.object({
+      name: z.string().trim().min(2).max(60).refine(
+        (v) => /^[\p{L}][\p{L} .'-]*$/u.test(v),
+        'Contact name must use letters only (digits are not allowed)',
+      ),
+      relationship: z.string().trim().min(2).max(30),
+      phone: phoneSchema,
+      isPrimary: z.boolean().default(false),
+    }), req.body)
     const c = await tx(async (db) => {
       const n = await one(`SELECT count(*) AS n FROM emergency_contacts WHERE partner_id = $1`, [partnerId(req)], db)
       if (n.n >= 3) throw new AppError(400, 'LIMIT_REACHED', 'You can save up to 3 emergency contacts')
