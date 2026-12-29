@@ -23,6 +23,7 @@ class OtpScreen extends StatefulWidget {
     required this.purpose,
     required this.verificationId,
     this.resendToken,
+    this.otpService,
   });
 
   final AppState state;
@@ -30,6 +31,7 @@ class OtpScreen extends StatefulWidget {
   final String purpose; // signup | login
   final String verificationId;
   final int? resendToken;
+  final PhoneOtpService? otpService;
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -40,7 +42,9 @@ class _OtpScreenState extends State<OtpScreen> {
   final _focus = List.generate(6, (_) => FocusNode());
   final _otpRowKey = GlobalKey();
   final _scrollController = ScrollController();
-  final PhoneOtpService _otpService = PhoneOtpService();
+  PhoneOtpService? _lazyOtpService;
+  PhoneOtpService get _otpService =>
+      widget.otpService ?? (_lazyOtpService ??= PhoneOtpService());
 
   late final TapGestureRecognizer _editTapRecognizer;
 
@@ -253,11 +257,22 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   String get _masked {
-    final digits = widget.phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 4) return widget.phone;
+    final trimmed = widget.phone.trim();
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 4) return trimmed;
     final visible = digits.substring(digits.length - 4);
-    final prefix = widget.phone.startsWith('+') ? widget.phone.substring(0, widget.phone.indexOf(RegExp(r'\d')) + (widget.phone.length - digits.length)).replaceAll(RegExp(r'\d'), '') : '+';
-    return '$prefix••••••$visible';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length > 1 && parts.first.startsWith('+')) {
+      final natDigits = parts.skip(1).join().replaceAll(RegExp(r'\D'), '');
+      final maskLen = (natDigits.length - 4).clamp(4, 8);
+      return '${parts.first} ${'•' * maskLen}$visible';
+    }
+    if (digits.length > 10) {
+      final cc = digits.substring(0, digits.length - 10);
+      return '+$cc ${'•' * 6}$visible';
+    }
+    final maskLen = (digits.length - 4).clamp(4, 6);
+    return '${trimmed.startsWith('+') ? '+' : ''}${'•' * maskLen}$visible';
   }
 
   @override
@@ -284,13 +299,7 @@ class _OtpScreenState extends State<OtpScreen> {
                     height: 915,
                     child: Stack(
                       children: [
-                        Backdrop(
-                          outlines: [
-                            Rect.fromLTWH(13.5, 453, 338, 71.1),
-                            Rect.fromLTWH(193.2, 62.2, 158.1, 462),
-                            Rect.fromLTWH(325.6, 453, 25.8, 71.1),
-                          ],
-                        ),
+                        Backdrop(),
                       ],
                     ),
                   ),
@@ -439,12 +448,10 @@ class _OtpScreenState extends State<OtpScreen> {
   Widget _buildOtpRow() {
     return Row(
       key: _otpRowKey,
-      children: List.generate(6, (i) {
-        final isFocused = _focus[i].hasFocus;
-        final hasValue = _controllers[i].text.isNotEmpty;
-        return Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(right: i < 5 ? 8 : 0),
+      children: [
+        for (var i = 0; i < 6; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
@@ -452,8 +459,8 @@ class _OtpScreenState extends State<OtpScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(15),
-                border: Border.all(color: isFocused ? C.green : (hasValue ? C.green.withValues(alpha: 0.45) : C.line), width: isFocused ? 1.6 : 1.0),
-                boxShadow: isFocused ? [BoxShadow(color: C.green.withValues(alpha: 0.09), spreadRadius: 3.5, blurRadius: 0)] : null,
+                border: Border.all(color: _focus[i].hasFocus ? C.green : (_controllers[i].text.isNotEmpty ? C.green.withValues(alpha: 0.45) : C.line), width: _focus[i].hasFocus ? 1.6 : 1.0),
+                boxShadow: _focus[i].hasFocus ? [BoxShadow(color: C.green.withValues(alpha: 0.09), spreadRadius: 3.5, blurRadius: 0)] : null,
               ),
               alignment: Alignment.center,
               child: TextField(
@@ -473,8 +480,8 @@ class _OtpScreenState extends State<OtpScreen> {
               ),
             ),
           ),
-        );
-      }),
+        ],
+      ],
     );
   }
 

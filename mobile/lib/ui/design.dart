@@ -1023,6 +1023,15 @@ class Modal extends StatelessWidget {
 void showToast(BuildContext context, String message) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
+  final isCanvas =
+      context.findAncestorWidgetOfExactType<DesignCanvas>() != null;
+  final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final screenH = MediaQuery.sizeOf(context).height;
+  // Keep floating alerts clear of BottomNav, swipe bars and bottom action buttons.
+  final bottomMargin = math.min(
+    screenH * 0.28,
+    isCanvas ? 144.0 : 112.0 + bottomInset,
+  );
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -1033,7 +1042,7 @@ void showToast(BuildContext context, String message) {
         ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        margin: EdgeInsets.fromLTRB(20, 0, 20, bottomMargin),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         duration: const Duration(seconds: 3),
       ),
