@@ -29,21 +29,21 @@ class ApiClient {
 
   /// Point the app at another host with `--dart-define=API_BASE_URL=http://192.168.1.7:4000`.
   /// Defaults: `10.0.2.2` (Android emulator â†’ host machine), `localhost` (web/desktop).
-  /// The partner API (Fastify) listens on port 4000.
+  /// Central backend (Spring Boot). App paths are `/v1/...`, so base is host + `/api`.
+  /// For local backend use --dart-define=API_BASE_URL=http://10.0.2.2:8080/api (Android emulator).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
   static const String _kApiBaseUrlOverride = 'vpnexues.apiBaseUrlOverride';
-  static const Duration _defaultTimeout = Duration(seconds: 25);
-  static const Duration _authTimeout = Duration(seconds: 15);
+  static const String _defaultProdBaseUrl =
+      'https://vpnexues-backend-lhju.onrender.com/api';
+  static const Duration _defaultTimeout = Duration(seconds: 45);
+  static const Duration _authTimeout = Duration(seconds: 45);
 
   /// Runtime override stored in SharedPreferences (set from Settings).
   String? _runtimeBaseUrl;
 
   static String get baseUrl {
     if (_baseUrlOverride.isNotEmpty) return _baseUrlOverride;
-    if (kIsWeb) return 'http://localhost:4000';
-    if (defaultTargetPlatform == TargetPlatform.android)
-      return 'http://10.0.2.2:4000';
-    return 'http://localhost:4000';
+    return _defaultProdBaseUrl;
   }
 
   final SharedPreferences _prefs;
@@ -58,6 +58,14 @@ class ApiClient {
   Future<bool>? _refreshing;
   Future<void>? _expiring;
   int _generation = 0;
+
+  static String _normalizeBaseUrl(String value) {
+    var normalized = value.trim();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
 
   /// Effective base URL, runtime override first, then compile-time/default.
   String get effectiveBaseUrl {
@@ -75,8 +83,9 @@ class ApiClient {
       await _prefs.remove(_kApiBaseUrlOverride);
       _runtimeBaseUrl = null;
     } else {
-      await _prefs.setString(_kApiBaseUrlOverride, trimmed);
-      _runtimeBaseUrl = trimmed;
+      final normalized = _normalizeBaseUrl(trimmed);
+      await _prefs.setString(_kApiBaseUrlOverride, normalized);
+      _runtimeBaseUrl = normalized;
     }
   }
 
@@ -98,7 +107,11 @@ class ApiClient {
     accessToken = pair?.accessToken;
     refreshToken = pair?.refreshToken;
     expiresAt = pair?.expiresAt;
-    _runtimeBaseUrl = getBaseUrlOverride();
+    final savedBaseUrl = getBaseUrlOverride();
+    _runtimeBaseUrl =
+        (savedBaseUrl == null || savedBaseUrl.trim().isEmpty)
+            ? null
+            : _normalizeBaseUrl(savedBaseUrl);
   }
 
   // ---- Local storage (no database yet) ----
@@ -304,7 +317,8 @@ class ApiClient {
     bool auth = true,
     Duration timeout = _defaultTimeout,
   }) async {
-    final base = Uri.parse('$effectiveBaseUrl$path');
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    final base = Uri.parse('$effectiveBaseUrl$normalizedPath');
     final uri = query == null
         ? base
         : base.replace(queryParameters: {...base.queryParameters, ...query});
@@ -418,8 +432,9 @@ class ApiClient {
     final access = decoded['accessToken'] as String?;
     final rotated = decoded['refreshToken'] as String?;
     if (access == null || access.isEmpty) return false;
-    if (requireRefreshToken && (rotated == null || rotated.isEmpty))
+    if (requireRefreshToken && (rotated == null || rotated.isEmpty)) {
       return false;
+    }
 
     final refresh = (rotated != null && rotated.isNotEmpty)
         ? rotated
@@ -465,6 +480,10 @@ class ApiClient {
       final decoded = jsonDecode(utf8.decode(res.bodyBytes));
       if (decoded is Map && decoded['error'] is Map) {
         return '${decoded['error']['code'] ?? 'ERROR'}';
+      }
+      if (decoded is Map && decoded['error'] is String) {
+        final status = decoded['status']?.toString() ?? '${res.statusCode}';
+        return 'HTTP_$status';
       }
     } catch (_) {}
     return 'HTTP_${res.statusCode}';
@@ -526,6 +545,24 @@ class ApiClient {
         details,
       );
     }
+    // Spring Boot default error shape: {"status":403,"error":"Forbidden","message":"...","path":"..."}
+    if (data is Map && data['error'] is String) {
+      final message = (data['message'] is String && (data['message'] as String).trim().isNotEmpty)
+          ? (data['message'] as String).trim()
+          : (data['error'] as String).trim();
+      final code = (data['code'] is String && (data['code'] as String).trim().isNotEmpty)
+          ? (data['code'] as String).trim()
+          : _errorCode(res);
+      throw ApiException(res.statusCode, code, message, data);
+    }
+    if (data is String && data.trim().isNotEmpty) {
+      final trimmed = data.trim();
+      // Avoid surfacing raw HTML error pages to users.
+      final looksLikeHtml = trimmed.startsWith('<') || trimmed.contains('<html');
+      if (!looksLikeHtml) {
+        throw ApiException(res.statusCode, _errorCode(res), trimmed);
+      }
+    }
     throw ApiException(
       res.statusCode,
       _errorCode(res),
@@ -558,4 +595,5 @@ class ApiClient {
     }
   }
 }
+
 

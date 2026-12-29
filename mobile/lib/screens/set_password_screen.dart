@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'upload_docs.dart';
+import '../i18n/tr_text.dart';
 
 class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({
@@ -87,9 +88,10 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -113,7 +115,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  void _save() {
     FocusScope.of(context).unfocus();
     if (!_submittedOnce) {
       setState(() => _submittedOnce = true);
@@ -268,7 +270,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
                         constraints: const BoxConstraints(maxWidth: 520),
                         child: _StickyPrimaryButton(
                           label: _busy
-                              ? 'SAVINGΓÇª'
+                              ? 'SAVING…'
                               : (widget.fromSettings
                                   ? 'SAVE PASSWORD'
                                   : 'SAVE & CONTINUE'),
@@ -322,7 +324,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
               ),
               SizedBox(height: 3),
               Text(
-                'YouΓÇÖll use it with your mobile number to log in.',
+                'You’ll use it with your mobile number to log in.',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
@@ -624,16 +626,13 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 class _DesignAsset extends StatelessWidget {
   const _DesignAsset(
     this.asset, {
-    super.key,
     required this.width,
     required this.height,
-    this.opacity = 1,
   });
 
   final String asset;
   final double width;
   final double height;
-  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -643,7 +642,7 @@ class _DesignAsset extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          DSvg(asset, x: 0, y: 0, w: width, h: height, opacity: opacity),
+          DSvg(asset, x: 0, y: 0, w: width, h: height),
         ],
       ),
     );
@@ -839,7 +838,7 @@ class _PasswordInputField extends StatelessWidget {
                 disabledBorder: InputBorder.none,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
-                hintText: hintText,
+                hintText: tr(context, hintText),
                 hintStyle: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 16,

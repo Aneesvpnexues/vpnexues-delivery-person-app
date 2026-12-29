@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class PrivacyPolicyScreen extends StatelessWidget {
   const PrivacyPolicyScreen({super.key});
@@ -167,7 +168,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
                       ],
                     ),
                     _section(
-                      '9. ChildrenΓÇÖs Privacy',
+                      '9. Children’s Privacy',
                       const [
                         _Body(
                           'The App is intended for delivery partners who are legally eligible to work. We do not knowingly collect personal information from children.',

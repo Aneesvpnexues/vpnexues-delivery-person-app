@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
@@ -30,7 +32,12 @@ void main() {
   testWidgets('login screen renders', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final state = AppState(ApiClient(prefs));
+    final state = AppState(
+      ApiClient(
+        prefs,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(),
@@ -40,7 +47,12 @@ void main() {
     ));
 
     expect(find.text('Welcome back.'), findsOneWidget);
+    expect(find.text('LOG IN'), findsOneWidget);
+
+    await tester.tap(find.text('One-time code'));
+    await tester.pumpAndSettle();
+
     expect(find.text('SEND CODE'), findsOneWidget);
-    expect(find.text('Mobile number'), findsOneWidget);
+    expect(find.text('Mobile number'), findsWidgets);
   });
 }

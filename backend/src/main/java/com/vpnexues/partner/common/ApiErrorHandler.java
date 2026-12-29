@@ -107,11 +107,9 @@ public class ApiErrorHandler {
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<Map<String, Object>> database(DataAccessException e) {
-        String detail = e.getMostSpecificCause() == null ? e.getMessage() : e.getMostSpecificCause().getMessage();
-        if (detail == null) detail = e.getClass().getSimpleName();
         return ResponseEntity.status(503).body(Map.of("error", Map.of(
                 "code", "DATABASE_UNAVAILABLE",
-                "message", "Database unavailable: " + detail)));
+                "message", "The database is temporarily unavailable. Please try again.")));
     }
 
     @ExceptionHandler(Exception.class)

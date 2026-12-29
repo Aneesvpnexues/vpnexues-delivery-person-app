@@ -132,9 +132,9 @@ void main() {
     expect(state.api.accessToken, 'access-old');
     expect(state.api.refreshToken, 'refresh-old');
     expect(vault.pair?.refreshToken, 'refresh-old');
-    expect(paths, contains('/v1/me'));
-    expect(paths, contains('/v1/me/settings'));
-    expect(paths, contains('/v1/notifications'));
+    expect(paths, contains('/api/v1/me'));
+    expect(paths, contains('/api/v1/me/settings'));
+    expect(paths, contains('/api/v1/notifications'));
   });
 
   test('concurrent resumes validate once and share a single proactive refresh', () async {

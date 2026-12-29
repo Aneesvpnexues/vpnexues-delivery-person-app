@@ -93,6 +93,7 @@ class _FirebasePhoneAuthScreenState extends State<FirebasePhoneAuthScreen> {
       if (!resend) _status = null;
     });
 
+    var autoVerified = false;
     try {
       final sent = await _service.sendCode(
         phoneNumber: '+91$digits',

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key, required this.state});
@@ -76,12 +77,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
 
   Future<void> _open(Map<String, dynamic> x) async {
     if (asString(x['readAt']).isEmpty) {
-      widget.state.api.post('/v1/notifications/${asString(x['id'])}/read').catchError((_) => <String, dynamic>{});
+      final id = asString(x['id']);
+      widget.state.api.post('/v1/notifications/$id/read').catchError((_) => <String, dynamic>{});
       widget.state.refreshUnread();
-      setState(() => _items = [
-            for (final i in _items)
-              asString(i['id']) == asString(x['id']) ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
-          ]);
+      if (mounted) {
+        setState(() => _items = [
+              for (final i in _items)
+                asString(i['id']) == id ? {...i, 'readAt': DateTime.now().toIso8601String()} : i,
+            ]);
+      }
     }
     final match = RegExp(r'^/orders/([0-9a-f-]{36})$').firstMatch(asString(x['actionUrl']));
     if (!mounted) return;
@@ -89,7 +93,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => OrderDetailScreen(state: widget.state, orderId: match.group(1)!),
       ));
-      _load();
+      if (mounted) _load();
       return;
     }
     switch (asString(x['category'])) {

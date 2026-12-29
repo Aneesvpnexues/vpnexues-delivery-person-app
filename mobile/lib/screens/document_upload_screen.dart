@@ -1,12 +1,13 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
+import '../i18n/tr_text.dart';
 
 class DocumentUploadScreen extends StatefulWidget {
   const DocumentUploadScreen({
@@ -310,7 +311,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                     color: C.ink,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'Only the last 4 digits will be shown',
+                    hintText: tr(context, 'Only the last 4 digits will be shown'),
                     hintStyle: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,

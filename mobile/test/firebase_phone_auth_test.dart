@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vpnexues_partner/core/firebase_phone_auth.dart';
 import 'package:vpnexues_partner/screens/firebase_phone_auth_screen.dart';
 
-class FakePhoneOtpService implements PhoneOtpService {
+class FakePhoneOtpService extends PhoneOtpService {
+  FakePhoneOtpService() : super(auth: null);
+
   bool signedIn = false;
   bool autoSignIn = false;
   String? sendError;
@@ -15,31 +17,27 @@ class FakePhoneOtpService implements PhoneOtpService {
   bool get isSignedIn => signedIn;
 
   @override
-  Future<void> sendCode({
+  Future<FirebasePhoneSendResult> sendCode({
     required String phoneNumber,
     int? resendToken,
-    required void Function(String verificationId, int? resendToken) onCodeSent,
-    required void Function(String message) onError,
-    required void Function(FirebasePhoneOtpResult result) onAutoSignedIn,
-    void Function(String verificationId)? onTimeout,
+    void Function(FirebasePhoneOtpResult result)? onAutoVerified,
   }) async {
     sendCount += 1;
     lastPhone = phoneNumber;
     if (sendError != null) {
-      onError(sendError!);
-      return;
+      throw StateError(sendError!);
     }
     if (autoSignIn) {
       signedIn = true;
-      onAutoSignedIn(
-        const FirebasePhoneOtpResult(
-          currentUserAvailable: true,
-          idTokenAvailable: true,
-        ),
+      final result = const FirebasePhoneOtpResult(
+        idToken: 'test-id-token',
+        phoneNumber: '+911234567890',
+        verificationId: 'synthetic-verification-id',
       );
-      return;
+      onAutoVerified?.call(result);
+      return const FirebasePhoneSendResult(verificationId: 'synthetic-verification-id', resendToken: 42);
     }
-    onCodeSent('synthetic-verification-id', 42);
+    return const FirebasePhoneSendResult(verificationId: 'synthetic-verification-id', resendToken: 42);
   }
 
   @override
@@ -49,8 +47,9 @@ class FakePhoneOtpService implements PhoneOtpService {
   ) async {
     signedIn = true;
     return const FirebasePhoneOtpResult(
-      currentUserAvailable: true,
-      idTokenAvailable: true,
+      idToken: 'test-id-token',
+      phoneNumber: '+911234567890',
+      verificationId: 'synthetic-verification-id',
     );
   }
 

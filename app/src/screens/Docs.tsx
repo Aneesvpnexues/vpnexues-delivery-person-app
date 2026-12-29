@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bike, Camera, ChevronRight, Clock, File, IdCard, LayoutGrid, Leaf, Pencil, Plus, ShieldCheck, TriangleAlert, Umbrella, Upload, type LucideIcon } from 'lucide-react'

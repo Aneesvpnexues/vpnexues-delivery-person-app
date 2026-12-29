@@ -29,7 +29,10 @@ let tokens: Tokens | null = (() => {
 export const getTokens = () => tokens
 export function setTokens(t: Tokens | null) {
   tokens = t
-  try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY) } catch { /* storage unavailable */ }
+  try {
+    if (t) localStorage.setItem(KEY, JSON.stringify(t))
+    else localStorage.removeItem(KEY)
+  } catch { /* storage unavailable */ }
 }
 
 // ---------------- user profile storage ----------------
@@ -37,8 +40,11 @@ const ME_KEY = 'vpn.me'
 export const getStoredMe = () => {
   try { return JSON.parse(localStorage.getItem(ME_KEY) ?? 'null') } catch { return null }
 }
-export const setStoredMe = (me: any) => {
-  try { me ? localStorage.setItem(ME_KEY, JSON.stringify(me)) : localStorage.removeItem(ME_KEY) } catch { /* storage unavailable */ }
+export const setStoredMe = (me: unknown) => {
+  try {
+    if (me) localStorage.setItem(ME_KEY, JSON.stringify(me))
+    else localStorage.removeItem(ME_KEY)
+  } catch { /* storage unavailable */ }
 }
 
 const lostListeners = new Set<() => void>()
@@ -117,4 +123,13 @@ export const showError = (e: unknown) => {
   // A leftover request from a screen the partner just logged out of: nothing worth telling them.
   if (e instanceof ApiError && e.status === 401 && !tokens) return
   toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.')
+}
+
+/** Fire-and-forget warm-up to reduce cold-start latency on first real request. */
+export function warmServer() {
+  const ctrl = new AbortController()
+  const timeout = setTimeout(() => ctrl.abort(), 15_000)
+  void fetch(API_URL + '/health', { method: 'GET', signal: ctrl.signal })
+    .catch(() => {})
+    .finally(() => clearTimeout(timeout))
 }

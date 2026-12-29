@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import type { CSSProperties, ReactNode, MouseEventHandler } from 'react'
 import { Link } from 'react-router-dom'
 import glowTop from '../assets/ui/glow-top.svg'

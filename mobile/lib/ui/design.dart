@@ -1,10 +1,11 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../i18n/tr_text.dart';
 
 const double kDesignW = 412;
 const double kDesignH = 915;
@@ -68,17 +69,26 @@ class DesignCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Android is edge-to-edge: the 3-button / gesture bar draws OVER the
+    // app. Reserve that strip so bottom buttons are never hidden under it.
+    final sysBottom = MediaQuery.viewPaddingOf(context).bottom;
     return LayoutBuilder(builder: (context, c) {
       final desk = c.maxWidth > 600;
+      final hasInset = !desk && sysBottom > 0;
+      final availH = math.max(0.0, c.maxHeight - (hasInset ? sysBottom : 0.0));
       final s = desk
           ? math.min(1.0, math.min(c.maxWidth / kDesignW, c.maxHeight / kDesignH))
-          : math.min(c.maxWidth / kDesignW, c.maxHeight / (kDesignH - kBottomSlack));
+          : hasInset
+              ? math.min(c.maxWidth / kDesignW, availH / kDesignH)
+              : math.min(c.maxWidth / kDesignW, c.maxHeight / (kDesignH - kBottomSlack));
       final w = kDesignW * s;
       final h = kDesignH * s;
       final left = (c.maxWidth - w) / 2;
       final top = desk
           ? math.max(0.0, (c.maxHeight - h) / 2)
-          : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
+          : hasInset
+              ? math.max(0.0, (availH - h) / 2)
+              : math.max(0.0, (c.maxHeight - (kDesignH - kBottomSlack) * s) / 2);
       final bg = background ?? Theme.of(context).scaffoldBackgroundColor;
       return ColoredBox(
         color: desk ? Theme.of(context).colorScheme.surfaceContainer : bg,
@@ -397,7 +407,7 @@ class BackBar extends StatelessWidget {
           DTxt(title!, x: 80, y: 51, w: 246, s: 20, wt: FontWeight.w700, lh: 28),
         if (step != null)
           DTxt(l?.stepOf5(step!) ?? 'Step ${step!} of 5', x: 325, y: 57, w: 68, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.muted, align: TextAlign.right),
-        if (right != null) right!,
+        ?right,
       ],
     );
   }
@@ -825,13 +835,13 @@ class Field extends StatelessWidget {
                     disabledBorder: InputBorder.none,
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
-                    hintText: placeholder,
+                    hintText: placeholder == null ? null : tr(context, placeholder!),
                     hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
               ),
-              if (suffix != null) suffix!,
+              ?suffix,
             ],
           ),
         ),

@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useEffect, useState } from 'react'
 
 /** Short status message shown at the bottom of the phone canvas. Works on every screen. */

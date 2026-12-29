@@ -20,3 +20,13 @@ mobile/ios/Flutter/flutter_export_environment.sh
 mobile/ios/Runner/GeneratedPluginRegistrant.h
 mobile/ios/Runner/GeneratedPluginRegistrant.m
 mobile/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+
+# Local crash dumps
+hs_err_pid*.log
+replay_pid*.log
+
+# Supabase CLI temp
+supabase/.temp/
+
+# Firebase service account keys (secrets) - never commit
+backend/firebase/*firebase-adminsdk*.json

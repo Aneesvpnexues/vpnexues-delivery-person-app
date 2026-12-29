@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -10,12 +11,15 @@ import '../core/api_client.dart';
 import '../core/format.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
+import '../core/delivery_order_listener.dart';
+import 'new_order_alert_screen.dart';
 import '../ui/design.dart';
 import 'notifications_screen.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
 import 'zone_screen.dart';
 import 'bank_payout_screen.dart';
+import '../i18n/tr_text.dart';
 
 class HomeTab extends StatefulWidget {
   const HomeTab({super.key, required this.state, required this.onOpenTab});
@@ -32,6 +36,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   bool _loading = true;
   bool _creating = false;
   Timer? _unreadPoll;
+  StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
   late final AnimationController _enterCtrl;
   late final AnimationController _pulseCtrl;
@@ -56,6 +61,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         _load();
       }
     });
+    _orderSub = DeliveryOrderListener.instance.stream.listen((req) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => NewOrderAlertScreen(request: req)),
+      );
+    });
   }
 
   void _onAppStateChanged() {
@@ -77,6 +88,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     _pulseCtrl.dispose();
     widget.state.removeListener(_onAppStateChanged);
     _unreadPoll?.cancel();
+    _orderSub?.cancel();
     super.dispose();
   }
 
@@ -109,12 +121,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             ..clear()
             ..addAll(parsed);
         }
-      } catch (_) {
-        // Keep last known orders/earnings if offline.
       }
+      if (!mounted) return;
+      setState(() => _loading = false);
+    } finally {
+      _loadingInFlight = false;
     }
-    if (!mounted) return;
-    setState(() => _loading = false);
   }
 
   Future<void> _openBankPayout() async {
@@ -131,6 +143,10 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
 
   Future<void> _toggleOnline(bool value) async {
     try {
+      if (value) {
+        final ok = await _ensureLocationReady();
+        if (!ok) return;
+      }
       await widget.state.toggleOnline(value);
       if (!mounted) return;
       if (value == false) {

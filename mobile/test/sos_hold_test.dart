@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
@@ -17,11 +19,31 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late List<String> haptics;
+  var sosRequests = 0;
 
   Future<void> pumpScreen(WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final state = AppState(ApiClient(prefs));
+    sosRequests = 0;
+    final state = AppState(
+      ApiClient(
+        prefs,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/v1/emergency-contacts')) {
+            return http.Response('[]', 200);
+          }
+          if (request.url.path.endsWith('/v1/sos')) {
+            sosRequests++;
+            return http.Response(
+              '{"error":{"code":"TEST_FAILURE","message":"offline"}}',
+              500,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      ),
+    );
 
     haptics = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -42,21 +64,6 @@ void main() {
       ),
     );
 
-    // The screen loads contacts from the network, which is unavailable (and
-    // intentionally noisy) inside a test.
-    final oldOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final msg = details.exceptionAsString();
-      if (msg.contains('HTTP_') ||
-          msg.contains('SocketException') ||
-          msg.contains('ClientException') ||
-          msg.contains('Request failed')) {
-        return;
-      }
-      oldOnError?.call(details);
-    };
-    addTearDown(() => FlutterError.onError = oldOnError);
-
     await tester.pumpWidget(MaterialApp(home: SosScreen(state: state)));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 300));
@@ -75,8 +82,9 @@ void main() {
     return gesture;
   }
 
-  testWidgets('hold ticks a haptic on touch-down and per countdown second',
-      (tester) async {
+  testWidgets('hold ticks a haptic on touch-down and per countdown second', (
+    tester,
+  ) async {
     await pumpScreen(tester);
 
     expect(find.text('Hold 3 seconds'), findsOneWidget);
@@ -99,10 +107,36 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Hold 3 seconds'), findsOneWidget);
+    expect(count('HapticFeedbackType.heavyImpact'), 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(sosRequests, 0);
+    expect(count('HapticFeedbackType.heavyImpact'), 0);
+    expect(find.text('Hold 3 seconds'), findsOneWidget);
   });
 
-  testWidgets('a sideways finger wiggle does not cancel the hold',
-      (tester) async {
+  testWidgets('vertical drift cancels the hold without sending an SOS', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+
+    final gesture = await pressSos(tester);
+    expect(find.text('Sending in 3…'), findsOneWidget);
+
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump();
+
+    expect(find.text('Hold 3 seconds'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(sosRequests, 0);
+    expect(count('HapticFeedbackType.heavyImpact'), 0);
+
+    await gesture.up();
+    await tester.pump();
+  });
+
+  testWidgets('a sideways finger wiggle does not cancel the hold', (
+    tester,
+  ) async {
     await pumpScreen(tester);
 
     final gesture = await pressSos(tester);
@@ -133,10 +167,7 @@ void main() {
     // The trigger pattern is paced with 120ms gaps — give it time to play out.
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(
-      count('HapticFeedbackType.heavyImpact'),
-      greaterThanOrEqualTo(2),
-    );
+    expect(count('HapticFeedbackType.heavyImpact'), greaterThanOrEqualTo(2));
     expect(haptics, contains('vibrate'));
 
     await gesture.up();

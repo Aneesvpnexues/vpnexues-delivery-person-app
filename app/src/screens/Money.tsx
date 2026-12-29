@@ -8,16 +8,13 @@ import type { EarningsSummary } from '../api/types'
 /* ---------------- Earnings ---------------- */
 const PERIODS = { Today: 'today', Weekly: 'week', Monthly: 'month', Yearly: 'year' } as const
 type Period = keyof typeof PERIODS
-const tagFor = (p: Period) => {
-  const now = new Date().toISOString()
-  return p === 'Today' ? `TODAY · ${date(now, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()}`
-    : p === 'Weekly' ? 'THIS WEEK' : p === 'Monthly' ? date(now, { month: 'long', year: 'numeric' }).toUpperCase() : `YEAR ${new Date().getFullYear()}`
-}
 const HOURS = [7, 9, 11, 13, 15, 17, 19]
 
 export function Earnings() {
   const nav = useNavigate()
   const [p, setP] = useState<Period>('Today')
+  const [nowIso] = useState(() => new Date().toISOString())
+  const [nowYear] = useState(() => new Date().getFullYear())
   const sum = useApi<EarningsSummary>(`/v1/earnings/summary?range=${PERIODS[p]}`)
   const d = sum.data
   const names = Object.keys(PERIODS) as Period[]
@@ -29,6 +26,8 @@ export function Earnings() {
   const peak = Math.max(...buckets, 1)
   const hot = buckets.indexOf(Math.max(...buckets))
   const avg = d && d.deliveries ? Math.round((d.base_paise + d.distance_paise) / d.deliveries) : 0
+  const tag = p === 'Today' ? `TODAY · ${date(nowIso, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()}`
+    : p === 'Weekly' ? 'THIS WEEK' : p === 'Monthly' ? date(nowIso, { month: 'long', year: 'numeric' }).toUpperCase() : `YEAR ${nowYear}`
   return (
     <Screen ol="c">
       <T x={20} y={49} s={24} wt={700} lh={33.6}>Earnings</T>
@@ -40,7 +39,7 @@ export function Earnings() {
       ))}
 
       <Box x={20} y={174} w={372} h={202} r={32} bg="linear-gradient(125deg,#063a2a 0%,#1f7945 100%)" shadow="0 18px 28px rgba(9,83,52,.2)" />
-      <T x={40} y={199} s={11} wt={700} lh={15.4} c="#b6dc45">{tagFor(p)}</T>
+      <T x={40} y={199} s={11} wt={700} lh={15.4} c="#b6dc45">{tag}</T>
       {sum.loading && <Pill x={278} y={193} w={94} label="Updating…" bg="#39773f" color="#dfee91" style={{ padding: '0 10px' }} />}
       <T x={40} y={222} s={34} wt={700} lh={46} c="#fff">{inr(d?.net_paise ?? 0, true)}</T>
       <T x={40} y={273} s={13} wt={500} lh={18.2} c="#cfe3d0">{`${d?.deliveries ?? 0} ${d?.deliveries === 1 ? 'delivery' : 'deliveries'} · after deductions`}</T>
@@ -82,7 +81,7 @@ export function Earnings() {
         </div>
       ))}
 
-      <Box onClick={() => nav(P('1:2083'))} x={20} y={758} w={372} h={42} r={21} bg="#eef5db" style={{ font: '700 12px/17px Inter', color: '#3a4a40', textAlign: 'left', paddingLeft: 17 }}>
+      <Box onClick={() => nav(P('1:2083'))} x={20} y={752} w={372} h={42} r={21} bg="#eef5db" style={{ font: '700 12px/17px Inter', color: '#3a4a40', textAlign: 'left', paddingLeft: 17, paddingRight: 17, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center' }}>
         {`Next weekly payout · ${date(d?.nextWeeklyPayoutAt, { weekday: 'short', day: 'numeric', month: 'short' }) || 'Monday'} · Withdraw now`}
       </Box>
       <BottomNav active="earnings" />
@@ -105,12 +104,13 @@ export function Transactions() {
   const [cat, setCat] = useState<(typeof CATS)[number][1]>('all')
   const [q, setQ] = useState('')
   const [search, setSearch] = useState('')
+  const [nowIso] = useState(() => new Date().toISOString())
   const list = useApi<{ items: Txn[]; nextCursor: number | null }>(`/v1/transactions?filter=${cat}&limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`)
   const month = useApi<EarningsSummary>('/v1/earnings/summary?range=month')
   const payouts = useApi<{ amount_paise: number; requested_at: string; status: string }[]>('/v1/payouts')
-  const thisMonth = new Date().toISOString().slice(0, 7)
+  const thisMonth = nowIso.slice(0, 7)
   const paidOut = (payouts.data ?? []).filter((x) => x.requested_at.slice(0, 7) === thisMonth && x.status !== 'failed').reduce((a, x) => a + x.amount_paise, 0)
-  const monthName = date(new Date().toISOString(), { month: 'long' })
+  const monthName = date(nowIso, { month: 'long' })
   const items = list.data?.items ?? []
   return (
     <Screen>

@@ -1,7 +1,4 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +10,7 @@ import '../ui/country_picker.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
 import 'otp_screen.dart';
+import '../i18n/tr_text.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({
@@ -84,7 +82,10 @@ class _SignupScreenState extends State<SignupScreen> {
     // City list is loaded in the background and never blocks the form.
     widget.state.addListener(_onState);
     if (widget.state.cities.isEmpty) {
-      widget.state.loadCities();
+      // notifyListeners() inside initState triggers "setState during build".
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.state.loadCities();
+      });
     }
   }
 
@@ -138,9 +139,10 @@ class _SignupScreenState extends State<SignupScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 180), () {
-        if (!mounted || !node.hasFocus) return;
+        if (!mounted) return;
+        if (!node.hasFocus) return;
         final ctx = fieldKey.currentContext;
-        if (ctx != null) {
+        if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
             duration: const Duration(milliseconds: 280),
@@ -348,51 +350,6 @@ class _SignupScreenState extends State<SignupScreen> {
       );
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<(String, int?)> _requestFirebaseOtp(
-    String phone, {
-    int? forceResendingToken,
-  }) async {
-    final completer = Completer<(String, int?)>();
-
-    await FirebaseAuth.instance.verifyPhoneNumber(
-      phoneNumber: phone,
-      timeout: const Duration(seconds: 60),
-      forceResendingToken: forceResendingToken,
-      verificationCompleted: (PhoneAuthCredential credential) {
-        // Keep manual code entry available. Firebase may also auto-verify on
-        // supported Android devices; the user can still continue via the code.
-      },
-      verificationFailed: (FirebaseAuthException error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      },
-      codeSent: (String verificationId, int? resendToken) {
-        if (!completer.isCompleted) {
-          completer.complete((verificationId, resendToken));
-        }
-      },
-      codeAutoRetrievalTimeout: (String verificationId) {
-        // The current verification ID remains valid for manual SMS entry.
-      },
-    );
-
-    return completer.future;
-  }
-
-  String _firebaseErrorMessage(FirebaseAuthException error) {
-    switch (error.code) {
-      case 'invalid-phone-number':
-        return 'Please enter a valid mobile number.';
-      case 'too-many-requests':
-        return 'Too many attempts. Please try again later.';
-      case 'quota-exceeded':
-        return 'SMS verification limit reached. Please try again later.';
-      case 'app-not-authorized':
-        return 'This app is not authorised for Firebase phone verification.';
-      default:
-        return error.message ?? 'Unable to send the verification code.';
     }
   }
 
@@ -672,13 +629,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Enter your full legal name',
+              hintText: tr(context, 'Enter your full legal name'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -790,13 +747,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Mobile number',
+              hintText: tr(context, 'Mobile number'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 15,
@@ -913,13 +870,13 @@ class _SignupScreenState extends State<SignupScreen> {
               height: 1.25,
               color: C.ink,
             ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              hintText: 'Type or choose your city',
+              hintText: tr(context, 'Type or choose your city'),
               hintStyle: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 16,
@@ -1015,7 +972,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 child: Text.rich(
                   TextSpan(
                     children: [
-                      const TextSpan(text: 'Use custom city: '),
+                      TextSpan(text: tr(context, 'Use custom city: ')),
                       TextSpan(
                         text: query,
                         style: const TextStyle(
@@ -1195,11 +1152,11 @@ class _SignupScreenState extends State<SignupScreen> {
                   : null,
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Text.rich(
                 TextSpan(
                   children: [
-                    TextSpan(text: 'I agree to the '),
+                    TextSpan(text: tr(context, 'I agree to the ')),
                     TextSpan(
                       text: 'Partner terms',
                       style: TextStyle(
@@ -1207,7 +1164,7 @@ class _SignupScreenState extends State<SignupScreen> {
                         color: C.ink,
                       ),
                     ),
-                    TextSpan(text: ' and '),
+                    TextSpan(text: tr(context, ' and ')),
                     TextSpan(
                       text: 'Privacy policy',
                       style: TextStyle(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -9,6 +9,7 @@ import '../ui/design.dart';
 import 'handover_screen.dart';
 import 'order_detail_screen.dart';
 import 'sos_screen.dart';
+import '../i18n/tr_text.dart';
 
 class TripScreen extends StatefulWidget {
   const TripScreen({

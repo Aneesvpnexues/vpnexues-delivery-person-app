@@ -1,6 +1,7 @@
+/* oxlint-disable react/only-export-components */
 // app/src/screens/Profile.tsx
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Activity, Bike, Camera, Check, ChevronRight, File, Globe, Landmark, LogOut, Mail, Map, MapPin, MessageCircle, Moon, Navigation, Shield, SlidersHorizontal, Star, TriangleAlert, User, Users, Volume1, Wallet, Zap, type LucideIcon } from 'lucide-react'
 import { BottomNav, Box, Btn, C, Field, Header, Ic, Modal, P, Pill, Screen, T, Tile, Toggle, card, pill, toast } from '../components/kit'
@@ -105,6 +106,7 @@ export function PersonalInfo() {
   const [blood, setBlood] = useState(me?.blood_group ?? '')
   const [addr, setAddr] = useState(me?.address ?? '')
   const [busy, setBusy] = useState(false)
+  const [maxDob] = useState(() => new Date(Date.now() - 18 * 365.25 * 864e5).toISOString().slice(0, 10))
   const dashed = { background: '#f4f6ee', border: '1px dashed #cfd8cb', borderRadius: 16 }
   const label = (x: number, y: number, t: ReactNode) => <T x={x} y={y} s={13} wt={600} lh={18.2}>{t}</T>
   const ec = contacts.data?.find((c) => c.is_primary) ?? contacts.data?.[0]
@@ -140,7 +142,7 @@ export function PersonalInfo() {
       <Field y={427} label="Email (for payout statements)" value={email} onChange={setEmail} icon={Mail} inputMode="email" placeholder="you@example.com" />
 
       {label(20, 522, 'Date of birth')}
-      <input aria-label="Date of birth" type="date" value={dob} max={new Date(Date.now() - 18 * 365.25 * 864e5).toISOString().slice(0, 10)} onChange={(e) => setDob(e.target.value)}
+      <input aria-label="Date of birth" type="date" value={dob} max={maxDob} onChange={(e) => setDob(e.target.value)}
         style={{ position: 'absolute', left: 20, top: 548, width: 240, height: 55, borderRadius: 16, border: `1px solid ${C.line}`, background: '#fff', padding: '0 16px', font: '600 16px Inter', color: C.ink, outline: 0 }} />
       {label(272, 522, 'Blood group')}
       <select aria-label="Blood group" value={blood} onChange={(e) => setBlood(e.target.value)}
@@ -231,8 +233,12 @@ export function Language() {
   const { lang, setLang } = useSession()
   const { s, update } = useSettings()
   const [sel, setSel] = useState(lang)
+  const [prevLang, setPrevLang] = useState(lang)
   const [busy, setBusy] = useState(false)
-  useEffect(() => setSel(lang), [lang])
+  if (prevLang !== lang) {
+    setPrevLang(lang)
+    setSel(lang)
+  }
   const apply = async () => {
     setBusy(true)
     try { await setLang(sel); toast(`Language set to ${sel}`); nav(-1) } catch (e) { showError(e) } finally { setBusy(false) }

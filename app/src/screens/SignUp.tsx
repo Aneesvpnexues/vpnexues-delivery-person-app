@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import { useState, type CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, showError } from '../api/client'
@@ -48,8 +49,10 @@ export default function SignUp() {
     agree: agree ? '' : 'Accept the partner terms to continue',
   }
   const err = (k: keyof typeof errs) => ((tried || touched[k]) ? errs[k] : '')
-  const ErrText = ({ k, x = 20, y, w = 372 }: { k: keyof typeof errs; x?: number; y: number; w?: number }) =>
-    err(k) ? <T x={x} y={y} w={w} s={11.5} wt={600} lh={14} c="#b3261e">{err(k)}</T> : null
+  const errText = (k: keyof typeof errs, y: number, x = 20, w = 372) => {
+    const msg = err(k)
+    return msg ? <T x={x} y={y} w={w} s={11.5} wt={600} lh={14} c="#b3261e">{msg}</T> : null
+  }
 
   const sendOtp = async () => {
     setTried(true)
@@ -93,7 +96,7 @@ export default function SignUp() {
       <Box x={20} y={272} w={372} h={55} r={16} style={{ ...inputBox(), ...(err('name') ? { border: '1.5px solid #b3261e' } : {}) }} />
       <Img src={user} x={38} y={290} w={18} h={18} />
       <input aria-label="Full name" placeholder="As printed on your Aadhaar" autoComplete="name" style={{ ...fieldInput, left: 67, top: 288, width: 320, height: 22 }} value={name} onChange={(e) => setName(e.target.value.replace(/[^A-Za-z .'-]/g, ''))} onBlur={() => touch('name')} maxLength={60} />
-      <ErrText k="name" y={330} />
+      {errText('name', 330)}
 
       <T x={20} y={343} w={372} wt={600} lh={18.2}>Mobile number</T>
       <Box x={20} y={369} w={372} h={55} r={16} style={{ ...inputBox(true), ...(err('mobile') ? { border: '1.5px solid #b3261e' } : {}) }} />
@@ -112,7 +115,7 @@ export default function SignUp() {
         {city ? city.name : cities.loading ? 'Loading cities…' : 'Choose your city'}
       </button>
       <Img src={down} x={358} y={509} w={19} h={19} style={{ pointerEvents: 'none' }} />
-      {!pickCity && <ErrText k="city" y={549} />}
+      {!pickCity && errText('city', 549)}
       {pickCity && (
         <div style={{ position: 'absolute', left: 20, top: 551, width: 372, zIndex: 20, background: '#fff', borderRadius: 16, border: `1px solid ${C.line}`, boxShadow: '0 16px 30px rgba(9,83,52,.14)', overflow: 'hidden' }}>
           {(cities.data ?? []).map((c, i) => (
@@ -141,7 +144,7 @@ export default function SignUp() {
       <Box x={20} y={683} w={372} h={55} r={16} style={{ ...inputBox(), ...(err('ref') ? { border: '1.5px solid #b3261e' } : {}) }} />
       <Img src={gift} x={38} y={702} w={17} h={17} />
       <input aria-label="Referral code" placeholder="e.g. VPN–ANNA25" style={{ ...fieldInput, left: 67, top: 700, width: 300, height: 22 }} value={ref} onChange={(e) => setRef(e.target.value)} onBlur={() => touch('ref')} maxLength={20} />
-      <ErrText k="ref" y={741} />
+      {errText('ref', 741)}
 
       <Box onClick={() => { setAgree(!agree); touch('agree') }} x={20} y={761.75} w={22} h={22} r={4} bg={agree ? C.green : '#fff'} border={agree ? undefined : `1.5px solid ${err('agree') ? '#b3261e' : C.line}`}>
         {agree && <img src={check} alt="" style={{ position: 'absolute', left: 2, top: 2, width: 18, height: 18 }} />}
