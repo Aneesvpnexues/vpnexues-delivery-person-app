@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'support_screen.dart';
@@ -61,7 +62,7 @@ bool _sent = false;
     'other',
   ];
 
-  String _incident = 'road_accident';
+  String? _incident;
   List _contacts = [];
   bool _loading = true;
   bool _add = false;
@@ -324,9 +325,13 @@ Future<void> _sendHapticPattern() async {
 
   Future<void> _saveContact() async {
     FocusScope.of(context).unfocus();
-    if (_name.text.trim().isEmpty ||
-        _phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
-      showToast(context, 'Enter a name and a valid phone number');
+    final nameErr = Validators.contactName(_name.text);
+    if (nameErr != null) {
+      showToast(context, nameErr);
+      return;
+    }
+    if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+      showToast(context, 'Enter a valid 10-digit phone number');
       return;
     }
     setState(() => _saving = true);
@@ -383,7 +388,309 @@ Future<void> _sendHapticPattern() async {
   String _mask(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 4) return phone;
-    return 'ΓÇóΓÇóΓÇóΓÇóΓÇóΓÇó ${digits.substring(digits.length - 4)}';
+    return '•••••• ${digits.substring(digits.length - 4)}';
+  }
+
+  Future<void> _openShareLocationSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Share current location with',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: C.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Select a trusted contact or share a general live location update.',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12.5,
+                    color: C.muted,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (_contacts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      'No saved emergency contacts yet. You can still share generally below.',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12.5,
+                        color: C.muted,
+                      ),
+                    ),
+                  )
+                else
+                  for (final raw in _contacts)
+                    Builder(builder: (context) {
+                      final contact = Map<String, dynamic>.from(raw as Map);
+                      final name = asString(contact['name'], 'Contact');
+                      final relRaw = asString(contact['relationship'], 'other');
+                      final rel = relRaw.isEmpty
+                          ? 'Contact'
+                          : relRaw[0].toUpperCase() + relRaw.substring(1);
+                      final maskedPhone = _mask(asString(contact['phone']));
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: const Color(0xFFF7F9F5),
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              _raise(
+                                'other',
+                                'Shared live location with $name ($rel · $maskedPhone)',
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    alignment: Alignment.center,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFFE5F3F8),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      LucideIcons.navigation,
+                                      size: 17,
+                                      color: Color(0xFF145B73),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '$name · $rel',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: C.ink,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          maskedPhone,
+                                          style: const TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 12,
+                                            color: C.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    LucideIcons.send,
+                                    size: 16,
+                                    color: C.green,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                Material(
+                  color: const Color(0xFFEEF5DB),
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      _raise(
+                        'other',
+                        'Shared general live location from SOS screen',
+                      );
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 38,
+                            height: 38,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                LucideIcons.share2,
+                                size: 17,
+                                color: C.green,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'General live location share',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: C.ink,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Send live location update to safety team',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    color: C.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            LucideIcons.chevronRight,
+                            size: 16,
+                            color: C.green,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 46,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: C.ink,
+                      side: const BorderSide(color: C.line),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmAndSendReport() async {
+    final selected = _incident;
+    if (selected == null) {
+      showToast(context, 'Select an incident type before sending');
+      return;
+    }
+    final label = _incidents.firstWhere((e) => e.$2 == selected).$1;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Confirm incident report',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: C.ink,
+          ),
+        ),
+        content: Text(
+          'Send "$label" incident report to the VP Nexues safety team?',
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13.5,
+            color: C.muted,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontWeight: FontWeight.w600,
+                color: C.muted,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: C.green,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Send report',
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _raise(selected, label);
+    if (mounted) {
+      setState(() => _incident = null);
+    }
   }
 
   @override
@@ -649,10 +956,7 @@ AnimatedBuilder(
                               icon: LucideIcons.navigation,
                               color: const Color(0xFF145B73),
                               label: 'Share live\nlocation',
-                              onTap: () => _raise(
-                                'other',
-                                'Shared live location from SOS screen',
-                              ),
+                              onTap: _openShareLocationSheet,
                             ),
                           ),
                         ],
@@ -739,29 +1043,31 @@ AnimatedBuilder(
                             SizedBox(
                               height: 50,
                               child: OutlinedButton(
-                                onPressed: () {
-                                  HapticFeedback.lightImpact();
-                                  _raise(
-                                    _incident,
-                                    _incidents
-                                        .firstWhere((e) => e.$2 == _incident)
-                                        .$1,
-                                  );
-                                },
+                                onPressed: _incident == null
+                                    ? null
+                                    : () {
+                                        HapticFeedback.lightImpact();
+                                        _confirmAndSendReport();
+                                      },
                                 style: OutlinedButton.styleFrom(
                                   backgroundColor: Colors.white,
                                   foregroundColor: C.green,
-                                  side: const BorderSide(
-                                    color: C.line,
+                                  disabledForegroundColor: C.muted,
+                                  side: BorderSide(
+                                    color: _incident == null
+                                        ? C.line
+                                        : C.green,
                                     width: 1.3,
                                   ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(16),
                                   ),
                                 ),
-                                child: const Text(
-                                  'SEND REPORT',
-                                  style: TextStyle(
+                                child: Text(
+                                  _incident == null
+                                      ? 'SELECT INCIDENT TYPE'
+                                      : 'SEND REPORT',
+                                  style: const TextStyle(
                                     fontFamily: 'Inter',
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w700,

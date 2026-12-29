@@ -89,13 +89,25 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         ]);
         final ordersRes = results[1];
         if (ordersRes is List) {
+          final parsed = ordersRes
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (parsed.isNotEmpty && _orderCrateCount(parsed.first) == 0 && parsed.first['crates'] == null) {
+            try {
+              final detail = await widget.state.api.get('/v1/orders/${asString(parsed.first['id'])}');
+              if (detail is Map) {
+                parsed[0] = {
+                  ...parsed.first,
+                  'crates': detail['crates'],
+                  'crateCount': detail['crateCount'] ?? mapList(detail['crates']).length,
+                };
+              }
+            } catch (_) {}
+          }
           _orders
             ..clear()
-            ..addAll(
-              ordersRes
-                  .whereType<Map>()
-                  .map((e) => Map<String, dynamic>.from(e)),
-            );
+            ..addAll(parsed);
         }
       } catch (_) {
         // Keep last known orders/earnings if offline.
@@ -148,13 +160,34 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       'payDistancePaise': 0,
       'tipPaise': 0,
       'customerName': 'Priya Sharma',
-      'customerPhoneMasked': 'XXXXXX',
+      'customerPhoneMasked': '+91 ••••• 43210',
       'dropAddress': '24, 2nd Avenue, Anna Nagar East, Chennai 600102',
       'dropInstructions': 'Ring the bell twice. Leave with security if not home.',
-      'dropLat': 0,
-      'dropLng': 0,
-      'pickup': <String, dynamic>{'lat': 0, 'lng': 0},
-      'crates': <Map<String, dynamic>>[],
+      'dropLat': 13.0905,
+      'dropLng': 80.2152,
+      'pickup': <String, dynamic>{
+        'name': 'Anna Nagar Hub',
+        'address': 'Anna Nagar East, Chennai 600102',
+        'lat': 13.0850,
+        'lng': 80.2101,
+      },
+      'crateCount': 2,
+      'crates': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'position': 1,
+          'label': 'Crate 1 · Groceries',
+          'weightGrams': 1200,
+          'scanned': false,
+          'trialQr': 'DEMO-CRATE-1',
+        },
+        <String, dynamic>{
+          'position': 2,
+          'label': 'Crate 2 · Dairy',
+          'weightGrams': 800,
+          'scanned': false,
+          'trialQr': 'DEMO-CRATE-2',
+        },
+      ],
       'timeline': <Map<String, dynamic>>[
         <String, dynamic>{
           'status': 'assigned',
@@ -1270,7 +1303,7 @@ class _HeroCard extends StatelessWidget {
               const SizedBox(width: 10),
               _GlassChip(
                 icon: LucideIcons.package,
-                label: l.crates(asInt(activeNext['crateCount'])),
+                label: l.crates(_orderCrateCount(activeNext)),
               ),
             ],
           ),
@@ -1278,6 +1311,12 @@ class _HeroCard extends StatelessWidget {
       ),
     );
   }
+}
+
+int _orderCrateCount(Map<String, dynamic> order) {
+  final direct = asInt(order['crateCount'] ?? order['cratesCount']);
+  final nested = mapList(order['crates']).length;
+  return direct > 0 ? direct : nested;
 }
 
 class _GlassPill extends StatelessWidget {
@@ -1497,7 +1536,7 @@ class _SummaryCard extends StatelessWidget {
           const SizedBox(height: 10),
           if (activeNext != null)
             Text(
-              '${asDouble(activeNext['distanceKm'])} km${asInt(activeNext['etaMinutes']) > 0 ? ' · ${asInt(activeNext['etaMinutes'])} min' : ''} · ${l.crates(asInt(activeNext['crateCount']))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              '${asDouble(activeNext['distanceKm'])} km${asInt(activeNext['etaMinutes']) > 0 ? ' · ${asInt(activeNext['etaMinutes'])} min' : ''} · ${l.crates(_orderCrateCount(activeNext))}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

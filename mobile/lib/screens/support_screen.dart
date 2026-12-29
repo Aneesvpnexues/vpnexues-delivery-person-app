@@ -15,9 +15,10 @@ import 'sos_screen.dart';
 const bool _pauseBackend = true;
 
 class SupportScreen extends StatefulWidget {
-  const SupportScreen({super.key, required this.state});
+  const SupportScreen({super.key, required this.state, this.activeOrder});
 
   final AppState state;
+  final Map<String, dynamic>? activeOrder;
 
   @override
   State<SupportScreen> createState() => _SupportScreenState();
@@ -79,6 +80,15 @@ class _SupportScreenState extends State<SupportScreen> {
   }
 
   Future<void> _loadOrder() async {
+    if (widget.activeOrder != null) {
+      if (mounted) {
+        setState(() {
+          _order = Map<String, dynamic>.from(widget.activeOrder!);
+          _loading = false;
+        });
+      }
+      return;
+    }
     if (_pauseBackend) {
       // Backend paused: skip API call and finish loading immediately.
       if (mounted) setState(() => _loading = false);
@@ -1178,6 +1188,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                       return OutlinedButton(
                         onPressed: _busy ? null : () => _send(item.$2),
                         style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 36),
                           backgroundColor: Colors.white,
                           foregroundColor: C.green,
                           side: const BorderSide(color: C.line),

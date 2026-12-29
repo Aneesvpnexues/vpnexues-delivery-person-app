@@ -127,14 +127,24 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
 
     final deliveredAt = mapList(o?['timeline']).where((e) => asString(e['status']) == 'delivered').toList();
     final pickedAt = mapList(o?['timeline']).where((e) => asString(e['status']) == 'picked_up').toList();
-    final dAt = deliveredAt.isEmpty ? null : parseDate(deliveredAt.first['at']);
+    final rawDeliveredAt = deliveredAt.isNotEmpty
+        ? deliveredAt.first['at']
+        : (o?['deliveredAt'] ??
+            (widget.isDemo ? DateTime.now().toIso8601String() : null));
+    final deliveredTime = _time(rawDeliveredAt);
+    final dAt = deliveredAt.isEmpty
+        ? parseDate(o?['deliveredAt'])
+        : parseDate(deliveredAt.first['at']);
     final pAt = pickedAt.isEmpty ? null : parseDate(pickedAt.first['at']);
     final tripMin = (dAt != null && pAt != null)
         ? dAt.difference(pAt).inMinutes.clamp(1, 100000)
         : (widget.isDemo ? 2 : null);
-    final earning = asInt(o?['payBasePaise']) + asInt(o?['payDistancePaise']) + asInt(o?['tipPaise']);
-    final today = _today;
+    final basePay = asInt(o?['payBasePaise']);
+    final distancePay = asInt(o?['payDistancePaise']);
     final tip = asInt(o?['tipPaise']);
+    final earning = basePay + distancePay + tip;
+    final today = _today;
+    final tipExtra = tip > 0 ? 32.0 : 0.0;
 
     return DesignCanvas(
       child: Stack(
@@ -142,10 +152,12 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
           const Backdrop(),
           DImg('assets/art/delivered.png', x: 96, y: 46, w: 228, h: 190),
           Pill(
-            x: 121,
+            x: 114,
             y: 250,
-            w: 170,
-            label: 'Delivered · ${deliveredAt.isEmpty ? (widget.isDemo ? _time(DateTime.now().toIso8601String()) : '') : _time(deliveredAt.first['at'])}',
+            w: 184,
+            label: deliveredTime.isEmpty
+                ? 'Delivered'
+                : 'Delivered · $deliveredTime',
             bg: pillOk.bg,
             fg: pillOk.fg,
             dot: pillOk.fg,
@@ -189,7 +201,7 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             c: C.muted,
             align: TextAlign.center,
           ),
-          DBox(x: 20, y: 372, w: 372, h: 187, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DBox(x: 20, y: 372, w: 372, h: 187 + tipExtra, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
           DBox(
             x: 39,
             y: 371,
@@ -201,26 +213,30 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
           const DTxt('You earned', x: 37, y: 405, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
           DTxt('+${money(earning)}', x: 175, y: 393, w: 200, s: 26, wt: FontWeight.w700, lh: 36, c: C.accent, align: TextAlign.right),
           const DTxt('Base pay', x: 37, y: 448, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
-          DTxt(money(asInt(o?['payBasePaise'])), x: 175, y: 447, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+          DTxt(money(basePay), x: 175, y: 447, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
           DTxt(
-            'Distance pay · ${asDouble(o?['distanceKm'])} km${tip > 0 ? ' · tip ${money(tip)}' : ''}',
+            'Distance pay · ${asDouble(o?['distanceKm'])} km',
             x: 37,
             y: 481,
-            w: 130,
+            w: 200,
             s: 13,
             wt: FontWeight.w500,
             lh: 18.2,
             c: C.muted,
           ),
-          DTxt(money(asInt(o?['payDistancePaise']) + tip), x: 175, y: 480, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
-          DBox(x: 37, y: 511, w: 338, h: 1, bg: C.tint5),
-          const DTxt('Today so far', x: 37, y: 525, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
+          DTxt(money(distancePay), x: 175, y: 480, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+          if (tip > 0) ...[
+            const DTxt('Tip', x: 37, y: 513, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
+            DTxt(money(tip), x: 175, y: 512, w: 200, s: 14, wt: FontWeight.w700, lh: 20, c: const Color(0xFF222222), align: TextAlign.right),
+          ],
+          DBox(x: 37, y: 511 + tipExtra, w: 338, h: 1, bg: C.tint5),
+          DTxt('Today so far', x: 37, y: 525 + tipExtra, s: 13, wt: FontWeight.w500, lh: 18.2, c: C.muted),
           DTxt(
             today == null
                 ? '…'
                 : '${asInt(today['deliveries'])} ${asInt(today['deliveries']) == 1 ? 'delivery' : 'deliveries'} · ${money(asInt(today['netPaise']))}',
             x: 175,
-            y: 524,
+            y: 524 + tipExtra,
             w: 200,
             s: 14,
             wt: FontWeight.w700,
@@ -228,15 +244,15 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
             c: const Color(0xFF222222),
             align: TextAlign.right,
           ),
-          DBox(x: 20, y: 578, w: 372, h: 69, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDFEBC3))),
-          const DTxt('Available to withdraw', x: 37, y: 594, s: 14, wt: FontWeight.w700, lh: 20),
-          DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
-          const DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617, w: 338, s: 12, lh: 17, c: C.muted),
-          const DTxt('How was the drop-off?', x: 20, y: 663, s: 13, wt: FontWeight.w700, lh: 18.2),
+          DBox(x: 20, y: 578 + tipExtra, w: 372, h: 69, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDFEBC3))),
+          DTxt('Available to withdraw', x: 37, y: 594 + tipExtra, s: 14, wt: FontWeight.w700, lh: 20),
+          DTxt(money(asInt(today?['availableBalancePaise'])), x: 235, y: 593 + tipExtra, w: 140, s: 14, wt: FontWeight.w700, lh: 20, c: C.accent, align: TextAlign.right),
+          DTxt('Weekly payout every Monday, or withdraw instantly.', x: 37, y: 617 + tipExtra, w: 338, s: 12, lh: 17, c: C.muted),
+          DTxt('How was the drop-off?', x: 20, y: 663 + tipExtra, s: 13, wt: FontWeight.w700, lh: 18.2),
           for (var i = 0; i < 3; i++)
             Positioned(
               left: [20, 132, 240][i].toDouble(),
-              top: 689,
+              top: 689 + tipExtra,
               child: GestureDetector(
                 onTap: () => _feedback(['smooth', 'hard_to_find', 'long_wait'][i]),
                 child: IntrinsicWidth(
@@ -262,8 +278,8 @@ class _DeliveredScreenState extends State<DeliveredScreen> {
                 ),
               ),
             ),
-          Btn(y: 781, label: 'BACK TO ORDERS', onTap: _backToOrders),
-          DTxt('Back to home', x: 20, y: 842, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
+          Btn(y: 781 + tipExtra, label: 'BACK TO ORDERS', onTap: _backToOrders),
+          DTxt('Back to home', x: 20, y: 842 + tipExtra, w: 372, s: 14, wt: FontWeight.w600, c: C.green, align: TextAlign.center, onTap: _done),
         ],
       ),
     );

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/order_actions.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
+import 'order_detail_screen.dart';
 import 'sos_screen.dart';
 
 class TripScreen extends StatefulWidget {
@@ -113,18 +114,23 @@ class _TripScreenState extends State<TripScreen> {
     }
   }
 
-  Future<void> _openMaps(Map<String, dynamic> o) async {
-    if (widget.isDemo) {
-      showToast(context, 'Maps navigation is unavailable for demo orders.');
+  Future<void> _openMaps(Map<String, dynamic> o) =>
+      openOrderMaps(context, o);
+
+  void _goBack() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
       return;
     }
-
-    final uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${asDouble(o['dropLat'])},${asDouble(o['dropLng'])}&travelmode=two-wheeler');
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (mounted) showToast(context, 'Could not open Maps');
-    }
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => OrderDetailScreen(
+          state: widget.state,
+          orderId: widget.orderId,
+          demoOrder: widget.demoOrder,
+        ),
+      ),
+    );
   }
 
   @override
@@ -153,7 +159,7 @@ class _TripScreenState extends State<TripScreen> {
       child: Stack(
         children: [
           DImg('assets/art/map-trip.png', x: 0, y: 0, w: 412, h: 500),
-          RoundBtn(icon: LucideIcons.arrowLeft, y: 54, onTap: () => Navigator.of(context).maybePop()),
+          RoundBtn(icon: LucideIcons.arrowLeft, x: 20, y: 53, onTap: _goBack),
           DBox(
             x: 95,
             y: 48,
@@ -296,13 +302,18 @@ class _TripScreenState extends State<TripScreen> {
             icon: LucideIcons.messageCircle,
             x: 284,
             y: 674,
-            onTap: () => showToast(context, 'Open Help & support from your profile'),
+            onTap: () => openOrderSupportChat(context, widget.state, o),
           ),
           RoundBtn(
             icon: LucideIcons.phone,
             x: 344,
             y: 674,
-            onTap: () => showToast(context, 'Calls connect through a masked number (${asString(o['customerPhoneMasked'])}). Coming soon.'),
+            onTap: () => callMaskedCustomer(
+              context,
+              widget.state,
+              o,
+              isDemo: widget.isDemo,
+            ),
           ),
           if (instructions.isNotEmpty)
             DTxt('Note: $instructions', x: 20, y: 738, w: 372, s: 12.5, lh: 18, c: const Color(0xFF795109), maxLines: 2),
