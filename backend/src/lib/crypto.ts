@@ -5,9 +5,10 @@ export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex'
 
 /** Constant-time compare of two hex hashes. */
 export function sameHash(a: string, b: string) {
+  if (!a || !b) return false
   const x = Buffer.from(a, 'hex')
   const y = Buffer.from(b, 'hex')
-  return x.length === y.length && timingSafeEqual(x, y)
+  return x.length > 0 && x.length === y.length && timingSafeEqual(x, y)
 }
 
 export const numericCode = (digits: number) => Array.from({ length: digits }, () => randomInt(0, 10)).join('')

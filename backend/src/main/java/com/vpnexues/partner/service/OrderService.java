@@ -82,7 +82,8 @@ public class OrderService {
         Map<String, Object> o = db.one(
                 "SELECT o.id, o.order_code, o.status, o.customer_name, o.drop_address, o.drop_lat, o.drop_lng, o.drop_instructions, " +
                         "o.leave_at_door, o.distance_km, o.eta_minutes, o.scheduled_for, o.pay_base_paise, o.pay_distance_paise, o.tip_paise, " +
-                        "'+91 ••••• ' || right(o.customer_phone, 5) AS customer_phone_masked, " +
+                        "CASE WHEN NULLIF(trim(o.customer_phone), '') IS NOT NULL THEN '+91 ••••• ' || right(o.customer_phone, 5) ELSE 'Masked line' END AS customer_phone_masked, " +
+                        "(SELECT count(*)::int FROM order_crates c WHERE c.order_id = o.id) AS crate_count, " +
                         "json_build_object('id', h.id, 'name', h.name, 'address', h.address, 'lat', h.lat, 'lng', h.lng) AS pickup, " +
                         "COALESCE((SELECT json_agg(json_build_object('id', c.id, 'position', c.position, 'label', c.label, 'weightGrams', c.weight_grams, " +
                         "'scanned', c.scanned_at IS NOT NULL, 'trialQr', CASE WHEN ? THEN c.qr_code END) ORDER BY c.position) " +
@@ -210,6 +211,23 @@ public class OrderService {
             throw ApiException.badRequest("CODE_INVALID", "That code is not correct. Ask the customer to check their app");
         }
         return Json.map("status", "delivered", "earnedPaise", result.get("earnedPaise"));
+    }
+
+    public Map<String, Object> initiateCall(String id) {
+        Map<String, Object> o = db.one("SELECT id, status, customer_phone FROM orders WHERE id = ? AND partner_id = ?",
+                uuid(id), current.partnerId());
+        if (o == null) throw ApiException.notFound("Order");
+        String status = String.valueOf(o.get("status"));
+        if (Set.of("delivered", "cancelled").contains(status)) {
+            throw ApiException.conflict("BAD_ORDER_STATE", "Customer calls are only available for active orders");
+        }
+        Object rawPhone = o.get("customerPhone");
+        String phone = rawPhone == null ? "" : String.valueOf(rawPhone).trim();
+        String maskedNumber = phone.isEmpty() ? "Masked line"
+                : "+91 ••••• " + (phone.length() > 5 ? phone.substring(phone.length() - 5) : phone);
+        String proxy = System.getenv("CALL_MASKED_NUMBER");
+        String dialNumber = (proxy == null || proxy.isBlank()) ? null : proxy.trim();
+        return Json.map("maskedNumber", maskedNumber, "dialNumber", dialNumber);
     }
 
     public Map<String, Object> feedback(String id, Dtos.FeedbackBody b) {

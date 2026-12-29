@@ -3,11 +3,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:country_code_picker/country_code_picker.dart';
-
 import '../core/api_client.dart';
 import '../core/cities.dart';
 import '../state/app_state.dart';
+import '../ui/country_picker.dart';
 import '../ui/design.dart';
 import 'login_screen.dart';
 import 'otp_screen.dart';
@@ -691,55 +690,10 @@ class _SignupScreenState extends State<SignupScreen> {
             children: [
               SizedBox(
                 width: 82,
-                child: CountryCodePicker(
-                  initialSelection: _selectedCountryIso,
-                  favorite: const ['+91', 'IN'],
-                  showCountryOnly: false,
-                  showOnlyCountryWhenClosed: false,
-                  showFlag: true,
-                  showDropDownButton: false,
-                  flagWidth: 20,
-                  alignLeft: true,
-                  padding: EdgeInsets.zero,
-                  builder: (countryCode) {
-                    final flagUri = countryCode?.flagUri;
-                    final dialCode =
-                        countryCode?.dialCode ?? _selectedCountryCode;
-
-                    return SizedBox(
-                      height: 44,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          if (flagUri != null && flagUri.isNotEmpty)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(3),
-                              child: Image.asset(
-                                flagUri,
-                                package: 'country_code_picker',
-                                width: 20,
-                                height: 15,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              dialCode,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: C.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                child: CountryCodeButton(
+                  selectedIso: _selectedCountryIso,
+                  fallbackDialCode: _selectedCountryCode,
+                  favoriteIsoCodes: const ['IN', 'LK'],
                   onChanged: (country) {
                     final newCode = country.dialCode ?? '+94';
                     final newIso = country.code ?? 'LK';
@@ -754,47 +708,6 @@ class _SignupScreenState extends State<SignupScreen> {
 
                     HapticFeedback.selectionClick();
                   },
-                  dialogSize: Size(
-                    MediaQuery.sizeOf(context).width * 0.9,
-                    MediaQuery.sizeOf(context).height * 0.72,
-                  ),
-                  searchDecoration: InputDecoration(
-                    hintText: tr(context, 'Search country or calling code'),
-                    hintStyle: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF8A978F),
-                    ),
-                    prefixIcon: const Icon(
-                      Icons.search_rounded,
-                      size: 20,
-                      color: Color(0xFF718078),
-                    ),
-                    prefixIconConstraints: const BoxConstraints(
-                      minWidth: 46,
-                      minHeight: 48,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 14,
-                    ),
-                    filled: true,
-                    fillColor: const Color(0xFFF7F9F5),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
-                        color: Color(0xFFDCE4D9),
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF247947),
-                        width: 1.4,
-                      ),
-                    ),
-                  ),
                 ),
               ),
               const Icon(

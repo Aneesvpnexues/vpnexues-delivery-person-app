@@ -17,6 +17,7 @@ class HomeShell extends StatelessWidget {
       listenable: state,
       builder: (context, _) {
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           body: IndexedStack(
             index: state.homeTabIndex,
             children: [

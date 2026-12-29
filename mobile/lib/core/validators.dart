@@ -39,6 +39,18 @@ class Validators {
     return null;
   }
 
+  /// Validates an emergency contact name, rejecting digits-only or non-letter inputs.
+  static String? contactName(String raw) {
+    final v = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (v.isEmpty) return 'Enter a contact name';
+    if (v.length < 2) return 'Contact name is too short';
+    if (v.length > 60) return 'Contact name is too long';
+    if (!RegExp(r'^[\p{L}][\p{L} .\x27-]*$', unicode: true).hasMatch(v)) {
+      return 'Contact name must use letters only (digits are not allowed)';
+    }
+    return null;
+  }
+
   static String? email(String raw, {bool required = false}) {
     final v = raw.trim();
     if (v.isEmpty) return required ? 'Enter your email address' : null;

@@ -284,14 +284,28 @@ class _PersonalInfoScreenState extends State<PersonalInfoScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
-                  value: _blood.isEmpty ? '' : _blood,
+                  value: const ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].contains(_blood) ? _blood : '',
                   isExpanded: true,
                   icon: const Icon(LucideIcons.chevronDown, size: 15, color: C.muted),
                   style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w600, color: C.ink),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('—')),
-                    for (final b in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'])
-                      DropdownMenuItem(value: b, child: Text(b)),
+                  items: const [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(
+                        'Select',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF9AA69E)),
+                      ),
+                    ),
+                    DropdownMenuItem(value: 'A+', child: Text('A+')),
+                    DropdownMenuItem(value: 'A-', child: Text('A-')),
+                    DropdownMenuItem(value: 'B+', child: Text('B+')),
+                    DropdownMenuItem(value: 'B-', child: Text('B-')),
+                    DropdownMenuItem(value: 'O+', child: Text('O+')),
+                    DropdownMenuItem(value: 'O-', child: Text('O-')),
+                    DropdownMenuItem(value: 'AB+', child: Text('AB+')),
+                    DropdownMenuItem(value: 'AB-', child: Text('AB-')),
                   ],
                   onChanged: (v) => setState(() => _blood = v ?? ''),
                 ),
