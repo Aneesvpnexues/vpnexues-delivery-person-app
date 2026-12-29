@@ -209,15 +209,26 @@ class _DocsScreenState extends State<DocsScreen> {
     if (mounted) await _load();
   }
 
+  /// Returns true if the document's validUntil date has passed (local midnight IST).
   bool _expired(Map<String, dynamic> d) {
     final date = DateTime.tryParse(asString(d['validUntil']));
+    if (date == null) return false;
     final now = DateTime.now();
-    return date != null &&
-        DateTime(
-          date.year,
-          date.month,
-          date.day,
-        ).isBefore(DateTime(now.year, now.month, now.day));
+    return DateTime(
+      date.year,
+      date.month,
+      date.day,
+    ).isBefore(DateTime(now.year, now.month, now.day));
+  }
+
+  /// Single rule for "needs action", shared by the banner and its button.
+  bool _needsAttention(Map<String, dynamic> d) {
+    final renewal = d['renewal'];
+    if (renewal is Map && renewal['status'] == 'in_review') return false;
+    if (asBool(d['expiringSoon'])) return true;
+    if (asString(d['type']) == 'driving_licence' && _expired(d)) return true;
+    return !['verified', 'uploaded', 'in_review']
+        .contains(asString(d['status']).toLowerCase());
   }
 
   Future<void> _view(Map<String, dynamic> d) async {
@@ -378,14 +389,7 @@ class _DocsScreenState extends State<DocsScreen> {
       }
     }
 
-    final attention = byType.values
-        .where(
-          (d) =>
-              asBool(d['expiringSoon']) ||
-              (asString(d['type']) == 'driving_licence' && _expired(d)) ||
-              ['rejected', 'expired'].contains(asString(d['status'])),
-        )
-        .toList();
+    final attention = byType.values.where(_needsAttention).toList();
 
     final missing = (_data?.missing ?? const <String>[])
         .where(
@@ -418,6 +422,12 @@ class _DocsScreenState extends State<DocsScreen> {
     final types = hasCustomType
         ? backendTypes
         : _grid.map((e) => e.$1).toList();
+
+    // Each missing type is listed once, so it is counted once.
+    final toUpload = <String>{
+      for (final t in [...missing, ...DocumentStatus.requiredTypes])
+        AppState.documentTypeKey(t),
+    }.where((t) => byType[t] == null).toList();
 
     return Scaffold(
       backgroundColor: C.bg,
@@ -462,8 +472,7 @@ class _DocsScreenState extends State<DocsScreen> {
                     // Status / Attention banner
                     _buildStatusBanner(
                       attention: attention,
-                      missing: missing,
-                      byType: byType,
+                      toUpload: toUpload,
                       notAdded: types.where((t) => byType[t] == null).toList(),
                     ),
                     const SizedBox(height: 14),
@@ -675,23 +684,43 @@ class _DocsScreenState extends State<DocsScreen> {
   }
 
   Widget _buildStatusBanner({
-    required List attention,
-    required List<String> missing,
-    required Map<String, Map<String, dynamic>> byType,
+    required List<Map<String, dynamic>> attention,
+    required List<String> toUpload,
     required List<String> notAdded,
   }) {
-    if (attention.isNotEmpty || missing.isNotEmpty) {
-      final hasAttention = attention.isNotEmpty;
-      final targetType = hasAttention
-          ? asString(attention.first['type'])
-          : missing.first;
-      final message = hasAttention
-          ? '${docLabel(targetType)} ${asString(attention.first['status']) == 'rejected'
-                ? 'was not approved'
-                : (asString(attention.first['status']) == 'expired' || _expired(attention.first))
-                ? 'has expired'
-                : 'expires soon'}. View the document for details.'
-          : '${missing.length} document${missing.length == 1 ? '' : 's'} still to upload: ${missing.map(docLabel).join(', ')}.';
+    final attentionCount = attention.length;
+    final missingCount = toUpload.length;
+    final bool hasIssues = attentionCount > 0 || missingCount > 0;
+
+    if (hasIssues) {
+      final List<String> attentionReasons = [];
+
+      if (attentionCount > 0) {
+        final firstDoc = attention.first;
+        final status = asString(firstDoc['status']);
+        final type = asString(firstDoc['type']);
+        if (status == 'rejected') {
+          attentionReasons.add('${docLabel(type)} was not approved');
+        } else if (status == 'expired' ||
+            (type == 'driving_licence' && _expired(firstDoc))) {
+          attentionReasons.add('${docLabel(type)} has expired');
+        } else if (asBool(firstDoc['expiringSoon'])) {
+          attentionReasons.add('${docLabel(type)} expires soon');
+        } else {
+          attentionReasons.add('${docLabel(type)} needs update');
+        }
+        if (attentionCount > 1) {
+          attentionReasons.add('${attentionCount - 1} more need attention');
+        }
+      }
+
+      if (missingCount > 0) {
+        attentionReasons.add(
+          'Documents still to upload',
+        );
+      }
+
+      final message = '${attentionReasons.join('. ')}.';
 
       return Container(
         padding: const EdgeInsets.all(14),
@@ -723,10 +752,10 @@ class _DocsScreenState extends State<DocsScreen> {
                       color: Color(0xFF795109),
                     ),
                   ),
-                  // Also list the other documents that have not been added.
-                  if (notAdded.any((t) => !missing.contains(t)))
+                  // Also list the document types that have not been added yet.
+                  if (notAdded.isNotEmpty)
                     Text(
-                      'Documents not added yet: ${notAdded.where((t) => !missing.contains(t)).map((t) => tr(context, docLabel(t))).join(', ')}.',
+                      'Documents not added yet: ${notAdded.map((t) => tr(context, docLabel(t))).join(', ')}.',
                       style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12,
@@ -739,7 +768,14 @@ class _DocsScreenState extends State<DocsScreen> {
             ),
             const SizedBox(width: 10),
             ElevatedButton(
-              onPressed: () => _openDocument(targetType, byType[targetType]),
+              onPressed: () {
+                if (attention.isNotEmpty) {
+                  final doc = attention.first;
+                  _openDocument(asString(doc['type']), doc);
+                } else if (toUpload.isNotEmpty) {
+                  _openDocument(toUpload.first, null);
+                }
+              },
               style: ElevatedButton.styleFrom(
                 backgroundColor: C.yellow,
                 foregroundColor: const Color(0xFF3A3E34),
@@ -754,7 +790,7 @@ class _DocsScreenState extends State<DocsScreen> {
                 ),
               ),
               child: Text(
-                hasAttention ? 'VIEW' : 'UPLOAD',
+                attentionCount > 0 ? 'VIEW' : 'UPLOAD',
                 style: const TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12.5,
@@ -782,9 +818,7 @@ class _DocsScreenState extends State<DocsScreen> {
             child: Text(
               _loading
                   ? 'Loading your documents…'
-                  : notAdded.isEmpty
-                      ? 'No missing documents reported.'
-                      : 'Documents not added yet: ${notAdded.map((t) => tr(context, docLabel(t))).join(', ')}.',
+                  : 'No missing documents reported.',
               style: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 13.5,

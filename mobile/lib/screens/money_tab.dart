@@ -528,42 +528,53 @@ class _EarningsHeroCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFB6DC45).withValues(alpha: 0.28)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: const BoxDecoration(color: Color(0xFFB6DC45), shape: BoxShape.circle),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFB6DC45).withValues(alpha: 0.28)),
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              tag,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFFDFEE91),
-                                letterSpacing: 0.4,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(color: Color(0xFFB6DC45), shape: BoxShape.circle),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    tag,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFDFEE91),
+                                      letterSpacing: 0.4,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      if (loading)
+                      if (loading) ...[
+                        const SizedBox(width: 8),
                         const Pill(
                           label: 'Updating…',
                           bg: Color(0xFF39773F),
                           fg: Color(0xFFDFEE91),
                         ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -584,11 +595,14 @@ class _EarningsHeroCard extends StatelessWidget {
                   const SizedBox(height: 3),
                   Text(
                     '$deliveries ${deliveries == 1 ? 'delivery' : 'deliveries'} · after deductions',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                       color: Color(0xFFCFE3D0),
+                      height: 1.2,
                     ),
                   ),
                   const Spacer(),
@@ -689,14 +703,18 @@ class _HourlyChartCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                     color: C.ink,
+                    height: 1.2,
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
@@ -705,11 +723,13 @@ class _HourlyChartCard extends StatelessWidget {
                 ),
                 child: const Text(
                   '7 AM – 9 PM',
+                  maxLines: 1,
                   style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: C.muted,
+                    height: 1.2,
                   ),
                 ),
               ),
@@ -769,12 +789,14 @@ class _HourlyChartCard extends StatelessWidget {
                         const SizedBox(height: 8),
                         Text(
                           labels[i],
+                          maxLines: 1,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 11,
                             fontWeight: buckets[i] > 0 && i == hot ? FontWeight.w700 : FontWeight.w600,
                             color: buckets[i] > 0 && i == hot ? C.green : C.muted,
+                            height: 1.2,
                           ),
                         ),
                       ],
@@ -824,11 +846,14 @@ class _BreakdownCard extends StatelessWidget {
         children: [
           const Text(
             'Every rupee, explained',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 15.5,
               fontWeight: FontWeight.w700,
               color: C.ink,
+              height: 1.2,
             ),
           ),
           const SizedBox(height: 11),
@@ -870,11 +895,14 @@ class _BreakdownCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     rows[i].$1,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
                       color: C.ink,
+                      height: 1.2,
                     ),
                   ),
                 ),
@@ -888,21 +916,25 @@ class _BreakdownCard extends StatelessWidget {
                     ),
                     child: Text(
                       '${((rows[i].$2 / total) * 100).round()}%',
+                      maxLines: 1,
                       style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         color: C.muted,
+                        height: 1.2,
                       ),
                     ),
                   ),
                 Text(
                   money(rows[i].$2),
+                  maxLines: 1,
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: C.ink,
+                    height: 1.2,
                   ),
                 ),
               ],

@@ -109,6 +109,31 @@ class _VehicleScreenState extends State<VehicleScreen> {
     return null;
   }
 
+  String _getFirstMissingType() {
+    final missing = _docs?['missing'];
+    final reported = <String>{};
+    if (missing is List) {
+      for (final item in missing) {
+        if (item is String) {
+          reported.add(AppState.documentTypeKey(item));
+        } else if (item is Map) {
+          reported.add(AppState.documentTypeKey(asString(item['type'])));
+        }
+      }
+    }
+    // Only pick a vehicle document for this screen's upload action.
+    for (final type in const ['vehicle_rc', 'vehicle_insurance', 'pucc']) {
+      if (reported.contains(type) && _doc(type) == null) return type;
+    }
+    if (_doc('vehicle_rc') == null) return 'vehicle_rc';
+    if (_doc('vehicle_insurance') == null) return 'vehicle_insurance';
+    return 'vehicle_insurance';
+  }
+
+  Future<void> _uploadMissingDocument() async {
+    await _upload(_getFirstMissingType());
+  }
+
   void _openEdit() {
     final v = _vehicle;
     _type = asString(
@@ -199,8 +224,6 @@ class _VehicleScreenState extends State<VehicleScreen> {
       ('OWNER', widget.state.name),
       ('TYPE', _label(_vtypes, asString(v?['type']))),
     ];
-    final insurance = _doc('vehicle_insurance');
-
     return DesignCanvas(
       child: Stack(
         children: [
@@ -405,8 +428,8 @@ class _VehicleScreenState extends State<VehicleScreen> {
           ],
           Btn(
             y: 795,
-            label: _documentsFailed ? 'RETRY DOCUMENT STATUS' : insurance == null ? 'UPLOAD INSURANCE' : 'RENEW INSURANCE',
-            onTap: _documentsFailed ? _load : () => _upload('vehicle_insurance'),
+            label: _documentsFailed ? 'RETRY DOCUMENT STATUS' : 'UPDATE DOCUMENT',
+            onTap: _documentsFailed ? _load : () => _uploadMissingDocument(),
           ),
           DTxt(
             v == null ? 'Add vehicle details' : 'Edit vehicle details',

@@ -205,10 +205,21 @@ void main() {
   ) async {
     await pumpScreen(tester);
 
+    // BUG-035: incident type must be selected and the send confirmed first.
+    await tester.ensureVisible(find.text('Road accident'));
+    await tester.tap(find.text('Road accident'));
+    await tester.pump();
+
     final report = find.text('SEND REPORT');
     await tester.ensureVisible(report);
     await tester.tap(report);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Confirm incident report'), findsOneWidget);
+    await tester.tap(find.text('Send report'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(sosRequests, 1);
     expect(incidentRequests.single.method, 'POST');
