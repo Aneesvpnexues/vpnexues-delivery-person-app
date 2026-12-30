@@ -56,7 +56,7 @@ public class OrderService {
         args.add(current.partnerId());
         switch (t) {
             case "upcoming" -> {
-                where = "o.status IN ('assigned','accepted') AND o.scheduled_for > now() + interval '30 minutes'";
+                where = "o.status IN ('assigned','accepted') AND o.scheduled_for > now() + interval '30 minutes' AND o.status != 'picked_up'";
                 order = "COALESCE(o.scheduled_for, o.created_at)";
             }
             case "completed" -> {
@@ -164,6 +164,7 @@ public class OrderService {
             if (initiallyAssignedToMe && pid.equals(String.valueOf(partnerId)) && "assigned".equals(status)) {
                 requireEligibleAssignedPartner(pid);
                 transition(locked, "accepted", Set.of("assigned"), pid, "accepted_at", null, null, null);
+                notifyOrder(oid, pid, "Order accepted", "You accepted order #" + locked.get("orderCode"), "/orders/" + oid);
                 return Json.map("status", "accepted");
             }
 
@@ -291,7 +292,13 @@ public class OrderService {
 
     public Map<String, Object> atPickup(String id, Dtos.LocBody loc) {
         String pid = current.partnerId();
-        db.inTx(() -> transition(myOrder(uuid(id), pid), "at_pickup", Set.of("accepted"), pid, null, loc.lat(), loc.lng(), null));
+        String orderId = uuid(id);
+        db.inTx(() -> {
+            Map<String, Object> o = myOrder(orderId, pid);
+            transition(o, "at_pickup", Set.of("accepted"), pid, null, loc.lat(), loc.lng(), null);
+            notifyOrder(orderId, pid, "Arrived at pickup", "You arrived at pickup for order #" + o.get("orderCode"), "/orders/" + orderId);
+            return null;
+        });
         return Json.map("status", "at_pickup");
     }
 
@@ -346,6 +353,7 @@ public class OrderService {
             if (missing > 0) throw ApiException.badRequest("CRATES_NOT_SCANNED", missing + " crate(s) still need scanning");
             if (damaged > 0) throw ApiException.badRequest("CRATE_DAMAGED", "A crate is damaged — report it to the hub before picking up");
             transition(o, "picked_up", Set.of("accepted", "at_pickup"), pid, "picked_up_at", loc.lat(), loc.lng(), null);
+            notifyOrder(orderId, pid, "Order picked up", "You picked up order #" + o.get("orderCode"), "/orders/" + orderId);
             return null;
         });
         return Json.map("status", "picked_up");
@@ -353,7 +361,13 @@ public class OrderService {
 
     public Map<String, Object> arrive(String id, Dtos.LocBody loc) {
         String pid = current.partnerId();
-        db.inTx(() -> transition(myOrder(uuid(id), pid), "arrived", Set.of("picked_up"), pid, "arrived_at", loc.lat(), loc.lng(), null));
+        String orderId = uuid(id);
+        db.inTx(() -> {
+            Map<String, Object> o = myOrder(orderId, pid);
+            transition(o, "arrived", Set.of("picked_up"), pid, "arrived_at", loc.lat(), loc.lng(), null);
+            notifyOrder(orderId, pid, "Arrived at drop location", "You arrived at the customer for order #" + o.get("orderCode"), "/orders/" + orderId);
+            return null;
+        });
         return Json.map("status", "arrived");
     }
 
@@ -393,7 +407,16 @@ public class OrderService {
                         pid, c[0], amt, orderId, c[2]);
                 if (inserted > 0) credited += amt;
             }
-            return Json.map("ok", true, "earnedPaise", base + dist + tip, "creditedPaise", credited);
+            long totalEarned = base + dist + tip;
+            notifyOrder(orderId, pid, "Delivery completed · #" + o.get("orderCode"),
+                    "₹" + String.format("%.2f", totalEarned / 100.0) + " earned", "/orders/" + orderId);
+            if (credited > 0) {
+                db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'payout', ?, ?, ?)",
+                        pid, "Earnings credited",
+                        "₹" + String.format("%.2f", credited / 100.0) + " credited for order #" + o.get("orderCode"),
+                        "/payouts");
+            }
+            return Json.map("ok", true, "earnedPaise", totalEarned, "creditedPaise", credited);
         });
         if (!Boolean.TRUE.equals(result.get("ok"))) {
             throw ApiException.badRequest("CODE_INVALID", "That code is not correct. Ask the customer to check their app");

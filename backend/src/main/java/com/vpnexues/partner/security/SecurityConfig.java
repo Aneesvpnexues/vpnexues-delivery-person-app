@@ -50,6 +50,7 @@ public class SecurityConfig {
                                 "/v1/auth/refresh", "/v1/auth/logout", "/v1/auth/password",
                                 "/v1/auth/password/reset/**").permitAll()
                         .requestMatchers("/v1/cities/**").permitAll()
+                        .requestMatchers("/v1/ifsc-lookup").permitAll()
                         .requestMatchers("/v1/admin/auth/login").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/v1/admin/**").hasRole("ADMIN")

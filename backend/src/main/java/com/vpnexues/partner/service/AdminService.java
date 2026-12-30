@@ -171,13 +171,16 @@ public class AdminService {
                         "p.referral_code, p.created_at, c.id AS city_id, c.name AS city_name, h.id AS hub_id, h.name AS hub_name " +
                         "FROM partners p LEFT JOIN cities c ON c.id = p.city_id LEFT JOIN hubs h ON h.id = p.hub_id WHERE p.id = ?", pid);
         if (p == null) throw ApiException.notFound("Partner");
+        Map<String, Object> vehicle = db.one("SELECT * FROM vehicles WHERE partner_id = ?", pid);
+        Object vehicleType = vehicle != null && vehicle.get("type") != null ? vehicle.get("type") : p.get("vehicleType");
         return Json.map(
                 "partner", p,
                 "documents", db.query("SELECT id, type, status, number_masked, s3_keys, source, valid_until, rejection_reason, submitted_at, reviewed_at FROM partner_documents WHERE partner_id = ? ORDER BY type", pid),
-                "vehicle", db.one("SELECT * FROM vehicles WHERE partner_id = ?", pid),
+                "vehicle", vehicle,
                 "payoutMethods", db.query("SELECT id, type, account_holder_name, account_last4, ifsc, bank_name, upi_vpa, is_primary, is_backup, verification, verified_name, created_at FROM payout_methods WHERE partner_id = ? AND deleted_at IS NULL ORDER BY is_primary DESC", pid),
                 "balancePaise", db.one("SELECT COALESCE(sum(amount_paise),0) AS paise FROM wallet_ledger WHERE partner_id = ?", pid),
-                "recentOrders", db.query("SELECT id, order_code, status, customer_name, distance_km, delivered_at, created_at FROM orders WHERE partner_id = ? ORDER BY created_at DESC LIMIT 10", pid));
+                "recentOrders", db.query("SELECT id, order_code, status, customer_name, distance_km, delivered_at, created_at FROM orders WHERE partner_id = ? ORDER BY created_at DESC LIMIT 10", pid),
+                "requiredDocuments", DocumentService.requiredDocsForVehicle(vehicleType));
     }
 
     public Map<String, Object> patchPartner(String id, Dtos.PartnerPatch b) {
@@ -297,6 +300,11 @@ public class AdminService {
         LocalDate valid = validUntil;
         String pid = d.get("partnerId").toString();
         String adminId = current.admin().id();
+        Map<String, Object> partnerInfo = db.one(
+                "SELECT COALESCE(v.type, p.vehicle_type)::text AS vehicle_type FROM partners p " +
+                        "LEFT JOIN vehicles v ON v.partner_id = p.id WHERE p.id = ?", pid);
+        List<String> requiredDocs = DocumentService.requiredDocsForVehicle(
+                partnerInfo == null ? null : partnerInfo.get("vehicleType"));
         db.inTx(() -> {
             db.update("UPDATE partner_documents SET status = ?::document_status, rejection_reason = ?, valid_until = COALESCE(?, valid_until), " +
                             "reviewed_at = now(), reviewed_by = ? WHERE id = ?",
@@ -304,9 +312,20 @@ public class AdminService {
             db.update("INSERT INTO document_events (document_id, status, note) VALUES (?, ?::document_status, ?)",
                     did, status, approve ? null : b.reason());
             if (approve) {
-                db.update("UPDATE partners SET kyc_status = 'verified' WHERE id = ? AND " +
+                int verified = db.update("UPDATE partners SET kyc_status = 'verified' WHERE id = ? AND " +
                         "(SELECT count(*) FROM partner_documents WHERE partner_id = ? AND type = ANY(?::document_type[]) AND status = 'verified') = ?",
-                        pid, pid, DocumentService.pgTextArray(DocumentService.REQUIRED_DOCS), DocumentService.REQUIRED_DOCS.size());
+                        pid, pid, DocumentService.pgTextArray(requiredDocs), requiredDocs.size());
+                db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                        pid, "Document verified", "Your " + String.valueOf(d.get("type")).replace('_', ' ') + " has been verified.");
+                if (verified > 0) {
+                    db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                            pid, "Account verified", "All required documents are verified. You can go online and accept deliveries.");
+                }
+            } else {
+                db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                        pid, "Document rejected",
+                        "Your " + String.valueOf(d.get("type")).replace('_', ' ') + " was rejected" +
+                                (b.reason() == null || b.reason().isBlank() ? ". Please re-upload." : ": " + b.reason()));
             }
         });
         audit(approve ? "document.approve" : "document.reject", "document", did,
@@ -473,6 +492,19 @@ public class AdminService {
         db.update("UPDATE payouts SET status = ?::payout_status, utr = COALESCE(?, utr), failure_reason = ?, " +
                         "processed_at = CASE WHEN ? IN ('paid','failed') THEN now() ELSE processed_at END WHERE id = ?",
                 b.status(), b.utr(), b.failureReason(), b.status(), pid);
+        if ("paid".equals(b.status())) {
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'payout', ?, ?, ?)",
+                    p.get("partnerId"), "Payout completed",
+                    "Your payout has been processed" + (b.utr() == null || b.utr().isBlank() ? "." : " (UTR: " + b.utr() + ")."),
+                    "/payouts");
+        } else if ("failed".equals(b.status())) {
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'payout', ?, ?, ?)",
+                    p.get("partnerId"), "Payout failed",
+                    b.failureReason() == null || b.failureReason().isBlank()
+                            ? "Your payout could not be processed. Please check your bank details."
+                            : "Payout failed: " + b.failureReason(),
+                    "/payouts");
+        }
         audit("payout.status", "payout", pid, Json.map("status", b.status(), "utr", b.utr()));
         return Json.map("id", pid, "status", b.status());
     }
@@ -491,10 +523,19 @@ public class AdminService {
             throw ApiException.badRequest("INVALID_STATUS", "Choose verified, failed or pending");
         }
         String mid = uuid(id);
-        Map<String, Object> m = db.one("SELECT id FROM payout_methods WHERE id = ? AND deleted_at IS NULL", mid);
+        Map<String, Object> m = db.one("SELECT id, partner_id, type FROM payout_methods WHERE id = ? AND deleted_at IS NULL", mid);
         if (m == null) throw ApiException.notFound("Payout method");
         db.update("UPDATE payout_methods SET verification = ?::verification_status, verified_name = ? WHERE id = ?",
                 b.verification(), b.verifiedName(), mid);
+        if ("verified".equals(b.verification()) || "failed".equals(b.verification())) {
+            String label = "upi".equals(String.valueOf(m.get("type"))) ? "UPI ID" : "Bank account";
+            boolean ok = "verified".equals(b.verification());
+            db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                    m.get("partnerId"),
+                    label + (ok ? " verified" : " verification failed"),
+                    ok ? "Your " + label.toLowerCase() + " is verified and ready for payouts."
+                            : "We could not verify your " + label.toLowerCase() + ". Please check the details.");
+        }
         audit("payout_method.verify", "payout_method", mid, Json.map("verification", b.verification(), "verifiedName", b.verifiedName()));
         return Json.map("id", mid, "verification", b.verification());
     }

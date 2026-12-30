@@ -7,6 +7,7 @@ import com.vpnexues.partner.common.Json;
 import com.vpnexues.partner.config.AppProperties;
 import com.vpnexues.partner.security.CurrentUser;
 import com.vpnexues.partner.web.dto.Dtos;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -26,12 +27,19 @@ public class MoneyService {
     private final Crypto crypto;
     private final CurrentUser current;
     private final AppProperties props;
+    private final IfscLookupService ifscLookupService;
 
     public MoneyService(Db db, Crypto crypto, CurrentUser current, AppProperties props) {
+        this(db, crypto, current, props, new IfscLookupService());
+    }
+
+    @Autowired
+    public MoneyService(Db db, Crypto crypto, CurrentUser current, AppProperties props, IfscLookupService ifscLookupService) {
         this.db = db;
         this.crypto = crypto;
         this.current = current;
         this.props = props;
+        this.ifscLookupService = ifscLookupService;
     }
 
     // ---------------- payout methods ----------------
@@ -87,6 +95,10 @@ public class MoneyService {
             }
             throw ApiException.badRequest("INVALID_TYPE", "Choose bank account or UPI");
         });
+    }
+
+    public Dtos.IfscLookupResponse ifscLookup(String ifsc) {
+        return ifscLookupService.lookup(ifsc);
     }
 
     public Map<String, Object> makePrimary(String id) {
@@ -150,21 +162,24 @@ public class MoneyService {
         String f = filter == null ? "all" : filter;
         if (!FILTERS.contains(f)) throw ApiException.badRequest("INVALID_FILTER", "Choose a valid filter");
         if (limit < 1 || limit > 100) limit = 30;
-        String typesLiteral = switch (f) {
-            case "earnings" -> DocumentService.pgTextArray(List.of("delivery_base", "delivery_distance", "tip"));
-            case "payouts" -> DocumentService.pgTextArray(List.of("payout", "payout_fee"));
-            case "bonuses" -> DocumentService.pgTextArray(List.of("bonus", "incentive"));
-            case "deductions" -> DocumentService.pgTextArray(List.of("deduction", "adjustment"));
-            default -> null;
+        // Build type-specific WHERE condition based on the selected filter
+        String typeWhere = switch (f) {
+            case "earnings" -> "l.type IN ('delivery_base', 'delivery_distance', 'tip')";
+            case "payouts" -> "l.type IN ('payout', 'payout_fee')";
+            case "bonuses" -> "l.type IN ('bonus', 'incentive')";
+            case "deductions" -> "l.type IN ('deduction', 'adjustment')";
+            default -> "";
         };
         List<Map<String, Object>> rows = db.query(
                 "SELECT l.id, l.type, l.amount_paise, l.description, l.created_at, o.order_code, p.utr, p.status AS payout_status " +
                         "FROM wallet_ledger l LEFT JOIN orders o ON o.id = l.order_id LEFT JOIN payouts p ON p.id = l.payout_id " +
                         "WHERE l.partner_id = ? " +
-                        "AND (?::ledger_entry_type[] IS NULL OR l.type = ANY(?::ledger_entry_type[])) " +
+                        (typeWhere.isEmpty()
+                            ? ""
+                            : "AND " + typeWhere) +
                         "AND (?::text IS NULL OR o.order_code ILIKE '%' || ? || '%' OR p.utr ILIKE '%' || ? || '%' OR l.description ILIKE '%' || ? || '%') " +
                         "AND (?::bigint IS NULL OR l.id < ?) ORDER BY l.id DESC LIMIT ?",
-                current.partnerId(), typesLiteral, typesLiteral, search, search, search, search, before, before, limit);
+                current.partnerId(), search, search, search, search, before, before, limit);
         Long nextCursor = rows.size() == limit ? ((Number) rows.get(rows.size() - 1).get("id")).longValue() : null;
         return Json.map("items", rows, "nextCursor", nextCursor);
     }
@@ -219,6 +234,8 @@ public class MoneyService {
             db.update("INSERT INTO wallet_ledger (partner_id, type, amount_paise, payout_id, description) VALUES " +
                             "(?, 'payout', ?, ?, 'Instant payout'), (?, 'payout_fee', ?, ?, 'Instant payout fee')",
                     pid, -b.amountPaise(), p.get("id"), pid, -fee, p.get("id"));
+            db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'payout', ?, ?, ?)",
+                    pid, "Instant payout", "₹" + String.format("%.2f", b.amountPaise() / 100.0) + " transferred to your bank", "/payouts");
             return p;
         });
     }

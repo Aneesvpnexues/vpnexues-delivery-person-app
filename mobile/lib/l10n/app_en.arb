@@ -82,6 +82,7 @@
   "@docsExpiring": { "placeholders": { "count": { "type": "num" } } },
   "bankTitle": "Bank & UPI",
   "vehicleTitle": "Vehicle",
+  "bicycle": "Bicycle",
   "secAppSupport": "APP & SUPPORT",
   "helpSupport": "Help & support",
   "sosContacts": "SOS & emergency contacts",

@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, Check, CornerUpRight, Flashlight, Keyboard, Mess
 import { Box, Btn, C, Ic, LinkText, Modal, P, Pill, RoundBtn, Screen, T, card, pill, toast } from '../components/kit'
 import { MapArt } from '../components/ui'
 import { api, showError } from '../api/client'
-import { Loading, initials, inr, time, useApi, useSession } from '../api/session'
+import { Loading, initials, inr, time, useApi, useSession, notifyOrderChanged } from '../api/session'
 import { orderScreen, statusLabel } from '../api/orders'
 import type { OrderDetail, OrderStatus } from '../api/types'
 import mapDetails from '../assets/art/map-details.png'
@@ -59,7 +59,6 @@ export function OrderDetails() {
   return (
     <Screen>
       <MapArt src={mapDetails} h={232} alt="Route map" />
-      <RoundBtn icon={ArrowLeft} x={20} y={48} onClick={() => nav(P('1:944'))} />
       <Pill x={257} y={60} w={135} label={statusLabel[o.status]} style={{ justifyContent: 'center' }} />
       <Pill x={20} y={190} w={121} label={`${o.distance_km} km${o.eta_minutes ? ` · ${o.eta_minutes} min` : ''}`} bg="#fff" color="#3a4a40" dot="#555" style={{ justifyContent: 'center' }} />
       <Btn x={259} y={174} w={133} h={48} fs={12} icon={Navigation} label="NAVIGATE"
@@ -149,7 +148,14 @@ export function PickupQR() {
       toast(`Crate ${r.crate.position} of ${r.total} verified · ${r.crate.label}`)
       setManual(null)
       await reload()
-    } catch (e) { showError(e) } finally { setBusy(false) }
+      notifyOrderChanged()
+    } catch (e: any) {
+      if (e?.status === 409 && e?.error === 'DUPLICATE_SCAN') {
+        toast('This QR code has already been scanned. Please scan a different crate.')
+      } else {
+        showError(e)
+      }
+    } finally { setBusy(false) }
   }
   // No camera plugin yet: in trial mode the server shares each crate's QR, so a tap simulates the scan.
   const tapScan = () => {
@@ -161,8 +167,12 @@ export function PickupQR() {
   const confirm = async () => {
     if (!all) return toast(`Scan all ${o.crates.length} crates first`)
     setBusy(true)
-    try { await api(`/v1/orders/${o.id}/pickup`, { body: {} }); toast('Pickup confirmed. Trip started.'); nav(`${P('1:1359')}?id=${o.id}`, { replace: true }) }
-    catch (e) { showError(e) } finally { setBusy(false) }
+    try { 
+      await api(`/v1/orders/${o.id}/pickup`, { body: {} });
+      toast('Pickup confirmed. Trip started.');
+      notifyOrderChanged()
+      nav(`${P('1:1359')}?id=${o.id}`, { replace: true })
+    } catch (e) { showError(e) } finally { setBusy(false) }
   }
 
   return (
@@ -245,7 +255,6 @@ export function Delivering() {
   return (
     <Screen>
       <MapArt src={mapTrip} h={500} alt="Route map" />
-      <RoundBtn icon={ArrowLeft} x={20} y={54} onClick={() => nav(`${P('1:1223')}?id=${o.id}`)} />
       <Box onClick={() => openMaps(mapsUrl(o, 'drop'))} x={95} y={48} w={297} h={58} r={24} bg="#073d2a" shadow="0 10px 20px rgba(9,83,52,.2)" />
       <Ic icon={CornerUpRight} x={114} y={68} s={18} c="#fff" />
       <T x={141} y={58} w={240} s={15} wt={700} lh={21} c="#fff" style={{ pointerEvents: 'none' }}>Open turn-by-turn in Maps</T>

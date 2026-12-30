@@ -23,9 +23,18 @@ class DocumentStatus {
     'selfie',
   ];
 
+  /// Bicycles do not need a licence, RC or vehicle insurance.
+  static const List<String> bicycleRequiredTypes = ['aadhaar', 'pan', 'selfie'];
+
+  static List<String> requiredTypesForVehicle(String? vehicleType) =>
+      vehicleType == 'bicycle' ? bicycleRequiredTypes : requiredTypes;
+
   /// Builds a status view from documents this device submitted successfully.
   /// Used only when the server cannot list documents after a submission.
-  factory DocumentStatus.fromLocalCache(List<Map<String, dynamic>> cached) {
+  factory DocumentStatus.fromLocalCache(
+    List<Map<String, dynamic>> cached, {
+    String? vehicleType,
+  }) {
     final docs = cached
         .where(
           (d) =>
@@ -34,11 +43,12 @@ class DocumentStatus {
         .map((d) => Map<String, dynamic>.from(d))
         .toList();
     final present = docs.map((d) => (d['type'] as String).trim()).toSet();
-    final missing = requiredTypes.where((t) => !present.contains(t)).toList();
+    final required = requiredTypesForVehicle(vehicleType);
+    final missing = required.where((t) => !present.contains(t)).toList();
     final verified = docs
         .where((d) => '${d['status'] ?? ''}'.toLowerCase() == 'verified')
         .length;
-    return DocumentStatus._(docs, missing, verified, requiredTypes.length);
+    return DocumentStatus._(docs, missing, verified, required.length);
   }
 
   factory DocumentStatus.parse(dynamic value) {

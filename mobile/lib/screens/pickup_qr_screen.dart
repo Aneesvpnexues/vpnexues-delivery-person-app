@@ -44,6 +44,8 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
   MobileScannerController? _scannerController;
   late final AnimationController _scanLineController;
   DateTime _lastScanAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // Track scanned QR codes to prevent duplicates
+  final Set<String> _scannedCodes = {};
 
   @override
   void initState() {
@@ -123,6 +125,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       setState(() {
         _order = _makeDemoPickupOrder(widget.demoOrder!);
         _loading = false;
+        _scannedCodes.clear();
       });
       return;
     }
@@ -136,20 +139,48 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
         _order = order;
         _loading = false;
         _loadFailed = false;
+        _scannedCodes.clear();
       });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+      String message;
+      switch (e.code.toUpperCase()) {
+        case 'NOT_FOUND':
+        case 'ORDER_NOT_FOUND':
+          message = 'The requested order could not be found. It may have been completed or cancelled.';
+          break;
+        case 'UNAUTHENTICATED':
+        case 'INVALID_SESSION':
+        case 'TOKEN_EXPIRED':
+          message = 'Your session has expired. Please sign in again.';
+          break;
+        default:
+          message = e.message.isNotEmpty ? e.message : 'Could not load crates';
+      }
+      showToast(context, message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _loadFailed = true;
       });
-      showToast(context, e is ApiException ? e.message : 'Could not load crates');
+      showToast(context, 'Network error. Please check your connection and try again.');
     }
   }
 
   Future<void> _scan(String code) async {
     final trimmed = code.trim();
     if (trimmed.isEmpty || _busy) return;
+
+    // Prevent duplicate scan requests for the same QR code
+    if (_scannedCodes.contains(trimmed)) {
+      showToast(context, 'This QR code has already been scanned.');
+      return;
+    }
 
     if (widget.isDemo) {
       final crates = mapList(_order?['crates'])
@@ -191,12 +222,15 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       return;
     }
 
-    // For trial orders (crates expose trialQr), accept any detected/entered
-    // code by submitting the expected trial QR for the next crate.
-    final pendingCrates = mapList(_order?['crates']).where((c) => !asBool(c['scanned'])).toList();
-
+    // Mark this code as scanned temporarily to prevent duplicates during API call.
+    // It will be removed on non-recoverable errors so the user can retry.
+    _scannedCodes.add(trimmed);
     setState(() => _busy = true);
     try {
+      // For trial orders (crates expose trialQr), accept any detected/entered
+      // code by submitting the expected trial QR for the next crate.
+      final pendingCrates = mapList(_order?['crates']).where((c) => !asBool(c['scanned'])).toList();
+
       // For trial orders, a single QR scan/entry should complete the full pickup flow.
       final isTrialFlow = pendingCrates.isNotEmpty && asString(pendingCrates.first['trialQr']).isNotEmpty;
       var remaining = pendingCrates.length;
@@ -254,8 +288,25 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
         await Future<void>.delayed(const Duration(milliseconds: 350));
         if (mounted) await _confirm();
       }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      // Handle specific error codes for better user feedback
+      if (e.code == 'DUPLICATE_QR' || e.code == 'ALREADY_SCANNED') {
+        // Code stays in _scannedCodes - user must use a different QR code
+        showToast(context, 'This QR code has already been scanned. Please use a different code.');
+      } else if (e.code == 'QR_MISMATCH') {
+        // QR code does not belong to this order - remove from tracking so user can try again
+        _scannedCodes.remove(trimmed);
+        showToast(context, 'This QR code does not belong to this order. Please scan the correct code.');
+      } else {
+        // Other API errors - remove from tracking so user can retry
+        _scannedCodes.remove(trimmed);
+        showToast(context, e.message);
+      }
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not verify this crate');
+      // Network or timeout errors - remove from tracking so user can retry
+      _scannedCodes.remove(trimmed);
+      if (mounted) showToast(context, 'Network error. Please check your connection and try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -276,11 +327,21 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     }
     if (code == null) return;
 
+    // Prevent duplicate scans within 2 seconds
     final now = DateTime.now();
     if (now.difference(_lastScanAt) < const Duration(seconds: 2)) {
       return;
     }
     _lastScanAt = now;
+
+    // Prevent scanning the same QR code twice
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return;
+    if (_scannedCodes.contains(trimmed)) {
+      showToast(context, 'This QR code has already been scanned.');
+      return;
+    }
+
     _scan(code);
   }
 
@@ -355,6 +416,20 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
     // Auto-scan the next crate (no manual code entry).
     final qr = asString(next.first['qrCode'], asString(next.first['trialQr']));
     if (qr.isNotEmpty) {
+      // Check if this QR code has already been scanned
+      final trimmed = qr.trim();
+      if (_scannedCodes.contains(trimmed)) {
+        showToast(context, 'This QR code has already been scanned. Moving to next pending crate.');
+        // Find the next unscanned crate
+        final stillPending = crates.where((c) => !asBool(c['scanned'])).toList();
+        if (stillPending.isNotEmpty) {
+          final nextQr = asString(stillPending.first['qrCode'], asString(stillPending.first['trialQr']));
+          if (nextQr.isNotEmpty && !_scannedCodes.contains(nextQr.trim())) {
+            _scan(nextQr);
+          }
+        }
+        return;
+      }
       _scan(qr);
     } else {
       // Fallback: mark scanned by position via a direct refresh if no QR is available.
@@ -401,9 +476,11 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
       };
       widget.state.upsertOrder(pickedUp);
       showToast(context, 'Pickup confirmed. Trip started.');
-      await Navigator.of(context).pushReplacement(MaterialPageRoute(
-        builder: (_) => TripScreen(state: widget.state, orderId: widget.orderId),
-      ));
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => TripScreen(state: widget.state, orderId: widget.orderId),
+        ),
+      );
     } catch (e) {
       if (mounted) showToast(context, e is ApiException ? e.message : 'Could not confirm pickup');
     } finally {
@@ -477,7 +554,7 @@ class _PickupQrScreenState extends State<PickupQrScreen> with SingleTickerProvid
             h: 48,
             r: 24,
             bg: const Color(0x21FFFFFF),
-            onTap: () => Navigator.of(context).maybePop(),
+            onTap: () => Navigator.of(context).pop(),
             child: const Icon(LucideIcons.arrowLeft, size: 20, color: Colors.white),
           ),
           const DTxt('Scan pickup QR', x: 70, y: 57, w: 272, s: 20, wt: FontWeight.w700, lh: 28, c: Colors.white, align: TextAlign.center),

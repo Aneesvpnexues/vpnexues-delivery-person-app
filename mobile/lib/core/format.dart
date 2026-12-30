@@ -185,6 +185,8 @@ String docLabel(String type) {
   return labels[type] ?? type.replaceAll('_', ' ');
 }
 
+bool isBicycleVehicleType(String? type) => type == 'bicycle';
+
 String vehicleLabel(String type) {
   const labels = {
     'motorbike': 'Motorbike',

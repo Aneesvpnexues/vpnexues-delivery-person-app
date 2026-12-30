@@ -26,6 +26,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     ('Deductions', 'deductions'),
   ];
 
+  // Map each filter category to the transaction types that belong to it.
+  // This keeps the UI consistent with the _TxnRow type-icon mapping.
+  static const _typeToFilterCategory = {
+    'delivery_base': 'earnings',
+    'delivery_distance': 'earnings',
+    'tip': 'earnings',
+    'incentive': 'earnings',
+    'bonus': 'bonuses',
+    'payout': 'payouts',
+    'deduction': 'deductions',
+  };
+
   final _q = TextEditingController();
   String _cat = 'all';
   String _search = '';
@@ -47,6 +59,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   void dispose() {
     _q.dispose();
     super.dispose();
+  }
+
+  List<Map<String, dynamic>> _filteredItems() {
+    if (_cat == 'all') return _items;
+
+    return _items.where((item) {
+      final type = item['type'] as String?;
+      // If the backend already filtered the rows and omitted a type, keep the
+      // row instead of hiding valid transactions from the user.
+      if (type == null || type.isEmpty) return true;
+      return _typeToFilterCategory[type] == _cat;
+    }).toList();
   }
 
   Future<void> _load() async {
@@ -248,10 +272,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     ? const Center(child: CircularProgressIndicator())
                     : ListView.separated(
               padding: EdgeInsets.zero,
-              itemCount: _items.length + (_items.isEmpty ? 1 : 0),
+              itemCount: _filteredItems().length + (_filteredItems().isEmpty ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (_, i) {
-                if (_items.isEmpty) {
+                final items = _filteredItems();
+                if (items.isEmpty) {
                   return Padding(
                     padding: const EdgeInsets.only(top: 40),
                     child: Text(
@@ -265,7 +290,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     ),
                   );
                 }
-                return _TxnRow(txn: _items[i]);
+                return _TxnRow(txn: items[i]);
               },
             ),
           ),

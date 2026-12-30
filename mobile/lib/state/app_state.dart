@@ -38,7 +38,7 @@ class AppState extends ChangeNotifier {
   DocumentStatus? _cachedDocumentStatus() {
     final cached = api.getCachedDocuments(_documentCacheScope);
     if (cached.isEmpty) return null;
-    return DocumentStatus.fromLocalCache(cached);
+    return DocumentStatus.fromLocalCache(cached, vehicleType: vehicleType);
   }
 
   Future<DocumentStatus> loadDocumentStatus() {
@@ -145,6 +145,14 @@ class AppState extends ChangeNotifier {
   }
 
   int? get confirmedDeliveryRadiusKm => _confirmedDeliveryRadiusKm;
+
+  String get vehicleType {
+    final saved = asString(partner?['vehicleType']).trim().toLowerCase();
+    if (saved.isNotEmpty) return saved;
+    return asString(signupDraft['vehicleType']).trim().toLowerCase();
+  }
+
+  bool get isBicycleVehicle => vehicleType == 'bicycle';
 
   // Frontend-only document selections shared by signup and My Documents.
   final Map<String, Map<String, dynamic>> localDocuments = {};
@@ -366,8 +374,8 @@ class AppState extends ChangeNotifier {
   bool _creditInRange(Map<String, dynamic> credit, String range) {
     final parsed = DateTime.tryParse(asString(credit['deliveredAt']));
     if (parsed == null) return false;
-    final date = _istDate(parsed);
-    final today = _istDate(DateTime.now());
+    final date = getIstDate(parsed);
+    final today = getIstDate(DateTime.now());
     switch (range) {
       case 'today':
         return date == today;
@@ -434,6 +442,102 @@ class AppState extends ChangeNotifier {
     return cached == null ? null : Map<String, dynamic>.from(cached);
   }
 
+  /// Only on-device demo orders are backed by [demoOrders]. Server orders
+  /// (including server-created trial orders) must always be read from the API.
+  bool isLocalDemoOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']).trim();
+    return order['isDemo'] == true || id.startsWith('demo-');
+  }
+
+  int _orderRevision = 0;
+  String? _lastOrderChangeId;
+
+  /// Monotonic signal bumped whenever an order changes so mounted screens can
+  /// refresh from the authoritative backend (or local demo store).
+  int get orderRevision => _orderRevision;
+
+  /// The order that caused [orderRevision] to change, when known.
+  String? get lastOrderChangeId => _lastOrderChangeId;
+
+  /// Bit of authoritative server scan progress seen in detail/scan responses.
+  /// List endpoints without progress fields can still show accurate counters.
+  final Map<String, int> _serverScannedCounts = {};
+  final Map<String, Map<String, dynamic>> _serverOrderSnapshots = {};
+
+  void markOrderChanged({String? orderId}) {
+    _lastOrderChangeId = orderId == null || orderId.trim().isEmpty
+        ? null
+        : orderId.trim();
+    _orderRevision++;
+    _notify();
+  }
+
+  void rememberServerOrder(Map<String, dynamic> order) {
+    if (isLocalDemoOrder(order)) return;
+    final id = asString(order['id']).trim();
+    if (id.isEmpty) return;
+    final copy = Map<String, dynamic>.from(order);
+    _serverOrderSnapshots[id] = copy;
+    if (_serverOrderSnapshots.length > 20) {
+      _serverOrderSnapshots.remove(_serverOrderSnapshots.keys.first);
+    }
+    final crates = mapList(copy['crates']);
+    if (crates.isNotEmpty && crates.any((c) => c.containsKey('scanned'))) {
+      recordServerScannedCount(
+        id,
+        crates.where((c) => asBool(c['scanned'])).length,
+      );
+    }
+  }
+
+  Map<String, dynamic>? serverOrderSnapshot(String id) {
+    final snapshot = _serverOrderSnapshots[id.trim()];
+    return snapshot == null ? null : Map<String, dynamic>.from(snapshot);
+  }
+
+  void recordServerScannedCount(String orderId, int scanned) {
+    final id = orderId.trim();
+    if (id.isEmpty) return;
+    final current = _serverScannedCounts[id] ?? 0;
+    if (scanned > current) _serverScannedCounts[id] = scanned;
+  }
+
+  /// Scanned crate count from authoritative data: per-crate detail rows, list
+  /// progress fields, a previously seen server response, or (once picked up)
+  /// the fact that pickup required every crate to be scanned.
+  int? scannedCrateCountFor(Map<String, dynamic> order) {
+    final crates = mapList(order['crates']);
+    if (crates.isNotEmpty && crates.any((c) => c.containsKey('scanned'))) {
+      return crates.where((c) => asBool(c['scanned'])).length;
+    }
+    final direct = order['scannedCrateCount'] ??
+        order['scannedCrates'] ??
+        order['scannedCount'];
+    final id = asString(order['id']).trim();
+    final remembered = id.isEmpty ? null : _serverScannedCounts[id];
+    if (direct != null) {
+      final parsed = asInt(direct);
+      if (remembered == null) return parsed;
+      return parsed > remembered ? parsed : remembered;
+    }
+    if (remembered != null) return remembered;
+    final status = asString(order['status']).toLowerCase();
+    if (status == 'picked_up' ||
+        status == 'arrived' ||
+        status == 'delivered') {
+      final total = asInt(order['crateCount']);
+      if (total > 0) return total;
+      final snapshot = id.isEmpty ? null : _serverOrderSnapshots[id];
+      if (snapshot != null) {
+        final snapCrates = mapList(snapshot['crates']);
+        if (snapCrates.isNotEmpty) {
+          return snapCrates.where((c) => asBool(c['scanned'])).length;
+        }
+      }
+    }
+    return null;
+  }
+
   void upsertDemoOrder(Map<String, dynamic> order) {
     final id = asString(order['id']);
     final copy = Map<String, dynamic>.from(order);
@@ -447,7 +551,7 @@ class AppState extends ChangeNotifier {
       demoOrders.insert(0, copy);
     }
     _applyDemoOrdersToEarnings();
-    _notify();
+    markOrderChanged(orderId: id);
   }
 
   /// Creates a trial order entirely on the device. The deployed backend's
@@ -541,21 +645,22 @@ class AppState extends ChangeNotifier {
   }
 
   /// Current IST wall-clock date, matching the backend's day boundaries.
-  static DateTime _istDate(DateTime at) {
+  DateTime getIstDate(DateTime at) {
     final ist = at.toUtc().add(const Duration(hours: 5, minutes: 30));
     return DateTime(ist.year, ist.month, ist.day);
   }
 
   List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
-    final today = _istDate(DateTime.now());
-    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final now = DateTime.now();
+    final today = getIstDate(now);
+    final yesterday = getIstDate(DateTime(now.year, now.month, now.day - 1));
     final weekStart =
         DateTime(today.year, today.month, today.day - (today.weekday - 1));
     return demoOrders.where((order) {
       if (asString(order['status']).toLowerCase() != 'delivered') return false;
       final deliveredAt = _demoDeliveredAt(order);
       if (deliveredAt == null) return false;
-      final date = _istDate(deliveredAt);
+      final date = getIstDate(deliveredAt);
       switch (range) {
         case 'today':
           return date == today;
@@ -976,6 +1081,9 @@ class AppState extends ChangeNotifier {
     payoutDraftBackup = true;
     orderCache.clear();
     demoOrders.clear();
+    _serverOrderSnapshots.clear();
+    _serverScannedCounts.clear();
+    _lastOrderChangeId = null;
     _pendingDeliveryCredits.clear();
     earningsByRange.clear();
     _earningsBase.clear();

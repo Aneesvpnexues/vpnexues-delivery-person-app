@@ -221,6 +221,10 @@ export default async function moneyRoutes(app: FastifyInstance) {
         `INSERT INTO wallet_ledger (partner_id, type, amount_paise, payout_id, description) VALUES
            ($1, 'payout', $2, $3, 'Instant payout'), ($1, 'payout_fee', $4, $3, 'Instant payout fee')`,
         [pid, -b.amountPaise, p.id, -fee], db)
+      await query(
+        `INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES ($1, 'payout', $2, $3, $4)`,
+        [pid, `Instant payout requested`, `₹${(b.amountPaise / 100).toFixed(2)} transfer initiated`, null], db
+      )
       return p
     })
     // TODO: enqueue to SQS → payout worker calls the bank/UPI provider and sets status/utr.

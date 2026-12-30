@@ -20,6 +20,8 @@ const docSub = (d?: PartnerDocument) =>
   !d ? 'Tap to upload' : d.rejection_reason ? d.rejection_reason
     : d.valid_until ? `${d.status === 'expired' ? 'Expired' : 'Valid till'} ${date(d.valid_until, { month: 'short', year: 'numeric' })}`
       : d.number_masked ? d.number_masked : `Submitted ${date(d.submitted_at)}`
+const isBicycle = (t?: string | null) => t === 'bicycle'
+const VEHICLE_DOC_TYPES = new Set<DocType>(['driving_licence', 'vehicle_rc', 'vehicle_insurance', 'pucc'])
 
 /** Upload a document of `type`; Aadhaar and PAN go through the Government ID screen (number + consent). */
 export function useDocUpload(reload: () => Promise<void>) {
@@ -45,14 +47,17 @@ const ONBOARD: { type: DocType; icon: LucideIcon; title: string; sub: string; ta
 ]
 
 export function DocsOnboarding() {
+  const { me } = useSession()
   const docs = useApi<DocumentsResponse>('/v1/documents')
   const { upload, busy } = useDocUpload(docs.reload)
   const byType = (t: DocType) => docs.data?.documents.find((d) => d.type === t)
   const nav = useNavigate()
-  const done = ONBOARD.filter((d) => ['in_review', 'verified'].includes(byType(d.type)?.status ?? '')).length
+  const items = isBicycle(me?.vehicle_type) ? ONBOARD.filter((d) => !VEHICLE_DOC_TYPES.has(d.type)) : ONBOARD
+  const done = items.filter((d) => ['in_review', 'verified'].includes(byType(d.type)?.status ?? '')).length
+  const bannerY = 254 + items.length * 92 + 3
   const next = () => {
     if (docs.loading) return toast('Checking your documents…')
-    const left = ONBOARD.filter((d) => !['in_review', 'verified'].includes(byType(d.type)?.status ?? ''))
+    const left = items.filter((d) => !['in_review', 'verified'].includes(byType(d.type)?.status ?? ''))
     if (left.length) return toast(`Upload ${left.map((d) => d.title).join(', ')} to continue`)
     nav(P('1:708'))
   }
@@ -63,12 +68,12 @@ export function DocsOnboarding() {
       <Box x={20} y={122} w={372} h={117} r={23} bg="linear-gradient(103deg,#073e29 0%,#1b7849 100%)" shadow="0 15px 25px rgba(9,83,52,.2)" />
       <T x={38} y={149} s={11} wt={700} lh={15.4} c="#b6dc45" ls={0.8}>KYC PROGRESS</T>
       <T x={300} y={141} w={52} s={23} wt={700} lh={32.2} c="#fff" align="right">{done}</T>
-      <T x={357} y={150} s={14} wt={700} lh={19.6} c="#a1c5ae">/ {ONBOARD.length}</T>
-      <T x={38} y={178} s={18} wt={700} lh={25.2} c="#fff">{done >= ONBOARD.length ? 'All documents submitted' : 'Upload these to start delivering'}</T>
+      <T x={357} y={150} s={14} wt={700} lh={19.6} c="#a1c5ae">/ {items.length}</T>
+      <T x={38} y={178} s={18} wt={700} lh={25.2} c="#fff">{done >= items.length ? 'All documents submitted' : 'Upload these to start delivering'}</T>
       <Box x={38} y={213} w={336} h={8} r={4} bg="#4a9371" />
-      <Box x={38} y={213} w={(336 * done) / ONBOARD.length} h={8} r={4} bg="linear-gradient(90deg,#247947,#9cc42c)" style={{ transition: 'width .3s' }} />
+      <Box x={38} y={213} w={(336 * done) / items.length} h={8} r={4} bg="linear-gradient(90deg,#247947,#9cc42c)" style={{ transition: 'width .3s' }} />
 
-      {ONBOARD.map((d, i) => {
+      {items.map((d, i) => {
         const y = 254 + i * 92
         const doc = byType(d.type)
         const ok = doc && ['in_review', 'verified'].includes(doc.status)
@@ -89,11 +94,11 @@ export function DocsOnboarding() {
         )
       })}
 
-      <Box x={20} y={717} w={372} h={56} r={16} bg="#e5f3f8" border="1px solid #c4e7f1" />
-      <Ic icon={Clock} x={37} y={729} s={16} c="#145b73" />
-      <T x={61} y={726} w={320} s={13.5} wt={500} lh={20.25} c="#145b73">Verification usually takes <b>2–24 hours</b>. We’ll notify you as each document is approved.</T>
-      <Btn y={792} label="CONTINUE TO BANK DETAILS" onClick={next} />
-      <LinkText y={862} label="I’ll finish this later" to={P('1:814')} />
+      <Box x={20} y={bannerY} w={372} h={56} r={16} bg="#e5f3f8" border="1px solid #c4e7f1" />
+      <Ic icon={Clock} x={37} y={bannerY + 12} s={16} c="#145b73" />
+      <T x={61} y={bannerY + 9} w={320} s={13.5} wt={500} lh={20.25} c="#145b73">Verification usually takes <b>2–24 hours</b>. We’ll notify you as each document is approved.</T>
+      <Btn y={bannerY + 75} label="CONTINUE TO BANK DETAILS" onClick={next} />
+      <LinkText y={bannerY + 145} label="I’ll finish this later" to={P('1:814')} />
     </Screen>
   )
 }
@@ -107,11 +112,14 @@ const GRID: { type: DocType; tone: keyof typeof thumbs }[] = [
 
 export function MyDocuments() {
   const nav = useNavigate()
+  const { me } = useSession()
   const docs = useApi<DocumentsResponse>('/v1/documents')
   const { upload, busy } = useDocUpload(docs.reload)
+  const bike = isBicycle(me?.vehicle_type)
   const byType = (t: DocType) => docs.data?.documents.find((d) => d.type === t)
-  const attention = docs.data?.documents.find((d) => d.expiring_soon || d.status === 'rejected' || d.status === 'expired')
-  const missing = docs.data?.missing.filter((t) => t !== 'selfie') ?? []
+  const attention = docs.data?.documents.find((d) => (!bike || !VEHICLE_DOC_TYPES.has(d.type)) && (d.expiring_soon || d.status === 'rejected' || d.status === 'expired'))
+  const missing = docs.data?.missing.filter((t) => t !== 'selfie' && (!bike || !VEHICLE_DOC_TYPES.has(t))) ?? []
+  const grid = bike ? GRID.filter((g) => !VEHICLE_DOC_TYPES.has(g.type)) : GRID
   return (
     <Screen>
       <Header title="My documents" to={P('1:2301')} />
@@ -123,7 +131,7 @@ export function MyDocuments() {
           <T x={64} y={117} w={215} s={13.5} lh={19.5} c="#795109">
             {attention
               ? `${DOC_LABEL[attention.type]} ${attention.status === 'rejected' ? 'was not approved' : attention.status === 'expired' ? 'has expired' : 'expires soon'}. Update it to keep receiving orders.`
-              : `${missing.length} document${missing.length === 1 ? '' : 's'} still to upload: ${missing.map((t) => DOC_LABEL[t]).join(', ')}.`}
+              : `Documents still to upload.`}
           </T>
           <Btn x={287} y={126} w={90} h={40} fs={13} kind="yellow" label={attention ? 'UPDATE' : 'UPLOAD'} onClick={() => void upload((attention?.type ?? missing[0]) as DocType)} />
         </>
@@ -135,7 +143,7 @@ export function MyDocuments() {
         </>
       )}
 
-      {GRID.map((g, i) => {
+      {grid.map((g, i) => {
         const d = byType(g.type)
         const x = 20 + (i % 2) * 192
         const y = 204 + Math.floor(i / 2) * 201
@@ -171,27 +179,46 @@ const label = (list: readonly (readonly [string, string])[], v?: string | null) 
 const chip = (on: boolean): React.CSSProperties => ({ height: 36, padding: '0 12px', borderRadius: 18, background: on ? C.green : '#fff', border: on ? 0 : `1px solid ${C.line}`, color: on ? '#fff' : C.ink, font: '700 12px/17px Inter', whiteSpace: 'nowrap' })
 
 export function Vehicle() {
-  const { me } = useSession()
+  const { me, refreshMe } = useSession()
   const v = useApi<VehicleT | null>('/v1/vehicle')
   const docs = useApi<DocumentsResponse>('/v1/documents')
   const { upload, busy } = useDocUpload(docs.reload)
   const [edit, setEdit] = useState<{ type: string; reg: string; model: string; year: string; colour: string; fuel: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const byType = (t: DocType) => docs.data?.documents.find((d) => d.type === t)
-  const open = () => setEdit({ type: v.data?.type ?? me?.vehicle_type ?? 'motorbike', reg: v.data?.registration_number ?? '', model: v.data?.make_model ?? '', year: v.data?.year ? String(v.data.year) : '', colour: v.data?.colour ?? '', fuel: v.data?.fuel ?? 'petrol' })
+  const bicycle = isBicycle(v.data?.type ?? me?.vehicle_type)
+  const open = () => {
+    const type = v.data?.type ?? me?.vehicle_type ?? 'motorbike'
+    const reg = v.data?.registration_number ?? ''
+    const model = v.data?.make_model ?? ''
+    const year = v.data?.year ? String(v.data.year) : ''
+    const colour = v.data?.colour ?? ''
+    const fuel = v.data?.fuel ?? (isBicycle(type) ? 'none' : 'petrol')
+    setEdit({ type, reg, model, year, colour, fuel })
+  }
   const save = async () => {
     if (!edit) return
-    const bad = vehicleRegError(edit.reg) || yearError(edit.year) || (edit.model.trim() && edit.model.trim().length < 2 ? 'Enter a valid make & model' : '')
-    if (bad) return toast(bad)
+    const bike = isBicycle(edit.type)
+    const regOk = bike || !vehicleRegError(edit.reg)
+    const yearOk = bike || !yearError(edit.year)
+    const modelOk = bike || edit.model.trim().length >= 2 ? '' : 'Enter a valid make & model'
+    if (!regOk || !yearOk || modelOk) {
+      return toast(!regOk ? 'Enter a valid registration number' : !yearOk ? 'Enter a valid year' : modelOk)
+    }
     setSaving(true)
     try {
-      await api('/v1/vehicle', { method: 'PUT', body: { type: edit.type, registrationNumber: edit.reg.toUpperCase().replace(/\s+/g, ' ').trim(), makeModel: edit.model || undefined, year: edit.year ? Number(edit.year) : undefined, colour: edit.colour || undefined, fuel: edit.fuel } })
+      const body = bike
+        ? { type: edit.type, registrationNumber: '', colour: edit.colour || undefined, fuel: 'none' }
+        : { type: edit.type, registrationNumber: edit.reg.toUpperCase().replace(/\s+/g, ' ').trim(), makeModel: edit.model || undefined, year: edit.year ? Number(edit.year) : undefined, colour: edit.colour || undefined, fuel: edit.fuel }
+      await api('/v1/vehicle', { method: 'PUT', body })
       toast('Vehicle saved')
       setEdit(null)
-      await v.reload()
+      await Promise.all([v.reload(), refreshMe()])
     } catch (e) { showError(e) } finally { setSaving(false) }
   }
-  const specs = [['MAKE & MODEL', v.data?.make_model || '–'], ['YEAR', v.data?.year ? String(v.data.year) : '–'], ['COLOUR', v.data?.colour || '–'], ['FUEL', label(FUELS, v.data?.fuel)], ['OWNER', me?.full_name ?? '–'], ['TYPE', label(VTYPES, v.data?.type)]]
+  const specs = bicycle
+    ? [['COLOUR', v.data?.colour || '–'], ['OWNER', me?.full_name ?? '–'], ['TYPE', label(VTYPES, v.data?.type ?? me?.vehicle_type ?? 'bicycle')]]
+    : [['MAKE & MODEL', v.data?.make_model || '–'], ['YEAR', v.data?.year ? String(v.data.year) : '–'], ['COLOUR', v.data?.colour || '–'], ['FUEL', label(FUELS, v.data?.fuel)], ['OWNER', me?.full_name ?? '–'], ['TYPE', label(VTYPES, v.data?.type ?? me?.vehicle_type)]]
   const vdocs: { type: DocType; icon: LucideIcon; bg?: string }[] = [{ type: 'vehicle_rc', icon: File }, { type: 'vehicle_insurance', icon: Umbrella, bg: '#fff3bf' }, { type: 'pucc', icon: Leaf }]
   const ins = byType('vehicle_insurance')
   return (
@@ -201,15 +228,17 @@ export function Vehicle() {
       <Box x={20} y={102} w={372} h={253} r={28} bg="#eef5db" border="1px solid #ddebc3" />
       <img src={rider} alt="" style={{ position: 'absolute', left: 100, top: 118, width: 215, height: 135 }} />
       <Box onClick={open} x={104} y={260} w={205} h={42} r={6} bg="#fff" border="2px solid #222" style={{ overflow: 'hidden' }}>
-        <div style={{ position: 'absolute', left: 0, top: 0, width: 21, height: '100%', background: '#2450a8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <span style={{ transform: 'rotate(-90deg)', font: '700 7px/7px Inter', color: '#fff' }}>IND</span>
-        </div>
-        <span style={{ position: 'absolute', left: 21, right: 0, top: 0, font: `700 ${v.data ? 20 : 13}px/38px Inter`, color: v.data ? '#111' : C.muted, letterSpacing: v.data ? 1.5 : 0, textAlign: 'center' }}>
-          {v.data?.registration_number ?? (v.loading ? '…' : 'Tap to add')}
+        {!bicycle && (
+          <div style={{ position: 'absolute', left: 0, top: 0, width: 21, height: '100%', background: '#2450a8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ transform: 'rotate(-90deg)', font: '700 7px/7px Inter', color: '#fff' }}>IND</span>
+          </div>
+        )}
+        <span style={{ position: 'absolute', left: bicycle ? 0 : 21, right: 0, top: 0, font: `700 ${v.data ? (bicycle ? 17 : 20) : 13}px/38px Inter`, color: v.data ? '#111' : C.muted, letterSpacing: v.data && !bicycle ? 1.5 : 0, textAlign: 'center' }}>
+          {v.data ? (bicycle ? 'Bicycle' : v.data.registration_number) : (v.loading ? '…' : 'Tap to add')}
         </span>
       </Box>
       <T x={20} y={317} w={372} s={13} wt={500} lh={18.2} c="#224a36" align="center">
-        {v.data ? `${label(VTYPES, v.data.type)} · ${label(FUELS, v.data.fuel)} · ${me?.status === 'active' ? 'Active for deliveries' : 'Pending approval'}` : 'Add your vehicle to start delivering'}
+        {v.data ? `${label(VTYPES, v.data.type)}${bicycle ? '' : ` · ${label(FUELS, v.data.fuel)}`} · ${me?.status === 'active' ? 'Active for deliveries' : 'Pending approval'}` : 'Add your vehicle to start delivering'}
       </T>
 
       <div style={{ position: 'absolute', left: 20, top: 370, width: 372, height: 180, ...card }} />
@@ -220,42 +249,61 @@ export function Vehicle() {
         </div>
       ))}
 
-      <div style={{ position: 'absolute', left: 20, top: 565, width: 372, height: 222, padding: '0 16px', ...card }}>
-        {vdocs.map((d, i) => {
-          const doc = byType(d.type)
-          const p = docPill(doc)
-          return (
-            <div key={d.type} role="button" onClick={() => !busy && void upload(d.type)} style={{ display: 'flex', alignItems: 'center', gap: 15, height: 73, borderTop: i ? `1px solid ${C.tint5}` : 0, cursor: 'pointer' }}>
-              <Tile s={44} bg={d.bg} icon={d.icon} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ font: '700 15px/21px Inter', color: C.ink }}>{DOC_LABEL[d.type]}</p>
-                <p style={{ font: '400 12px/16.8px Inter', color: C.muted, marginTop: 3 }}>{busy === d.type ? 'Uploading…' : docSub(doc)}</p>
-              </div>
-              <Pill label={p.label} bg={p.bg} color={p.color} />
-            </div>
-          )
-        })}
-      </div>
-      <Btn y={782} label={busy === 'vehicle_insurance' ? 'UPLOADING…' : ins ? 'RENEW INSURANCE' : 'UPLOAD INSURANCE'} onClick={() => !busy && void upload('vehicle_insurance')} />
+      {bicycle ? (
+        <>
+          <div style={{ position: 'absolute', left: 20, top: 565, width: 372, height: 104, padding: '18px 20px', textAlign: 'center', background: '#eef5db', border: '1px solid #ddebc3', borderRadius: 24 }}>
+            <p style={{ font: '600 14px/20px Inter', color: C.accent }}>No vehicle documents needed for a bicycle.</p>
+            <p style={{ font: '400 12px/17px Inter', color: C.muted, marginTop: 4 }}>Insurance, RC and pollution certificates are only for motor vehicles.</p>
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ position: 'absolute', left: 20, top: 565, width: 372, height: 222, padding: '0 16px', ...card }}>
+            {vdocs.map((d, i) => {
+              const doc = byType(d.type)
+              const p = docPill(doc)
+              return (
+                <div key={d.type} role="button" onClick={() => !busy && void upload(d.type)} style={{ display: 'flex', alignItems: 'center', gap: 15, height: 73, borderTop: i ? `1px solid ${C.tint5}` : 0, cursor: 'pointer' }}>
+                  <Tile s={44} bg={d.bg} icon={d.icon} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ font: '700 15px/21px Inter', color: C.ink }}>{DOC_LABEL[d.type]}</p>
+                    <p style={{ font: '400 12px/16.8px Inter', color: C.muted, marginTop: 3 }}>{busy === d.type ? 'Uploading…' : docSub(doc)}</p>
+                  </div>
+                  <Pill label={p.label} bg={p.bg} color={p.color} />
+                </div>
+              )
+            })}
+          </div>
+          <Btn y={782} label={busy === 'vehicle_insurance' ? 'UPLOADING…' : ins ? 'RENEW INSURANCE' : 'UPLOAD INSURANCE'} onClick={() => !busy && void upload('vehicle_insurance')} />
+        </>
+      )}
       <LinkText y={861} s={14} label={v.data ? 'Edit vehicle details' : 'Add vehicle details'} onClick={open} />
 
       {edit && (
         <Modal onClose={() => setEdit(null)}>
           <p style={{ font: '700 18px/25px Inter', color: C.ink, marginBottom: 12 }}>Vehicle details</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-            {VTYPES.map(([l, k]) => <button key={k} type="button" style={chip(edit.type === k)} onClick={() => setEdit({ ...edit, type: k })}>{l}</button>)}
+            {VTYPES.map(([l, k]) => <button key={k} type="button" style={chip(edit.type === k)} onClick={() => setEdit({ ...edit, type: k, fuel: isBicycle(k) ? 'none' : edit.fuel === 'none' ? 'petrol' : edit.fuel })}>{l}</button>)}
           </div>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <Field w={324} label="Registration number" value={edit.reg} onChange={(x) => setEdit({ ...edit, reg: x.toUpperCase() })} placeholder="TN 02 AB 4821" h={48} />
-            <Field w={324} label="Make & model" value={edit.model} onChange={(x) => setEdit({ ...edit, model: x })} placeholder="e.g. TVS Raider 125" h={48} />
-            <div style={{ display: 'flex', gap: 10 }}>
-              <div><Field w={157} label="Year" value={edit.year} onChange={(x) => setEdit({ ...edit, year: x.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="2022" h={48} /></div>
-              <div><Field w={157} label="Colour" value={edit.colour} onChange={(x) => setEdit({ ...edit, colour: x })} placeholder="Green" h={48} /></div>
+          {isBicycle(edit.type) ? (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <Field w={324} label="Colour" value={edit.colour} onChange={(x) => setEdit({ ...edit, colour: x })} placeholder="Green" h={48} />
             </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '12px 0 16px' }}>
-            {FUELS.map(([l, k]) => <button key={k} type="button" style={chip(edit.fuel === k)} onClick={() => setEdit({ ...edit, fuel: k })}>{l}</button>)}
-          </div>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <Field w={324} label="Registration number" value={edit.reg} onChange={(x) => setEdit({ ...edit, reg: x.toUpperCase() })} placeholder="TN 02 AB 4821" h={48} />
+              <Field w={324} label="Make & model" value={edit.model} onChange={(x) => setEdit({ ...edit, model: x })} placeholder="e.g. TVS Raider 125" h={48} />
+              <div style={{ display: 'flex', gap: 10 }}>
+                <div><Field w={157} label="Year" value={edit.year} onChange={(x) => setEdit({ ...edit, year: x.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="2022" h={48} /></div>
+                <div><Field w={157} label="Colour" value={edit.colour} onChange={(x) => setEdit({ ...edit, colour: x })} placeholder="Green" h={48} /></div>
+              </div>
+            </div>
+          )}
+          {isBicycle(edit.type) ? null : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '12px 0 16px' }}>
+              {FUELS.map(([l, k]) => <button key={k} type="button" style={chip(edit.fuel === k)} onClick={() => setEdit({ ...edit, fuel: k })}>{l}</button>)}
+            </div>
+          )}
           <Btn w="100%" h={48} label={saving ? 'SAVING…' : 'SAVE VEHICLE'} onClick={() => !saving && void save()} />
         </Modal>
       )}

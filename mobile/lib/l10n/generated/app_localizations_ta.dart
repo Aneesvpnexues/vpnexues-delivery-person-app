@@ -219,6 +219,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get vehicleTitle => 'வாகனம்';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'செயலி & ஆதரவு';
 
   @override

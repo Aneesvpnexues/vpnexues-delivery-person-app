@@ -959,9 +959,14 @@ class _PayoutForm extends StatefulWidget {
 }
 
 class _PayoutFormState extends State<_PayoutForm> {
-  late final TextEditingController _amount = TextEditingController(text: rupeesInput(widget.balance));
+  static const _feeRupees = 10;
+
+  late final TextEditingController _amount = TextEditingController(text: _eligibleRupees.toString());
   bool _busy = false;
   String? _error;
+
+  int get _balanceRupees => widget.balance ~/ 100;
+  int get _eligibleRupees => (_balanceRupees - _feeRupees).clamp(0, _balanceRupees);
 
   @override
   void dispose() {
@@ -973,6 +978,10 @@ class _PayoutFormState extends State<_PayoutForm> {
     final rupees = int.tryParse(_amount.text.trim());
     if (rupees == null || rupees < 100) {
       setState(() => _error = 'Minimum withdrawal is ₹100');
+      return;
+    }
+    if (rupees > _eligibleRupees) {
+      setState(() => _error = 'Amount plus the ₹10 fee cannot exceed your available balance.');
       return;
     }
     setState(() {

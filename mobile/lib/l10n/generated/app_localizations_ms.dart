@@ -220,6 +220,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get vehicleTitle => 'Kenderaan';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'Aplikasi dan sokongan';
 
   @override

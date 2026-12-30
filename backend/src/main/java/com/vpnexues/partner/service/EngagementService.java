@@ -38,6 +38,9 @@ public class EngagementService {
     public Map<String, Object> notifications(int limit) {
         if (limit < 1 || limit > 100) limit = 50;
         String pid = current.partnerId();
+        if (pid == null || pid.isEmpty()) {
+            return Json.map("items", List.of(), "unreadCount", 0);
+        }
         List<Map<String, Object>> items = db.query(
                 "SELECT id, category, title, body, action_url, read_at, created_at FROM notifications " +
                         "WHERE partner_id = ? ORDER BY created_at DESC LIMIT ?", pid, limit);

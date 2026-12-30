@@ -31,6 +31,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   bool _searchOpen = false;
   bool _loadingInFlight = false;
   bool _hasLoadedOnce = false;
+  final _cache = <String, List<Map<String, dynamic>>>{};
   final _search = TextEditingController();
   late final AnimationController _enterCtrl;
 
@@ -130,11 +131,11 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
 
   /// Returns true if [status] belongs in the Upcoming tab.
   bool _isUpcomingStatus(String status) {
+    // 'picked_up' is excluded: picked-up orders belong in the Active tab only.
     return const {
       'assigned',
       'accepted',
       'at_pickup',
-      'picked_up',
       'arrived',
     }.contains(status.toLowerCase());
   }
@@ -232,6 +233,23 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     _loadingInFlight = true;
     final requestedTab = _tab;
     final requestedRange = _range;
+    final cacheKey = '$requestedTab|$requestedRange';
+    // Show cached data immediately to avoid a loading flash, then always
+    // refresh from the backend for authoritative data.
+    final cachedList = _cache[cacheKey];
+    if (cachedList != null) {
+      final cachedItems = _applyTabFilter(cachedList, requestedTab, requestedRange);
+      if (!mounted) {
+        _loadingInFlight = false;
+        return;
+      }
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(cachedItems);
+        _loading = false;
+      });
+    }
     final showFullLoading = !_hasLoadedOnce && _items.isEmpty;
     if (mounted && showFullLoading) setState(() => _loading = true);
     try {
@@ -261,7 +279,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       if (!mounted) return;
       // Ignore stale responses after tab/range changes.
       if (requestedTab != _tab || requestedRange != _range) return;
+      // Apply tab-based status filtering and update cache.
       final filteredList = _applyTabFilter(list, requestedTab, requestedRange);
+      _cache[cacheKey] = list;
       setState(() {
         _items
           ..clear()
@@ -379,7 +399,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       builder: (_) => OrderDetailScreen(
         state: widget.state,
         orderId: asString(o['id']),
-        demoOrder: asString(o['id']).startsWith('DEMO-') ? o : null,
+        demoOrder: widget.state.isLocalDemoOrder(o) ? o : null,
       ),
     ));
     await _load();
@@ -762,6 +782,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         padding: const EdgeInsets.only(right: 8),
                         child: BouncyTap(
                           onTap: () {
+                            if (_range == r.$2) return;
                             setState(() => _range = r.$2);
                             _load();
                           },

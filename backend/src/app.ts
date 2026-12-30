@@ -7,6 +7,7 @@ import { config, isProd } from './config.js'
 import { dbHealthy } from './db.js'
 import { registerErrorHandler } from './lib/errors.js'
 import { authPlugin } from './lib/auth.js'
+import { lookupIfsc } from './lib/ifsc.js'
 import authRoutes from './modules/auth.js'
 import partnerRoutes, { geoRoutes } from './modules/partner.js'
 import documentRoutes from './modules/documents.js'
@@ -60,6 +61,9 @@ export async function buildApp() {
   // ---- API v1 ----
   await app.register(async (v1) => {
     await v1.register(geoRoutes)
+    // Public, read-only lookup used while entering bank details.
+    v1.get('/ifsc-lookup', async (req) => lookupIfsc((req.query as { ifsc?: unknown } | undefined)?.ifsc))
+    v1.post('/ifsc-lookup', async (req) => lookupIfsc((req.body as { ifsc?: unknown } | undefined)?.ifsc))
     await v1.register(authRoutes, { prefix: '/auth' })
     await v1.register(partnerRoutes, { prefix: '/me' })
     await v1.register(documentRoutes)

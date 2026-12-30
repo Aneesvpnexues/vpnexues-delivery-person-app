@@ -211,6 +211,16 @@ export const notifyEarningsChanged = () => {
   earningsListeners.forEach((fn) => fn())
 }
 
+/** Notify mounted screens when order crate counts change. */
+const orderChangeListeners = new Set<() => void>()
+export const onOrderChanged = (fn: () => void) => {
+  orderChangeListeners.add(fn)
+  return () => { orderChangeListeners.delete(fn) }
+}
+export const notifyOrderChanged = () => {
+  orderChangeListeners.forEach((fn) => fn())
+}
+
 type PendingCredit = {
   id: string
   deliveredAt: string
@@ -327,6 +337,35 @@ export function earningsSummary(raw: unknown, range?: string): EarningsSummary |
     out.availableBalancePaise += balance
     out.byHour.sort((a, b) => a.hour - b.hour)
   }
+
+  // Ensure breakdown values are populated when the API does not provide
+  // individual base/distance/extras components. Use pending delivery credits
+  // as the source of truth for the earnings breakdown.
+  if (range && out.net_paise > 0 && (out.base_paise === 0 || out.distance_paise === 0 || out.extras_paise === 0)) {
+    const apiHasBase = d?.basePaise !== undefined || d?.base_paise !== undefined
+    const apiHasDist = d?.distancePaise !== undefined || d?.distance_paise !== undefined
+    const apiHasExtras = d?.extrasPaise !== undefined || d?.extras_paise !== undefined
+
+    if (!apiHasBase || !apiHasDist || !apiHasExtras) {
+      // API did not provide breakdown components; use pending credits
+      let baseP = 0, distP = 0, extrasP = 0, cnt = 0
+      for (const c of pendingDeliveryCredits.values()) {
+        if (creditInRange(c, range)) {
+          baseP += c.basePaise
+          distP += c.distancePaise
+          extrasP += c.tipPaise
+          cnt += 1
+        }
+      }
+      if (cnt > 0) {
+        out.base_paise = out.base_paise === 0 ? baseP : out.base_paise + baseP
+        out.distance_paise = out.distance_paise === 0 ? distP : out.distance_paise + distP
+        out.extras_paise = out.extras_paise === 0 ? extrasP : out.extras_paise + extrasP
+        out.deliveries = out.deliveries + cnt
+      }
+    }
+  }
+
   return out
 }
 

@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AtSign, Check, ChevronRight, Landmark, Lock, Plus, Star, Trash2, TriangleAlert, Zap } from 'lucide-react'
 import { Box, Btn, C, Field, Header, Ic, LinkText, Modal, P, Pill, Screen, Steps, T, Tile, Toggle, card, pill, toast } from '../components/kit'
-import { api, showError } from '../api/client'
+import { api, ApiError, showError } from '../api/client'
 import { date, inr, useApi, useEarningsSummary, useSession } from '../api/session'
 import type { DocumentsResponse, PayoutMethod } from '../api/types'
 import { accountError, ifscError, nameError, upiError } from '../lib/validate'
+import { useEffect } from 'react'
 
 const hero = 'linear-gradient(125deg,#063a2a 0%,#1f7945 100%)'
 const chip = (on: boolean): React.CSSProperties => ({ height: 40, padding: '0 15px', borderRadius: 20, background: on ? C.green : '#fff', border: on ? 0 : `1px solid ${C.line}`, color: on ? '#fff' : C.ink, font: '700 13px/18.2px Inter', whiteSpace: 'nowrap' })
@@ -102,25 +103,78 @@ export function BankPayout() {
 }
 
 /* ---------------- shared bank-account form ---------------- */
-type BankValue = { name: string; acc: string; acc2: string; ifsc: string; bank: string; type: 'savings' | 'current' }
+type BankValue = { name: string; acc: string; acc2: string; ifsc: string; bank: string; branch: string; type: 'savings' | 'current' }
 function useBankForm(holder = '') {
-  return useState<BankValue>({ name: holder, acc: '', acc2: '', ifsc: '', bank: '', type: 'savings' })
+  return useState<BankValue>({ name: holder, acc: '', acc2: '', ifsc: '', bank: '', branch: '', type: 'savings' })
 }
-function BankForm({ top, v, set }: { top: number; v: BankValue; set: (v: BankValue) => void }) {
+function BankForm({ top, v, set }: { top: number; v: BankValue; set: React.Dispatch<React.SetStateAction<BankValue>> }) {
   const match = v.acc.length >= 9 && v.acc === v.acc2
   const found = /^[A-Z]{4}0[A-Z0-9]{6}$/.test(v.ifsc)
+  const [lookup, setLookup] = useState<{ ifsc: string; status: 'loading' | 'found' | 'not_found' | 'error' } | null>(null)
+  const lookupStatus = found && lookup?.ifsc === v.ifsc ? lookup.status : null
+
+  // Fetch the real bank name and branch whenever a complete valid IFSC is entered.
+  useEffect(() => {
+    if (!found) return
+    let cancelled = false
+    const ifsc = v.ifsc
+    setLookup({ ifsc, status: 'loading' })
+    api<{ bankName?: string; branch?: string }>('/v1/ifsc-lookup', { body: { ifsc }, auth: false })
+      .then((res) => {
+        if (cancelled) return
+        if (!res?.bankName) {
+          setLookup({ ifsc, status: 'not_found' })
+          return
+        }
+        setLookup({ ifsc, status: 'found' })
+        set((prev) => (prev.ifsc !== ifsc ? prev : {
+          ...prev,
+          bank: res.bankName || prev.bank,
+          branch: res.branch || '',
+        }))
+      })
+      .catch((e) => {
+        if (cancelled) return
+        const notFound = e instanceof ApiError && e.status === 404
+        setLookup({ ifsc, status: notFound ? 'not_found' : 'error' })
+      })
+    return () => { cancelled = true }
+  }, [found, v.ifsc, set])
+
+  const bankPlaceholder = lookupStatus === 'loading'
+    ? 'Looking up bank…'
+    : lookupStatus === 'not_found'
+      ? 'Bank not found — enter manually'
+      : lookupStatus === 'error'
+        ? 'Lookup failed — enter bank name'
+        : 'Bank name (e.g. HDFC Bank)'
+
+  const branchText = v.branch || (
+    lookupStatus === 'loading'
+      ? 'Fetching branch details…'
+      : lookupStatus === 'not_found'
+        ? 'IFSC not found · enter bank manually'
+        : lookupStatus === 'error'
+          ? `Branch code ${v.ifsc.slice(5)} · lookup unavailable`
+          : found
+            ? `Branch code ${v.ifsc.slice(5)}`
+            : 'Enter the IFSC from your cheque book'
+  )
+
   return (
     <>
       <Field y={top} label="Account holder name" value={v.name} onChange={(name) => set({ ...v, name })} placeholder="As on your bank passbook" />
       <T x={20} y={top + 89} s={12} wt={500} lh={16.8} c={C.muted}>Must match the name on your Aadhaar.</T>
       <Field y={top + 122} label="Account number" value={v.acc} onChange={(x) => set({ ...v, acc: x.replace(/\D/g, '') })} type="password" inputMode="numeric" placeholder="9–18 digits" right={<Ic icon={Lock} s={19} />} />
       <Field y={top + 217} label="Re-enter account number" value={v.acc2} onChange={(x) => set({ ...v, acc2: x.replace(/\D/g, '') })} inputMode="numeric" ok={match} right={match ? <Ic icon={Check} s={19} sw={2} /> : undefined} />
-      <Field y={top + 311} label="IFSC code" value={v.ifsc} onChange={(x) => set({ ...v, ifsc: x.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })} placeholder="e.g. HDFC0001234" right={found ? <Pill label="Valid" {...pill.ok} /> : undefined} />
+      <Field y={top + 311} label="IFSC code" value={v.ifsc} onChange={(x) => { const next = x.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11); set((prev) => ({ ...prev, ifsc: next, bank: next === prev.ifsc ? prev.bank : '', branch: next === prev.ifsc ? prev.branch : '' })) }} placeholder="e.g. HDFC0001234" right={found ? <Pill label="Valid" {...pill.ok} /> : undefined} />
       <Box x={20} y={top + 405} w={372} h={73} r={22} bg="#eef5db" border="1px solid #ddebc3" />
       <Tile x={35} y={top + 420} s={44} bg="#fff" border="1px solid #e3ead8" icon={Landmark} is={20} />
-      <input aria-label="Bank name" value={v.bank} onChange={(e) => set({ ...v, bank: e.target.value })} placeholder="Bank name (e.g. HDFC Bank)"
+      <input aria-label="Bank name" value={v.bank} onChange={(e) => set({ ...v, bank: e.target.value })} placeholder={bankPlaceholder}
         style={{ position: 'absolute', left: 90, top: top + 421, width: 280, height: 22, border: 0, outline: 0, background: 'transparent', font: '700 15px/21px Inter', color: C.ink }} />
-      <T x={90} y={top + 445} s={12} wt={500} lh={16.8} c={C.muted}>{found ? `Branch code ${v.ifsc.slice(5)}` : 'Enter the IFSC from your cheque book'}</T>
+      <T x={90} y={top + 445} s={12} wt={500} lh={16.8} c={C.muted}>
+        {branchText}
+      </T>
       <T x={20} y={top + 492} s={13} wt={600} lh={18.2}>Account type</T>
       <div style={{ position: 'absolute', left: 20, top: top + 517, display: 'flex', gap: 9 }}>
         {(['savings', 'current'] as const).map((t) => <button key={t} type="button" onClick={() => set({ ...v, type: t })} style={chip(v.type === t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
@@ -137,7 +191,7 @@ async function saveBank(v: BankValue) {
   if (ifsc) { toast(ifsc); return false }
   if (v.bank.trim() && v.bank.trim().length < 3) { toast('Enter a valid bank name'); return false }
   try {
-    await api('/v1/payout-methods', { body: { type: 'bank_account', accountHolderName: v.name.trim(), accountNumber: v.acc, confirmAccountNumber: v.acc2, ifsc: v.ifsc, bankName: v.bank.trim() || undefined, accountType: v.type, makePrimary: true } })
+    await api('/v1/payout-methods', { body: { type: 'bank_account', accountHolderName: v.name.trim(), accountNumber: v.acc, confirmAccountNumber: v.acc2, ifsc: v.ifsc, bankName: v.bank.trim() || undefined, branch: v.branch.trim() || undefined, accountType: v.type, makePrimary: true } })
     toast('Bank account saved. Verification takes a few minutes.')
     return true
   } catch (e) {

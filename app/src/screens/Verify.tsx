@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Bike, Check, Clock, CreditCard, File, IdCard, Landmark, Leaf, Umbrella, Zap, type LucideIcon } from 'lucide-react'
 import { Box, Btn, C, Field, Header, Ic, P, Pill, Screen, T, Tile, card, pill, toast } from '../components/kit'
 import { showError } from '../api/client'
-import { date, useApi } from '../api/session'
+import { date, useApi, useSession } from '../api/session'
 import { pickFile, submitDocument, uploadFile } from '../api/upload'
 import type { DocType, DocumentsResponse, PartnerDocument, PayoutMethod } from '../api/types'
 import { docPill } from './Docs'
@@ -144,16 +144,19 @@ const docSub = (d?: PartnerDocument, fallback = 'Not uploaded yet') =>
 
 export function Verification() {
   const nav = useNavigate()
+  const { me } = useSession()
   const docs = useApi<DocumentsResponse>('/v1/documents')
   const methods = useApi<PayoutMethod[]>('/v1/payout-methods')
+  const bicycle = me?.vehicle_type === 'bicycle'
   const by = (t: DocType) => docs.data?.documents.find((d) => d.type === t)
   const bank = methods.data?.find((m) => m.is_primary)
-  const total = (docs.data?.requiredCount ?? 6) + 1
+  const total = (docs.data?.requiredCount ?? (bicycle ? 3 : 6)) + 1
   const verified = (docs.data?.verifiedCount ?? 0) + (bank?.verification === 'verified' ? 1 : 0)
   const deg = Math.round((verified / total) * 360)
+  const vehicleDocs = new Set(['driving_licence', 'vehicle_rc', 'vehicle_insurance', 'pucc'])
   const issues = [
-    ...(docs.data?.missing ?? []).map((t) => `${t.replace('_', ' ')} missing`),
-    ...(docs.data?.documents.filter((d) => d.status === 'in_review').map((d) => `${d.type.replace('_', ' ')} in review`) ?? []),
+    ...(docs.data?.missing ?? []).filter((t) => !bicycle || !vehicleDocs.has(t)).map((t) => `${t.replace('_', ' ')} missing`),
+    ...(docs.data?.documents.filter((d) => !bicycle || !vehicleDocs.has(d.type)).filter((d) => d.status === 'in_review').map((d) => `${d.type.replace('_', ' ')} in review`) ?? []),
     ...(!bank ? ['bank not added'] : bank.verification !== 'verified' ? ['bank pending'] : []),
   ]
   const ready = verified === total
@@ -177,12 +180,14 @@ export function Verification() {
         { icon: IdCard, title: 'Aadhaar e-KYC', sub: docSub(by('aadhaar')), status: docPill(by('aadhaar')), to: '1:3651' },
         { icon: File, title: 'PAN card', sub: docSub(by('pan')), status: docPill(by('pan')), to: '1:3651' },
       ]} />
-      <Group y={466} label="VEHICLE & LICENCE" rows={[
-        { icon: CreditCard, title: 'Driving licence', sub: docSub(by('driving_licence')), status: docPill(by('driving_licence')), to: '1:2564' },
-        { icon: Bike, title: 'Vehicle RC', sub: docSub(by('vehicle_rc')), status: docPill(by('vehicle_rc')), to: '1:2807' },
-        { icon: by('vehicle_insurance') ? Umbrella : Leaf, bg: '#fff3bf', title: 'Vehicle insurance', sub: docSub(by('vehicle_insurance')), status: docPill(by('vehicle_insurance')), to: '1:2807' },
-      ]} />
-      <Group y={739} label="BANK ACCOUNT" rowH={52} rows={[
+      {!bicycle && (
+        <Group y={466} label="VEHICLE & LICENCE" rows={[
+          { icon: CreditCard, title: 'Driving licence', sub: docSub(by('driving_licence')), status: docPill(by('driving_licence')), to: '1:2564' },
+          { icon: Bike, title: 'Vehicle RC', sub: docSub(by('vehicle_rc')), status: docPill(by('vehicle_rc')), to: '1:2807' },
+          { icon: by('vehicle_insurance') ? Umbrella : Leaf, bg: '#fff3bf', title: 'Vehicle insurance', sub: docSub(by('vehicle_insurance')), status: docPill(by('vehicle_insurance')), to: '1:2807' },
+        ]} />
+      )}
+      <Group y={bicycle ? 466 : 739} label="BANK ACCOUNT" rowH={52} rows={[
         { icon: Landmark, title: bank ? (bank.type === 'upi' ? bank.upi_vpa! : `${bank.bank_name ?? 'Bank'} ••${bank.account_last4}`) : 'No payout account',
           sub: bank ? (bank.verification === 'verified' ? 'Name matched' : 'Verification pending') : 'Add one to get paid',
           status: bank ? (bank.verification === 'verified' ? { label: 'Verified', ...pill.ok } : { label: 'Pending', ...pill.warn }) : { label: 'Add', ...pill.bad }, to: '1:2711' },

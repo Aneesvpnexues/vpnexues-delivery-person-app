@@ -271,7 +271,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
           return Stack(
             children: [
               const Backdrop(),
-              BackBar(title: 'Hand over order', onBack: () => Navigator.of(context).maybePop()),
+              BackBar(title: 'Hand over order', onBack: () => Navigator.of(context).pop()),
               DBox(
                 x: 283,
                 y: 41,

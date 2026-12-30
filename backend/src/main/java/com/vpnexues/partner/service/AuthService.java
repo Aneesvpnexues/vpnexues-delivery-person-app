@@ -155,6 +155,8 @@ public class AuthService {
                         "VALUES ('VPN-P-' || nextval('partner_code_seq'), ?, ?, now(), ?, ?, ?, ?::vehicle_type, ?, ?) RETURNING id, partner_code",
                 fullName, phone, firebaseUid, cityId, hubId, vehicleType, ref, referredById);
         db.update("INSERT INTO partner_settings (partner_id) VALUES (?)", partner.get("id"));
+        db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                partner.get("id"), "Welcome to VpnExues!", "Your partner account is ready. Complete verification to start delivering.");
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("partnerId", partner.get("id"));

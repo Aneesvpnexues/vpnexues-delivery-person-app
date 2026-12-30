@@ -220,6 +220,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get vehicleTitle => 'ವಾಹನ';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'ಆ್ಯಪ್ ಮತ್ತು ಸಹಾಯ';
 
   @override

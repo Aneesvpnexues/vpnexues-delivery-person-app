@@ -32,6 +32,8 @@ class _VehicleScreenState extends State<VehicleScreen> {
     ('CNG', 'cng'),
     ('None', 'none'),
   ];
+  static const _vehicleDocs = ['vehicle_rc', 'vehicle_insurance', 'pucc'];
+  bool get _isBicycle => isBicycleVehicleType(_type);
 
   Map<String, dynamic>? _vehicle;
   Map<String, dynamic>? _docs;
@@ -110,6 +112,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   String _getFirstMissingType() {
+    if (widget.state.isBicycleVehicle || _isBicycle) return 'selfie';
     final missing = _docs?['missing'];
     final reported = <String>{};
     if (missing is List) {
@@ -122,7 +125,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
       }
     }
     // Only pick a vehicle document for this screen's upload action.
-    for (final type in const ['vehicle_rc', 'vehicle_insurance', 'pucc']) {
+    for (final type in _vehicleDocs) {
       if (reported.contains(type) && _doc(type) == null) return type;
     }
     if (_doc('vehicle_rc') == null) return 'vehicle_rc';
@@ -140,7 +143,9 @@ class _VehicleScreenState extends State<VehicleScreen> {
       v?['type'],
       asString(widget.state.partner?['vehicleType'], 'motorbike'),
     );
-    _fuel = asString(v?['fuel'], 'petrol');
+    _fuel = isBicycleVehicleType(_type)
+        ? 'none'
+        : asString(v?['fuel'], 'petrol');
     _reg.text = asString(v?['registrationNumber']);
     _model.text = asString(v?['makeModel']);
     _year.text = asString(v?['year']);
@@ -149,34 +154,46 @@ class _VehicleScreenState extends State<VehicleScreen> {
   }
 
   Future<void> _save() async {
-    final bad =
-        Validators.vehicleReg(_reg.text) ??
-        Validators.year(_year.text) ??
-        (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
-            ? 'Enter a valid make & model'
-            : null);
+    final bicycle = _isBicycle;
+    final bad = bicycle
+        ? null
+        : Validators.vehicleReg(_reg.text) ??
+              Validators.year(_year.text) ??
+              (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
+                  ? 'Enter a valid make & model'
+                  : null);
     if (bad != null) {
       showToast(context, bad);
       return;
     }
+    final colour = _colour.text.trim();
+    final body = bicycle
+        ? <String, dynamic>{
+            'type': _type,
+            if (colour.isNotEmpty) 'colour': colour,
+          }
+        : <String, dynamic>{
+            'type': _type,
+            'registrationNumber': _reg.text.trim().toUpperCase().replaceAll(
+              RegExp(r'\s+'),
+              ' ',
+            ),
+            if (_model.text.trim().isNotEmpty) 'makeModel': _model.text.trim(),
+            if (_year.text.trim().isNotEmpty)
+              'year': int.tryParse(_year.text.trim()),
+            if (colour.isNotEmpty) 'colour': colour,
+            'fuel': _fuel,
+          };
     setState(() => _saving = true);
     try {
-      await widget.state.api.put(
-        '/v1/vehicle',
-        body: {
-          'type': _type,
-          'registrationNumber': _reg.text.trim().toUpperCase().replaceAll(
-            RegExp(r'\s+'),
-            ' ',
-          ),
-          if (_model.text.trim().isNotEmpty) 'makeModel': _model.text.trim(),
-          if (_year.text.trim().isNotEmpty)
-            'year': int.tryParse(_year.text.trim()),
-          if (_colour.text.trim().isNotEmpty) 'colour': _colour.text.trim(),
-          'fuel': _fuel,
-        },
-      );
+      await widget.state.api.put('/v1/vehicle', body: body);
       if (!mounted) return;
+      if (widget.state.partner != null) {
+        widget.state.partner = {
+          ...widget.state.partner!,
+          'vehicleType': _type,
+        };
+      }
       showToast(context, 'Vehicle saved');
       setState(() => _edit = false);
       await _load();
@@ -216,14 +233,23 @@ class _VehicleScreenState extends State<VehicleScreen> {
   Widget build(BuildContext context) {
     final v = _vehicle;
     final me = widget.state.partner ?? {};
-    final specs = [
-      ('MAKE & MODEL', asString(v?['makeModel'], '—')),
-      ('YEAR', v?['year'] == null ? '—' : asString(v!['year'])),
-      ('COLOUR', asString(v?['colour'], '—')),
-      ('FUEL', _label(_fuels, asString(v?['fuel']))),
-      ('OWNER', widget.state.name),
-      ('TYPE', _label(_vtypes, asString(v?['type']))),
-    ];
+    final bicycle = isBicycleVehicleType(
+      asString(v?['type'], asString(me['vehicleType'])),
+    );
+    final specs = bicycle
+        ? [
+            ('COLOUR', asString(v?['colour'], '—')),
+            ('OWNER', widget.state.name),
+            ('TYPE', _label(_vtypes, asString(v?['type'], 'bicycle'))),
+          ]
+        : [
+            ('MAKE & MODEL', asString(v?['makeModel'], '—')),
+            ('YEAR', v?['year'] == null ? '—' : asString(v!['year'])),
+            ('COLOUR', asString(v?['colour'], '—')),
+            ('FUEL', _label(_fuels, asString(v?['fuel']))),
+            ('OWNER', widget.state.name),
+            ('TYPE', _label(_vtypes, asString(v?['type']))),
+          ];
     return DesignCanvas(
       child: Stack(
         children: [
@@ -251,35 +277,36 @@ class _VehicleScreenState extends State<VehicleScreen> {
             onTap: _openEdit,
             child: Stack(
               children: [
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 21,
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF2450A8),
-                      borderRadius: BorderRadius.horizontal(
-                        left: Radius.circular(4),
+                if (!bicycle)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: 21,
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF2450A8),
+                        borderRadius: BorderRadius.horizontal(
+                          left: Radius.circular(4),
+                        ),
                       ),
-                    ),
-                    alignment: Alignment.center,
-                    child: const RotatedBox(
-                      quarterTurns: 3,
-                      child: Text(
-                        'IND',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 7,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                      alignment: Alignment.center,
+                      child: const RotatedBox(
+                        quarterTurns: 3,
+                        child: Text(
+                          'IND',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 7,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
                 Positioned(
-                  left: 21,
+                  left: bicycle ? 0 : 21,
                   right: 0,
                   top: 0,
                   child: SizedBox(
@@ -288,13 +315,15 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       child: Text(
                         v == null
                             ? (_loading ? 'Loading…' : 'Tap to add')
+                            : bicycle
+                            ? 'Bicycle'
                             : asString(v['registrationNumber']),
                         style: TextStyle(
                           fontFamily: 'Inter',
-                          fontSize: v == null ? 13 : 20,
+                          fontSize: v == null ? 13 : (bicycle ? 17 : 20),
                           fontWeight: FontWeight.w700,
                           color: v == null ? C.muted : const Color(0xFF111111),
-                          letterSpacing: v == null ? 0 : 1.5,
+                          letterSpacing: v == null || bicycle ? 0 : 1.5,
                         ),
                       ),
                     ),
@@ -306,6 +335,8 @@ class _VehicleScreenState extends State<VehicleScreen> {
           DTxt(
             v == null
                 ? 'Add your vehicle to start delivering'
+                : bicycle
+                ? '${_label(_vtypes, asString(v['type'], 'bicycle'))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : statusLabel(asString(me['status'], 'onboarding'))}'
                 : '${_label(_vtypes, asString(v['type']))} · ${_label(_fuels, asString(v['fuel']))} · ${asString(me['status']) == 'active' ? 'Active for deliveries' : statusLabel(asString(me['status'], 'onboarding'))}',
             x: 20,
             y: 317,
@@ -349,88 +380,119 @@ class _VehicleScreenState extends State<VehicleScreen> {
             ),
           ],
 
-          DBox(
-            x: 20,
-            y: 565,
-            w: 372,
-            h: 222,
-            r: 24,
-            bg: Colors.white,
-            border: Border.all(color: C.line),
-            shadow: sh(8, 20, .04),
-          ),
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0) DBox(x: 36, y: 565 + i * 73, w: 340, h: 1, bg: C.tint5),
-            Positioned(
-              left: 36,
-              top: 565 + i * 73,
-              width: 340,
-              height: 73,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () =>
-                    _upload(['vehicle_rc', 'vehicle_insurance', 'pucc'][i]),
-                child: Row(
-                  children: [
-                    Tile(
-                      s: 44,
-                      bg: i == 1
-                          ? const Color(0xFFFFF3BF)
-                          : const Color(0xFFEEF5DB),
-                      icon: [
-                        LucideIcons.fileText,
-                        LucideIcons.umbrella,
-                        LucideIcons.leaf,
-                      ][i],
-                      c: i == 1 ? const Color(0xFF825605) : C.green,
-                      isize: 19,
-                    ),
-                    const SizedBox(width: 15),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            docLabel(
-                              ['vehicle_rc', 'vehicle_insurance', 'pucc'][i],
-                            ),
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: C.ink,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _documentsFailed ? 'Status unavailable' : DocsScreen.subFor(
-                              _doc(
-                                ['vehicle_rc', 'vehicle_insurance', 'pucc'][i],
+          if (!bicycle) ...[
+            DBox(
+              x: 20,
+              y: 565,
+              w: 372,
+              h: 222,
+              r: 24,
+              bg: Colors.white,
+              border: Border.all(color: C.line),
+              shadow: sh(8, 20, .04),
+            ),
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0)
+                DBox(x: 36, y: 565 + i * 73, w: 340, h: 1, bg: C.tint5),
+              Positioned(
+                left: 36,
+                top: 565 + i * 73,
+                width: 340,
+                height: 73,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _upload(_vehicleDocs[i]),
+                  child: Row(
+                    children: [
+                      Tile(
+                        s: 44,
+                        bg: i == 1
+                            ? const Color(0xFFFFF3BF)
+                            : const Color(0xFFEEF5DB),
+                        icon: [
+                          LucideIcons.fileText,
+                          LucideIcons.umbrella,
+                          LucideIcons.leaf,
+                        ][i],
+                        c: i == 1 ? const Color(0xFF825605) : C.green,
+                        isize: 19,
+                      ),
+                      const SizedBox(width: 15),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              docLabel(_vehicleDocs[i]),
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: C.ink,
                               ),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 12,
-                              color: C.muted,
+                            const SizedBox(height: 3),
+                            Text(
+                              _documentsFailed
+                                  ? 'Status unavailable'
+                                  : DocsScreen.subFor(_doc(_vehicleDocs[i])),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                color: C.muted,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    _pill(_doc(['vehicle_rc', 'vehicle_insurance', 'pucc'][i])),
-                  ],
+                      _pill(_doc(_vehicleDocs[i])),
+                    ],
+                  ),
                 ),
               ),
+            ],
+            Btn(
+              y: 795,
+              label: _documentsFailed
+                  ? 'RETRY DOCUMENT STATUS'
+                  : 'UPDATE DOCUMENT',
+              onTap: _documentsFailed ? _load : () => _uploadMissingDocument(),
+            ),
+          ] else ...[
+            DBox(
+              x: 20,
+              y: 565,
+              w: 372,
+              h: 104,
+              r: 24,
+              bg: const Color(0xFFEEF5DB),
+              border: Border.all(color: const Color(0xFFDDEBC3)),
+            ),
+            DTxt(
+              'No vehicle documents needed for a bicycle.',
+              x: 36,
+              y: 593,
+              w: 340,
+              s: 14,
+              wt: FontWeight.w600,
+              lh: 20,
+              c: C.accent,
+              align: TextAlign.center,
+            ),
+            DTxt(
+              'Insurance, RC and pollution certificates are only for motor vehicles.',
+              x: 36,
+              y: 618,
+              w: 340,
+              s: 12,
+              lh: 17,
+              c: C.muted,
+              align: TextAlign.center,
             ),
           ],
-          Btn(
-            y: 795,
-            label: _documentsFailed ? 'RETRY DOCUMENT STATUS' : 'UPDATE DOCUMENT',
-            onTap: _documentsFailed ? _load : () => _uploadMissingDocument(),
-          ),
           DTxt(
             v == null ? 'Add vehicle details' : 'Edit vehicle details',
             x: 20,
@@ -469,65 +531,83 @@ class _VehicleScreenState extends State<VehicleScreen> {
                           _chip(
                             t.$1,
                             _type == t.$2,
-                            () => setState(() => _type = t.$2),
+                            () => setState(() {
+                              _type = t.$2;
+                              if (_isBicycle) {
+                                _fuel = 'none';
+                              } else if (_fuel == 'none') {
+                                _fuel = 'petrol';
+                              }
+                            }),
                           ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Field(
-                      w: 324,
-                      label: 'Registration number',
-                      controller: _reg,
-                      placeholder: 'TN 02 AB 4821',
-                      h: 48,
-                    ),
-                    const SizedBox(height: 10),
-                    Field(
-                      w: 324,
-                      label: 'Make & model',
-                      controller: _model,
-                      placeholder: 'e.g. TVS Raider 125',
-                      h: 48,
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Field(
-                            w: 157,
-                            label: 'Year',
-                            controller: _year,
-                            keyboard: TextInputType.number,
-                            placeholder: '2022',
-                            h: 48,
+                    if (_isBicycle) ...[
+                      Field(
+                        w: 324,
+                        label: 'Colour',
+                        controller: _colour,
+                        placeholder: 'Green',
+                        h: 48,
+                      ),
+                      const SizedBox(height: 16),
+                    ] else ...[
+                      Field(
+                        w: 324,
+                        label: 'Registration number',
+                        controller: _reg,
+                        placeholder: 'TN 02 AB 4821',
+                        h: 48,
+                      ),
+                      const SizedBox(height: 10),
+                      Field(
+                        w: 324,
+                        label: 'Make & model',
+                        controller: _model,
+                        placeholder: 'e.g. TVS Raider 125',
+                        h: 48,
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Field(
+                              w: 157,
+                              label: 'Year',
+                              controller: _year,
+                              keyboard: TextInputType.number,
+                              placeholder: '2022',
+                              h: 48,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Field(
-                            w: 157,
-                            label: 'Colour',
-                            controller: _colour,
-                            placeholder: 'Green',
-                            h: 48,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Field(
+                              w: 157,
+                              label: 'Colour',
+                              controller: _colour,
+                              placeholder: 'Green',
+                              h: 48,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final f in _fuels)
-                          _chip(
-                            f.$1,
-                            _fuel == f.$2,
-                            () => setState(() => _fuel = f.$2),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final f in _fuels)
+                            _chip(
+                              f.$1,
+                              _fuel == f.$2,
+                              () => setState(() => _fuel = f.$2),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     Btn(
                       w: 324,
                       h: 48,

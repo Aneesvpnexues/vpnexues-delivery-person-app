@@ -145,7 +145,7 @@ class DeliveryWorkflowE2ETest {
         try {
             // Local Flyway verification on the embedded disposable database.
             int applied = jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-            int expectedMigrations = 23; // V1..V23 present in src/main/resources/db/migration
+            int expectedMigrations = 24; // V1..V24 present in src/main/resources/db/migration
             REPORT.append("LOCAL_FLYWAY_MIGRATIONS|ASSERT|expected=").append(expectedMigrations).append("|actual=").append(applied)
                     .append('|').append(applied == expectedMigrations ? "PASS" : "FAIL")
                     .append("|appliedSuccessRows=").append(applied).append('\n');

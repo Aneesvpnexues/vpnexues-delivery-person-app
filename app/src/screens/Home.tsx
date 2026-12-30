@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MapPin, PackagePlus, ScanQrCode, Star, TriangleAlert, Wallet } from 'lucide-react'
 import { BellBtn, BottomNav, Box, Btn, C, Ic, Logo, P, Pill, Screen, T, Tile, Toggle, pill } from '../components/kit'
-import { date, firstName, greeting, inr, useApi, useEarningsSummary, useSession } from '../api/session'
+import { date, firstName, greeting, inr, useApi, useEarningsSummary, useSession, onOrderChanged, useOrder } from '../api/session'
 import { createDemoOrder, orderScreen, statusLabel } from '../api/orders'
-import type { OrderListItem } from '../api/types'
+import type { OrderListItem, OrderDetail } from '../api/types'
 
 export default function Home() {
   const nav = useNavigate()
@@ -17,6 +17,17 @@ export default function Home() {
   const next = orders.data?.[0]
   const queued = (orders.data?.length ?? 0) - 1
   const todaySummary = today.summary
+
+  // Compute crate count dynamically from order detail crates,
+  // falling back to OrderListItem.crate_count if detail not available
+  const scannedCrates = orderDetail?.crates?.filter((c) => c.scanned).length
+  const totalCrates = orderDetail?.crates?.length ?? next?.crate_count ?? 0
+  const crateCount = totalCrates > 0 ? totalCrates : next?.crate_count ?? 0
+
+  useEffect(() => {
+    const unsub = onOrderChanged(() => { void orders.reload(); void reloadOrder() })
+    return unsub
+  }, [])
 
   const demo = async () => {
     setCreating(true)
@@ -61,7 +72,7 @@ export default function Home() {
             <T x={0} y={94} w={132} s={10} wt={600} lh={11.8} c="#49622d" align="center">{statusLabel[next.status]}</T>
           </Box>
           <Pill x={44} y={500.5} w={175} label={next.hub_name} bg="#34825a" color="#fff" />
-          <Pill x={235.75} y={500.5} w={132} label={`${next.crate_count} crate${next.crate_count === 1 ? '' : 's'}`} bg="#34825a" color="#fff" style={{ padding: '0 5px', gap: 6, justifyContent: 'center' }} />
+          <Pill x={235.75} y={500.5} w={132} label={`${crateCount} crate${crateCount === 1 ? '' : 's'}`} bg="#34825a" color="#fff" style={{ padding: '0 5px', gap: 6, justifyContent: 'center' }} />
         </>
       ) : (
         <>
@@ -90,7 +101,7 @@ export default function Home() {
           <T x={300} y={609} w={75} s={17} wt={700} lh={23.8} c={C.accent} align="right">{inr(next.earning_paise)}</T>
           <Box x={37} y={658} w={338} h={1} bg={C.tint5} />
           <T x={37} y={668} w={338} s={13} wt={500} lh={18.2} c={C.muted}>
-            {`${next.distance_km} km${next.eta_minutes ? ` · ${next.eta_minutes} min` : ''} · ${next.crate_count} crates${queued > 0 ? ` · ${queued} more queued` : ''}`}
+            {`${next.distance_km} km${next.eta_minutes ? ` · ${next.eta_minutes} min` : ''} · ${crateCount} crates${queued > 0 ? ` · ${queued} more queued` : ''}`}
           </T>
         </>
       ) : (

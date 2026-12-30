@@ -50,6 +50,8 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     reverseDuration: const Duration(milliseconds: 360),
   );
   late int _session;
+  late int _orderRevision;
+  bool _reloadRequested = false;
   Timer? _unreadPoll;
   StreamSubscription<DeliveryOrderRequest>? _orderSub;
 
@@ -57,6 +59,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _session = widget.state.sessionRevision;
+    _orderRevision = widget.state.orderRevision;
     widget.state.addListener(_onAppStateChanged);
     _load();
     // Keep the bell badge, active orders, and today's earnings fresh.
@@ -85,10 +88,21 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
 
   void _onAppStateChanged() {
     if (!mounted) return;
-    if (_session != widget.state.sessionRevision) {
-      _session = widget.state.sessionRevision;
+    final session = widget.state.sessionRevision;
+    if (_session != session) {
+      _session = session;
+      _orderRevision = widget.state.orderRevision;
+      _reloadRequested = false;
       setState(() { _orders.clear(); _loading = false; });
-      if (widget.state.loggedIn) _load();
+      _requestReload();
+      return;
+    }
+    if (_orderRevision != widget.state.orderRevision) {
+      _orderRevision = widget.state.orderRevision;
+      setState(() {});
+      // Refresh the active order from the authoritative backend right away
+      // instead of waiting for the periodic poll.
+      _requestReload();
       return;
     }
     // Merge latest known statuses (from detail actions / other screens).
@@ -104,12 +118,23 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     if (changed || mounted) setState(() {});
   }
 
+  void _requestReload() {
+    if (!mounted || !widget.state.loggedIn) return;
+    if (_loadingInFlight) {
+      _reloadRequested = true;
+      return;
+    }
+    _load();
+  }
+
   @override
   void didUpdateWidget(covariant HomeTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_onAppStateChanged);
       widget.state.addListener(_onAppStateChanged);
+      _session = widget.state.sessionRevision;
+      _orderRevision = widget.state.orderRevision;
     }
   }
 
@@ -200,7 +225,13 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
-      if (mounted && widget.state.loggedIn && session != widget.state.sessionRevision) _load();
+      if (mounted && widget.state.loggedIn) {
+        final sessionChanged = session != widget.state.sessionRevision;
+        if (_reloadRequested || sessionChanged) {
+          _reloadRequested = false;
+          _load();
+        }
+      }
     }
   }
 
@@ -220,7 +251,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     try {
       if (!value) {
         final hasActiveAcceptedOrder = _bannerOrders().any((o) {
-          final s = asString(o['status']);
+          final s = asString(o['status']).toLowerCase();
           return s == 'accepted' ||
               s == 'at_pickup' ||
               s == 'picked_up' ||
@@ -430,11 +461,15 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   Future<void> _openOrder(Map<String, dynamic> order) async {
     final id = asString(order['id']);
     Map<String, dynamic>? demo;
-    for (final item in widget.state.demoOrders) {
-      if (asString(item['id']) == id) {
-        demo = Map<String, dynamic>.from(item);
-        break;
+    if (widget.state.isLocalDemoOrder(order)) {
+      for (final item in widget.state.demoOrders) {
+        if (widget.state.isLocalDemoOrder(item) &&
+            asString(item['id']) == id) {
+          demo = Map<String, dynamic>.from(item);
+          break;
+        }
       }
+      demo ??= Map<String, dynamic>.from(order);
     }
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => OrderDetailScreen(
@@ -443,16 +478,31 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
         demoOrder: demo,
       ),
     ));
-    await _load();
+    _requestReload();
   }
 
-  /// Active orders for the dashboard banner: trial/demo orders first (they
-  /// update locally on every action), then server orders. Orders already on
-  /// the road are shown before newly assigned ones.
+  /// Active orders for the dashboard banner: genuine on-device demo orders
+  /// first (they update locally on every action), then server orders. Server
+  /// rows are authoritative for any id they own. Orders already on the road
+  /// are shown before newly assigned ones.
   List<Map<String, dynamic>> _bannerOrders() {
     final merged = <Map<String, dynamic>>[];
     final seen = <String>{};
-    for (final order in [...widget.state.demoOrders, ..._orders]) {
+    final serverIds = _orders
+        .map((o) => asString(o['id']))
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    for (final order in widget.state.demoOrders) {
+      if (!widget.state.isLocalDemoOrder(order)) continue;
+      final status = asString(order['status']).toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') continue;
+      final id = asString(order['id']);
+      if (id.isNotEmpty && (serverIds.contains(id) || !seen.add(id))) {
+        continue;
+      }
+      merged.add(Map<String, dynamic>.from(order));
+    }
+    for (final order in _orders) {
       final status = asString(order['status']).toLowerCase();
       if (status == 'delivered' || status == 'cancelled') continue;
       final id = asString(order['id']);
@@ -506,7 +556,19 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     final crates = mapList(order['crates']).length;
     final raw = order['crateCount'] ?? order['cratesCount'];
     final count = raw == null ? 0 : asInt(raw);
-    return count > 0 ? count : crates;
+    if (count > 0) return count;
+    if (crates > 0) return crates;
+    final snapshot = widget.state.serverOrderSnapshot(asString(order['id']));
+    return mapList(snapshot?['crates']).length;
+  }
+
+  /// Shows scan/pickup progress once crates start getting verified, while
+  /// keeping the familiar "N crates" label before scanning begins.
+  String _bannerCrateLabel(AppLocalizations l, int total, int scanned) {
+    if (total <= 0) return l.crates(0);
+    final done = scanned.clamp(0, total);
+    if (done <= 0) return l.crates(total);
+    return '$done/${l.crates(total)}';
   }
 
   @override
@@ -521,6 +583,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
     final queued = bannerOrders.length - 1;
     final hubName = next == null ? '' : _bannerHubName(next);
     final crateCount = next == null ? 0 : _bannerCrateCount(next);
+    final scannedCrates = next == null
+        ? 0
+        : (state.scannedCrateCountFor(next) ?? 0).clamp(0, crateCount);
+    final crateLabel = _bannerCrateLabel(l, crateCount, scannedCrates);
+    final nextStatus =
+        next == null ? '' : asString(next['status']).toLowerCase();
     final net = state.todayEarningsPaise;
     final available = state.availableBalancePaise;
     final deliveries = state.todayDeliveries;
@@ -748,14 +816,14 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
               x: 117,
               y: 210,
               w: 168,
-              label: next['status'] == 'assigned'
+              label: nextStatus == 'assigned'
                   ? l.newOrderPill
-                  : 'Next · ${_status(l, asString(next['status'])).toLowerCase()}',
+                  : 'Next · ${_status(l, nextStatus).toLowerCase()}',
               bg: const Color(0xFF356D35),
               fg: const Color(0xFFDFEE91),
             ),
             DTxt(
-              (next['status'] == 'picked_up' || next['status'] == 'arrived')
+              (nextStatus == 'picked_up' || nextStatus == 'arrived')
                   ? l.orderOnWay(asString(next['orderCode']))
                   : l.orderAtHub(asString(next['orderCode'])),
               x: 33,
@@ -803,7 +871,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                     top: 66,
                     width: 132,
                     child: Text(
-                      next['status'] == 'assigned' ? l.viewOrder : l.continueBtn,
+                      nextStatus == 'assigned' ? l.viewOrder : l.continueBtn,
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.w700, color: C.green),
                     ),
@@ -813,7 +881,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                     top: 94,
                     width: 132,
                     child: Text(
-                      _status(l, asString(next['status'])),
+                      _status(l, nextStatus),
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontFamily: 'Inter', fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF49622D)),
                     ),
@@ -826,7 +894,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
               x: 235.75,
               y: 500.5,
               w: 132,
-              label: l.crates(crateCount),
+              label: crateLabel,
               bg: const Color(0xFF34825A),
               fg: Colors.white,
             ),
@@ -1252,7 +1320,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
                 ),
               ),
             ),
-            Pill(x: 240, y: 572, w: 135, label: _status(l, asString(next['status']))),
+            Pill(x: 240, y: 572, w: 135, label: _status(l, nextStatus)),
             const Tile(x: 37, y: 609, bg: Color(0xFFFFF3BF), icon: LucideIcons.mapPin),
             DTxt(asString(next['customerName']), x: 85, y: 608, w: 210, s: 15, wt: FontWeight.w700, lh: 21),
             DTxt(asString(next['dropAddress']), x: 85, y: 629, w: 215, s: 12, lh: 16.8, c: C.muted, maxLines: 1),
@@ -1275,7 +1343,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
             ),
             const DBox(x: 37, y: 658, w: 338, h: 1, bg: C.tint5),
             DTxt(
-              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · ${l.crates(crateCount)}${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
+              '${asDouble(next['distanceKm'])} km${asInt(next['etaMinutes']) > 0 ? ' · ${asInt(next['etaMinutes'])} min' : ''} · $crateLabel${queued > 0 ? ' · ${l.moreQueued(queued)}' : ''}',
               x: 37,
               y: 668,
               w: 338,

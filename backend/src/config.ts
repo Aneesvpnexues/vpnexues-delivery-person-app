@@ -52,6 +52,9 @@ const schema = z.object({
   SMS_PROVIDER: z.enum(['log', 'sns']).default('log'),
   SMS_SENDER_ID: z.string().default('VPNXUS'),
 
+  // Public IFSC lookup service (no API key required).
+  IFSC_API_BASE_URL: z.string().url().default('https://ifsc.razorpay.com'),
+
   // Business rules
   INSTANT_PAYOUT_FEE_PAISE: z.coerce.number().int().default(1000),
   INSTANT_PAYOUT_MIN_PAISE: z.coerce.number().int().default(10000),

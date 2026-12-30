@@ -51,13 +51,17 @@ public final class Dtos {
 
     public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent, String fileUrl) {}
 
-    public record VehicleBody(@NotBlank String type, @NotBlank String registrationNumber,
+    public record VehicleBody(@NotBlank String type, String registrationNumber,
                               String makeModel, Integer year, String colour, String fuel) {}
 
     // ---- Money ----
     public record PayoutMethodBody(String type, String accountHolderName, String accountNumber,
                                    String confirmAccountNumber, String ifsc, String bankName, String branch,
                                    String accountType, Boolean makePrimary, Boolean keepBankAsBackup, String upiVpa) {}
+
+    public record IfscLookupRequest(String ifsc) {}
+
+    public record IfscLookupResponse(String bankName, String branch) {}
 
     public record InstantPayout(@NotNull Long amountPaise, String payoutMethodId) {}
 
