@@ -913,10 +913,25 @@ class ApiClient {
     if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
     // Server errors may contain SQL, stack traces or infrastructure details.
     if (res.statusCode >= 500) {
+      // Extract error code and message from response body, if available,
+      // so we can map them to user-friendly messages via _mapServerError.
+      String code = _errorCode(res);
+      String message = 'Service temporarily unavailable. Please try again later.';
+
+      if (data is Map && data['error'] is Map) {
+        final e = data['error'] as Map;
+        code = '${e['code'] ?? code}';
+        message = '${e['message'] ?? message}';
+      } else if (data is Map && data['error'] is String) {
+        final errorMsg = data['error'] as String;
+        message = errorMsg.isNotEmpty ? errorMsg : message;
+      }
+
+      final userMessage = _mapServerError(code, message);
       throw ApiException(
         res.statusCode,
-        _errorCode(res),
-        'Service temporarily unavailable. Please try again later.',
+        code,
+        _safeErrorMessage(userMessage),
       );
     }
     if (data is Map && data['error'] is Map) {

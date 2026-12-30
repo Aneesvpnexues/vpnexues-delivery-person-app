@@ -79,7 +79,7 @@ void main() {
       'email': 'anees@example.com',
       'rating': 4.8,
       'isOnline': true,
-      'kycStatus': 'approved',
+      'kycStatus': 'verified',
       'language': 'en',
       'zoneName': 'Kozhikode',
       'cityName': 'Kozhikode',

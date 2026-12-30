@@ -221,6 +221,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get vehicleTitle => 'వాహనం';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'యాప్ మరియు సహాయం';
 
   @override

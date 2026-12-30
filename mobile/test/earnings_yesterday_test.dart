@@ -28,16 +28,17 @@ void main() {
 
       final client = MockClient((req) async {
         if (req.url.path.endsWith('/v1/earnings/summary')) {
+          final range = req.url.queryParameters['range'] ?? 'today';
           return http.Response(
             jsonEncode({
-              'range': 'today',
-              'netPaise': 49800,
-              'basePaise': 0,
-              'distancePaise': 0,
+              'range': range,
+              'netPaise': range == 'yesterday' ? 0 : 49800,
+              'basePaise': range == 'yesterday' ? 0 : 0,
+              'distancePaise': range == 'yesterday' ? 0 : 0,
               'extrasPaise': 0,
-              'deliveries': 6,
+              'deliveries': range == 'yesterday' ? 0 : 6,
               'byHour': <Map<String, dynamic>>[],
-              'availableBalancePaise': 49800,
+              'availableBalancePaise': range == 'yesterday' ? 49800 : 0,
             }),
             200,
             headers: {'content-type': 'application/json'},

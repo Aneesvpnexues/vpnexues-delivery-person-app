@@ -122,6 +122,10 @@ export default async function authRoutes(app: FastifyInstance) {
         [p.fullName, phone, p.cityId, hub?.id ?? null, p.vehicleType, referrer?.id ?? null], db,
       )
       await query(`INSERT INTO partner_settings (partner_id) VALUES ($1)`, [partner!.id], db)
+      await query(
+        `INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES ($1, 'account', $2, $3, $4)`,
+        [partner!.id, 'Welcome to VP Nexues!', 'Your partner account is ready. Start delivering today.', null], db
+      )
       return { partner, tokens: await issueTokens(app, req, db, partner!.id) }
     })
     reply.status(201)

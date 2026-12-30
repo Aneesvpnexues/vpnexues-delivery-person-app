@@ -38,7 +38,7 @@ class AppState extends ChangeNotifier {
   DocumentStatus? _cachedDocumentStatus() {
     final cached = api.getCachedDocuments(_documentCacheScope);
     if (cached.isEmpty) return null;
-    return DocumentStatus.fromLocalCache(cached);
+    return DocumentStatus.fromLocalCache(cached, vehicleType: vehicleType);
   }
 
   Future<DocumentStatus> loadDocumentStatus() {
@@ -145,6 +145,14 @@ class AppState extends ChangeNotifier {
   }
 
   int? get confirmedDeliveryRadiusKm => _confirmedDeliveryRadiusKm;
+
+  String get vehicleType {
+    final saved = asString(partner?['vehicleType']).trim().toLowerCase();
+    if (saved.isNotEmpty) return saved;
+    return asString(signupDraft['vehicleType']).trim().toLowerCase();
+  }
+
+  bool get isBicycleVehicle => vehicleType == 'bicycle';
 
   // Frontend-only document selections shared by signup and My Documents.
   final Map<String, Map<String, dynamic>> localDocuments = {};
@@ -365,8 +373,8 @@ class AppState extends ChangeNotifier {
   bool _creditInRange(Map<String, dynamic> credit, String range) {
     final parsed = DateTime.tryParse(asString(credit['deliveredAt']));
     if (parsed == null) return false;
-    final date = _istDate(parsed);
-    final today = _istDate(DateTime.now());
+    final date = getIstDate(parsed);
+    final today = getIstDate(DateTime.now());
     switch (range) {
       case 'today':
         return date == today;
@@ -603,21 +611,22 @@ class AppState extends ChangeNotifier {
   }
 
   /// Current IST wall-clock date, matching the backend's day boundaries.
-  static DateTime _istDate(DateTime at) {
+  DateTime getIstDate(DateTime at) {
     final ist = at.toUtc().add(const Duration(hours: 5, minutes: 30));
     return DateTime(ist.year, ist.month, ist.day);
   }
 
   List<Map<String, dynamic>> demoDeliveredOrdersFor(String range) {
-    final today = _istDate(DateTime.now());
-    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final now = DateTime.now();
+    final today = getIstDate(now);
+    final yesterday = getIstDate(DateTime(now.year, now.month, now.day - 1));
     final weekStart =
         DateTime(today.year, today.month, today.day - (today.weekday - 1));
     return demoOrders.where((order) {
       if (asString(order['status']).toLowerCase() != 'delivered') return false;
       final deliveredAt = _demoDeliveredAt(order);
       if (deliveredAt == null) return false;
-      final date = _istDate(deliveredAt);
+      final date = getIstDate(deliveredAt);
       switch (range) {
         case 'today':
           return date == today;

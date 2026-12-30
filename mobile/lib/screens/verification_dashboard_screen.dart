@@ -106,14 +106,15 @@ class _VerificationDashboardScreenState
           throw const FormatException('The verification response is invalid.');
         }
         final data = Map<String, dynamic>.from(response);
-        // Driving licence, RC and insurance are mandatory, even when the
-        // server does not list them.
+        // Driving licence, RC and insurance are mandatory for motor vehicles,
+        // even when the server does not list them. Bicycles do not need them.
         final docs = data['documents'];
         final missing = data['missing'];
         if (data['requiredDocuments'] == null &&
             data['requiredCount'] == null &&
             docs is List &&
-            missing is List) {
+            missing is List &&
+            !widget.state.isBicycleVehicle) {
           data['missing'] = [
             ...missing,
             for (final t in ['driving_licence', 'vehicle_rc', 'vehicle_insurance'])
@@ -301,13 +302,18 @@ class _VerificationDashboardScreenState
     final fraction = known ? (count / snapshot.requiredCount).clamp(0.0, 1.0).toDouble() : 0.0;
     final attention = snapshot.requiredDocuments.any(_needsAttention);
     final kyc = widget.state.kycStatus;
+    final submittedCount = snapshot.requiredDocuments.where(_wasSubmitted).length;
+    final isFullSubmission = snapshot.requirementsKnown && snapshot.requiredCount > 0 && 
+                             submittedCount == snapshot.requiredCount;
     final status = switch (kyc) {
-      'verified' => 'Verified', 'in_review' => 'In review', 'rejected' => 'Rejected',
-      'not_started' => 'Not started', _ => 'Unavailable',
+      'verified' => 'Verified',
+      'in_review' || _ when isFullSubmission => 'In review',
+      'not_started' => 'Not started',
+      _ => 'Unavailable',
     };
     final title = !known ? 'Check your status' : attention ? 'Complete your next step' :
       kyc == 'verified' && snapshot.verifiedCount == snapshot.requiredCount ? 'Documents verified' :
-      kyc == 'in_review' ? 'Application under review' : 'Track your verification';
+      kyc == 'in_review' || isFullSubmission ? 'Application under review' : 'Track your verification';
     final metrics = [('Verified', snapshot.verifiedCount, const Color(0xFFF6FBEF), const Color(0xFF296B31)), ('In review', snapshot.inReviewCount, const Color(0xFFDEEFF9), const Color(0xFF245F80)), ('Needs action', snapshot.actionCount, const Color(0xFFFFF0C7), const Color(0xFF825605))];
     final ring = Semantics(label: 'Document submission progress',
       value: known ? '${(fraction * 100).round()} percent' : 'Unavailable',

@@ -20,6 +20,8 @@ public class DocumentService {
             "vehicle_insurance", "pucc", "police_verification", "selfie");
     public static final List<String> REQUIRED_DOCS = List.of("aadhaar", "pan", "driving_licence",
             "vehicle_rc", "vehicle_insurance", "selfie");
+    /** Bicycles have no registration, fuel or motor vehicle documents to verify. */
+    public static final List<String> BICYCLE_REQUIRED_DOCS = List.of("aadhaar", "pan", "selfie");
     private static final Set<String> CONTENT_TYPES = Set.of("image/jpeg", "image/png", "application/pdf");
     private static final Set<String> SIDES = Set.of("front", "back", "single");
     private static final Set<String> VEHICLES = Set.of("motorbike", "scooter", "electric_scooter", "bicycle");
@@ -33,6 +35,18 @@ public class DocumentService {
         this.db = db;
         this.current = current;
         this.storage = storage;
+    }
+
+    public static List<String> requiredDocsForVehicle(Object vehicleType) {
+        return vehicleType != null && "bicycle".equals(String.valueOf(vehicleType))
+                ? BICYCLE_REQUIRED_DOCS : REQUIRED_DOCS;
+    }
+
+    private String partnerVehicleType(String pid) {
+        Map<String, Object> row = db.one(
+                "SELECT COALESCE(v.type, p.vehicle_type)::text AS vehicle_type FROM partners p " +
+                        "LEFT JOIN vehicles v ON v.partner_id = p.id WHERE p.id = ?", pid);
+        return row == null || row.get("vehicleType") == null ? null : String.valueOf(row.get("vehicleType"));
     }
 
     private static String mask(String n) {
@@ -61,13 +75,14 @@ public class DocumentService {
         }
         long verified = docs.stream().filter(d -> "verified".equals(String.valueOf(d.get("status")))).count();
         Set<String> present = docs.stream().map(d -> String.valueOf(d.get("type"))).collect(Collectors.toSet());
-        List<String> missing = REQUIRED_DOCS.stream().filter(t -> !present.contains(t)).toList();
+        List<String> requiredDocs = requiredDocsForVehicle(partnerVehicleType(pid));
+        List<String> missing = requiredDocs.stream().filter(t -> !present.contains(t)).toList();
         return Json.map(
                 "documents", docs,
                 "verifiedCount", verified,
-                "requiredCount", REQUIRED_DOCS.size(),
+                "requiredCount", requiredDocs.size(),
                 "missing", missing,
-                "requiredDocuments", REQUIRED_DOCS);
+                "requiredDocuments", requiredDocs);
     }
 
     public Map<String, Object> uploadUrl(String type, Dtos.UploadUrlBody b) {
@@ -153,6 +168,8 @@ public class DocumentService {
             if (renewal) {
                 Map<String,Object> version = db.one("INSERT INTO document_versions(document_id,s3_keys,number_masked,valid_until,status) VALUES (?,?::text[],?,?, 'in_review') RETURNING id,status,valid_until,submitted_at", existing.get("id"), keysLiteral, masked, valid);
                 db.update("INSERT INTO document_events(document_id,status,note) VALUES (?,'in_review','Licence renewal submitted')", existing.get("id"));
+                db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                        pid, "Document submitted", "Your " + type.replace('_', ' ') + " renewal is under review.");
                 version.put("type", type);
                 version.put("documentId", existing.get("id"));
                 return version;
@@ -167,6 +184,8 @@ public class DocumentService {
                     pid, type, masked, keysLiteral, fileUrl, valid);
             db.update("INSERT INTO document_events (document_id, status) VALUES (?, 'in_review')", d.get("id"));
             db.update("UPDATE partners SET kyc_status = 'in_review' WHERE id = ? AND kyc_status = 'not_started'", pid);
+            db.update("INSERT INTO notifications (partner_id, category, title, body) VALUES (?, 'account', ?, ?)",
+                    pid, "Document submitted", "Your " + type.replace('_', ' ') + " is under review.");
             return d;
         });
     }
@@ -206,22 +225,29 @@ public class DocumentService {
 
     public Map<String, Object> saveVehicle(Dtos.VehicleBody b) {
         if (!VEHICLES.contains(b.type())) throw ApiException.badRequest("INVALID_VEHICLE", "Choose a valid vehicle type");
-        String reg = b.registrationNumber().trim().toUpperCase();
-        if (!reg.matches("^[A-Z]{2}\\s?\\d{1,2}\\s?[A-Z]{0,3}\\s?\\d{1,4}$")) {
+        boolean bicycle = "bicycle".equals(b.type());
+        String reg = b.registrationNumber() == null ? "" : b.registrationNumber().trim().toUpperCase();
+        if (!bicycle && !reg.matches("^[A-Z]{2}\\s?\\d{1,2}\\s?[A-Z]{0,3}\\s?\\d{1,4}$")) {
             throw ApiException.badRequest("INVALID_REGISTRATION", "Enter a valid registration number");
         }
-        if (b.fuel() != null && !FUELS.contains(b.fuel())) {
+        String fuel = bicycle ? "none" : b.fuel();
+        if (fuel != null && !FUELS.contains(fuel)) {
             throw ApiException.badRequest("INVALID_FUEL", "Choose a valid fuel type");
         }
-        if (b.year() != null && (b.year() < 1990 || b.year() > 2100)) {
+        if (!bicycle && b.year() != null && (b.year() < 1990 || b.year() > 2100)) {
             throw ApiException.badRequest("INVALID_YEAR", "Enter a valid year");
         }
-        return db.one(
-                "INSERT INTO vehicles (partner_id, type, registration_number, make_model, year, colour, fuel) " +
-                        "VALUES (?, ?::vehicle_type, ?, ?, ?, ?, ?) " +
-                        "ON CONFLICT (partner_id) DO UPDATE SET type = EXCLUDED.type, registration_number = EXCLUDED.registration_number, " +
-                        "make_model = EXCLUDED.make_model, year = EXCLUDED.year, colour = EXCLUDED.colour, fuel = EXCLUDED.fuel RETURNING *",
-                current.partnerId(), b.type(), reg, b.makeModel(), b.year(), b.colour(), b.fuel());
+        return db.inTx(() -> {
+            Map<String, Object> saved = db.one(
+                    "INSERT INTO vehicles (partner_id, type, registration_number, make_model, year, colour, fuel) " +
+                            "VALUES (?, ?::vehicle_type, ?, ?, ?, ?, ?) " +
+                            "ON CONFLICT (partner_id) DO UPDATE SET type = EXCLUDED.type, registration_number = EXCLUDED.registration_number, " +
+                            "make_model = EXCLUDED.make_model, year = EXCLUDED.year, colour = EXCLUDED.colour, fuel = EXCLUDED.fuel RETURNING *",
+                    current.partnerId(), b.type(), bicycle ? "" : reg, bicycle ? null : b.makeModel(),
+                    bicycle ? null : b.year(), b.colour(), fuel);
+            db.update("UPDATE partners SET vehicle_type = ?::vehicle_type WHERE id = ?", b.type(), current.partnerId());
+            return saved;
+        });
     }
 
     private void validateType(String type) {

@@ -507,6 +507,12 @@ abstract class AppLocalizations {
   /// **'Vehicle'**
   String get vehicleTitle;
 
+  /// No description provided for @bicycle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bicycle'**
+  String get bicycle;
+
   /// No description provided for @secAppSupport.
   ///
   /// In en, this message translates to:

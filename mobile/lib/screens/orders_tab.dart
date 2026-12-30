@@ -28,6 +28,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   bool _creatingDemo = false;
   bool _searchOpen = false;
   bool _loadingInFlight = false;
+  final _cache = <String, List<Map<String, dynamic>>>{};
   final _search = TextEditingController();
   late final AnimationController _enterCtrl;
 
@@ -68,7 +69,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       case 'month':
         return 'month';
       case 'all':
-        return null; // backend default/all-time when omitted
+        return 'all'; // explicitly request all-time range from backend
     }
     return null;
   }
@@ -76,13 +77,13 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   /// Returns true if the order status is one that should appear in 'Upcoming'.
   /// Upcoming orders are those not yet delivered or cancelled.
   bool _isUpcomingStatus(String status) {
-    // Statuses that mean the order is still in progress:
-    // assigned, accepted, at_pickup, picked_up, arrived
+    // Statuses that mean the order is still in progress but not yet picked up:
+    // assigned, accepted, at_pickup, arrived
+    // 'picked_up' is excluded: picked-up orders belong in the 'Active' tab only.
     final upcomingStatuses = {
       'assigned',
       'accepted',
       'at_pickup',
-      'picked_up',
       'arrived',
     };
     return upcomingStatuses.contains(status.toLowerCase());
@@ -93,6 +94,21 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     _loadingInFlight = true;
     final requestedTab = _tab;
     final requestedRange = _range;
+    final cacheKey = '$requestedTab|$requestedRange';
+    // Check cache first - if we have data, use it immediately to avoid loading screen,
+    // but still make a backend request to refresh/fetch fresh data.
+    if (_cache.containsKey(cacheKey)) {
+      // Use cached data immediately, then fetch fresh data in background.
+      final cachedList = _cache[cacheKey]!;
+      final filteredList = _applyTabFilter(cachedList, requestedTab, requestedRange);
+      if (!mounted) return;
+      setState(() {
+        _items.clear();
+        _items.addAll(filteredList);
+        _loading = false;
+      });
+    }
+    // Always make a backend request to get fresh data.
     if (mounted) setState(() => _loading = true);
     try {
       final query = <String, String>{'tab': requestedTab};
@@ -105,8 +121,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       if (!mounted) return;
       // Ignore stale responses after tab/range changes.
       if (requestedTab != _tab || requestedRange != _range) return;
-      // Apply tab-based status filtering.
+      // Apply tab-based status filtering and update cache.
       final filteredList = _applyTabFilter(list, requestedTab, requestedRange);
+      _cache[cacheKey] = list;
       setState(() {
         _items.clear();
         _items.addAll(filteredList);
@@ -156,8 +173,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   List<Map<String, dynamic>> _filterCompletedByRange(
       List<Map<String, dynamic>> list, String range) {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final weekStart = DateTime(now.year, now.month, now.day - (now.weekday - 1));
+    final todayIST = widget.state.getIstDate(now);
+    final weekStart = DateTime(todayIST.year, todayIST.month, todayIST.day -
+        (now.weekday - 1));
 
     return list.where((o) {
       final status = asString(o['status']).toLowerCase();
@@ -170,12 +188,11 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       final date = DateTime.tryParse('$deliveredAt');
       if (date == null) return false;
 
-      final istDate = DateTime(date.year, date.month, date.day)
-          .add(const Duration(hours: 5, minutes: 30));
+      final istDate = widget.state.getIstDate(date);
 
       switch (range) {
         case 'today':
-          return istDateEquals(istDate, today);
+          return istDate == todayIST;
         case 'week':
           return !date.isBefore(weekStart) && !date.isAfter(now);
         case 'month':
@@ -185,14 +202,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           return true;
       }
     }).toList();
-  }
-
-  /// Compares two DateTimes at the IST day level (UTC+5:30).
-  bool istDateEquals(DateTime a, DateTime b) {
-    final istA = a.toUtc().add(const Duration(hours: 5, minutes: 30));
-    final istB = b.toUtc().add(const Duration(hours: 5, minutes: 30));
-    return DateTime(istA.year, istA.month, istA.day) ==
-        DateTime(istB.year, istB.month, istB.day);
   }
 
   Future<void> _setOnline() async {
@@ -592,7 +601,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         child: BouncyTap(
                           onTap: () {
                             setState(() => _range = r.$2);
-                            _load();
                           },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),

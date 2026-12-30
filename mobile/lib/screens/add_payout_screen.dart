@@ -18,6 +18,64 @@ class AddPayoutScreen extends StatefulWidget {
 }
 
 class _AddPayoutScreenState extends State<AddPayoutScreen> {
+  static const Map<String, String> _knownBankPrefixes = {
+    'HDFC': 'HDFC Bank',
+    'SBIN': 'State Bank of India',
+    'SBI': 'State Bank of India',
+    'ICIC': 'ICICI Bank',
+    'UTIB': 'Axis Bank',
+    'AXIS': 'Axis Bank',
+    'KKBK': 'Kotak Mahindra Bank',
+    'PUNB': 'Punjab National Bank',
+    'BARB': 'Bank of Baroda',
+    'CNRB': 'Canara Bank',
+    'UBIN': 'Union Bank of India',
+    'IDIB': 'Indian Bank',
+    'IOBA': 'Indian Overseas Bank',
+    'BKID': 'Bank of India',
+    'CBIN': 'Central Bank of India',
+    'YESB': 'Yes Bank',
+    'INDB': 'IndusInd Bank',
+    'IDFB': 'IDFC First Bank',
+    'FDRL': 'Federal Bank',
+    'SIBL': 'South Indian Bank',
+    'KARB': 'Karnataka Bank',
+    'MAHB': 'Bank of Maharashtra',
+    'UCBA': 'UCO Bank',
+    'PSIB': 'Punjab & Sind Bank',
+    'CITI': 'Citibank',
+    'SCBL': 'Standard Chartered Bank',
+    'HSBC': 'HSBC Bank',
+    'DBSS': 'DBS Bank',
+    'RATN': 'RBL Bank',
+    'RBL': 'RBL Bank',
+    'BDBL': 'Bandhan Bank',
+    'PYTM': 'Paytm Payments Bank',
+    'AIRP': 'Airtel Payments Bank',
+    'IPOS': 'India Post Payments Bank',
+    'KVBL': 'Karur Vysya Bank',
+    'TMBL': 'Tamilnad Mercantile Bank',
+    'CIUB': 'City Union Bank',
+    'CSBK': 'CSB Bank',
+    'DCBL': 'DCB Bank',
+    'JAKA': 'Jammu & Kashmir Bank',
+    'ESFB': 'Equitas Small Finance Bank',
+    'AUBL': 'AU Small Finance Bank',
+    'UJVN': 'Ujjivan Small Finance Bank',
+  };
+
+  static String? _bankNameFromPrefix(String ifsc) {
+    if (ifsc.length >= 4) {
+      final four = _knownBankPrefixes[ifsc.substring(0, 4)];
+      if (four != null) return four;
+    }
+    if (ifsc.length >= 3) {
+      final three = _knownBankPrefixes[ifsc.substring(0, 3)];
+      if (three != null) return three;
+    }
+    return null;
+  }
+
   final _name = TextEditingController();
   final _acc = TextEditingController();
   final _acc2 = TextEditingController();
@@ -28,6 +86,11 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   bool _primary = true;
   bool _backup = true;
   bool _busy = false;
+  String _branch = '';
+  String _autoBank = '';
+  String _ifscStatus = 'idle'; // idle | loading | found | not_found | invalid | error
+  String? _ifscError;
+  int _ifscLookupSeq = 0;
 
   bool get _isUpi => widget.mode == 'upi';
 
@@ -35,13 +98,15 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   void initState() {
     super.initState();
     _name.text = widget.state.name;
-    for (final c in [_acc, _acc2, _ifsc, _upi]) {
+    for (final c in [_acc, _acc2, _upi]) {
       c.addListener(() => setState(() {}));
     }
+    _ifsc.addListener(_onIfscChanged);
   }
 
   @override
   void dispose() {
+    _ifsc.removeListener(_onIfscChanged);
     for (final c in [_name, _acc, _acc2, _ifsc, _bank, _upi]) {
       c.dispose();
     }
@@ -54,9 +119,110 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
   String get _upiText => _upi.text.trim().toLowerCase();
 
   bool get _accMatch => _accText.length >= 9 && _accText == _acc2Text;
-  bool get _ifscOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifscText);
+  bool get _ifscFormatOk => RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(_ifscText);
+  bool get _ifscVerified => _ifscStatus == 'found' && _autoBank.isNotEmpty;
   bool get _upiOk => RegExp(r'^[\w.-]{2,}@[a-z]{2,}$', caseSensitive: false).hasMatch(_upiText);
   String get _handle => '@${_upiText.split('@').length > 1 ? _upiText.split('@')[1] : ''}';
+
+  void _onIfscChanged() {
+    final seq = ++_ifscLookupSeq;
+    final ifsc = _ifscText;
+    final prefixBank = _bankNameFromPrefix(ifsc);
+    final canReplaceBank = _bank.text.trim().isEmpty || _bank.text.trim() == _autoBank;
+
+    if (!_ifscFormatOk) {
+      setState(() {
+        _branch = '';
+        if (ifsc.length >= 11) {
+          if (canReplaceBank) _bank.clear();
+          _autoBank = '';
+          _ifscStatus = 'invalid';
+          _ifscError = 'Enter a valid 11-character IFSC (e.g. HDFC0001234)';
+        } else {
+          _ifscStatus = 'idle';
+          _ifscError = null;
+          if (prefixBank != null && canReplaceBank) {
+            _autoBank = prefixBank;
+            _bank.text = prefixBank;
+          } else if (prefixBank == null && _bank.text.trim() == _autoBank) {
+            _bank.clear();
+            _autoBank = '';
+          }
+        }
+      });
+      return;
+    }
+    setState(() {
+      _ifscStatus = 'loading';
+      _ifscError = null;
+      _branch = '';
+      if (prefixBank != null && canReplaceBank) {
+        _autoBank = prefixBank;
+        _bank.text = prefixBank;
+      } else if (prefixBank == null && _bank.text.trim() == _autoBank) {
+        _bank.clear();
+        _autoBank = '';
+      }
+    });
+    _lookupBankFromIfsc(ifsc).then((res) {
+      if (!mounted || seq != _ifscLookupSeq) return;
+      final bankName = (res['bankName'] ?? '').trim();
+      final branch = (res['branch'] ?? '').trim();
+      if (bankName.isNotEmpty) {
+        setState(() {
+          _ifscStatus = 'found';
+          _ifscError = null;
+          _autoBank = bankName;
+          _bank.text = bankName;
+          _branch = branch;
+        });
+      } else {
+        setState(() {
+          _ifscStatus = 'not_found';
+          _ifscError = 'No bank found for this IFSC code';
+          _branch = '';
+          if (_bank.text.trim() == _autoBank) _bank.clear();
+          _autoBank = '';
+        });
+      }
+    }).catchError((Object e) {
+      if (!mounted || seq != _ifscLookupSeq) return;
+      final isNotFound = e is ApiException && (e.status == 404 || e.code == 'IFSC_NOT_FOUND');
+      final isInvalid = e is ApiException && (e.status == 400 || e.code == 'INVALID_IFSC');
+      setState(() {
+        _branch = '';
+        if (isNotFound) {
+          if (_bank.text.trim() == _autoBank) _bank.clear();
+          _autoBank = '';
+          _ifscStatus = 'not_found';
+          _ifscError = e.message.isNotEmpty ? e.message : 'No bank found for this IFSC code';
+        } else if (isInvalid) {
+          if (_bank.text.trim() == _autoBank) _bank.clear();
+          _autoBank = '';
+          _ifscStatus = 'invalid';
+          _ifscError = e.message.isNotEmpty ? e.message : 'Enter a valid 11-character IFSC';
+        } else {
+          if (prefixBank != null && (_bank.text.trim().isEmpty || _bank.text.trim() == _autoBank)) {
+            _autoBank = prefixBank;
+            _bank.text = prefixBank;
+          }
+          _ifscStatus = 'error';
+          _ifscError = null;
+        }
+      });
+    });
+  }
+
+  Future<Map<String, String>> _lookupBankFromIfsc(String ifsc) async {
+    final res = await widget.state.api.get('/v1/ifsc-lookup', query: {'ifsc': ifsc}, auth: false);
+    if (res is Map) {
+      return {
+        'bankName': '${res['bankName'] ?? ''}',
+        'branch': '${res['branch'] ?? ''}',
+      };
+    }
+    return {};
+  }
 
   Future<void> _saveBank() async {
     final nameErr = Validators.name(_name.text, what: "the account holder's name");
@@ -67,6 +233,12 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
     if (_accText != _acc2Text) return _fail("The account numbers don't match");
     final ifscErr = Validators.ifsc(_ifscText);
     if (ifscErr != null) return _fail(ifscErr);
+    if (_ifscStatus == 'loading') {
+      return _fail('Please wait while we verify the IFSC code');
+    }
+    if (_ifscStatus == 'not_found' || _ifscStatus == 'invalid') {
+      return _fail(_ifscError ?? 'Enter a valid IFSC code');
+    }
     if (_bank.text.trim().isNotEmpty && _bank.text.trim().length < 3) {
       return _fail('Enter a valid bank name');
     }
@@ -81,12 +253,13 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         'confirmAccountNumber': _acc2Text,
         'ifsc': _ifscText,
         if (_bank.text.trim().isNotEmpty) 'bankName': _bank.text.trim(),
+        if (_branch.trim().isNotEmpty) 'branch': _branch.trim(),
         'accountType': _type,
         'makePrimary': true,
       });
       if (!mounted) return;
       showToast(context, 'Bank account saved. Verification takes a few minutes.');
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) _fail(e is ApiException ? e.message : 'Could not save the account');
     } finally {
@@ -109,7 +282,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
       });
       if (!mounted) return;
       showToast(context, 'UPI ID saved. Verification takes a few minutes.');
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) _fail(e is ApiException ? e.message : 'Could not save the UPI ID');
     } finally {
@@ -204,16 +377,48 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         label: 'IFSC code',
         controller: _ifsc,
         placeholder: 'e.g. HDFC0001234',
-        ok: _ifscOk,
-        suffix: _ifscOk ? Pill(label: 'Valid', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg) : null,
+        ok: _ifscVerified,
+        suffix: _ifscStatus == 'loading'
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: C.green),
+              )
+            : _ifscVerified
+                ? Pill(label: 'Verified', bg: pillOk.bg, fg: pillOk.fg, dot: pillOk.fg)
+                : (_ifscStatus == 'not_found' || _ifscStatus == 'invalid')
+                    ? Pill(label: 'Invalid', bg: const Color(0xFFFDE0DD), fg: const Color(0xFFC92526), dot: const Color(0xFFC92526))
+                    : null,
       ),
-      DBox(x: 20, y: top + 368, w: 372, h: 73, r: 22, bg: const Color(0xFFEEF5DB), border: Border.all(color: const Color(0xFFDDEBC3))),
+      DBox(
+        x: 20,
+        y: top + 368,
+        w: 372,
+        h: 73,
+        r: 22,
+        bg: (_ifscStatus == 'not_found' || _ifscStatus == 'invalid')
+            ? const Color(0xFFFFF3F2)
+            : const Color(0xFFEEF5DB),
+        border: Border.all(
+          color: (_ifscStatus == 'not_found' || _ifscStatus == 'invalid')
+              ? const Color(0xFFF5C2BE)
+              : const Color(0xFFDDEBC3),
+        ),
+      ),
       Positioned(
         left: 35,
         top: top + 383,
         width: 44,
         height: 44,
-        child: const Center(child: Icon(LucideIcons.landmark, size: 20, color: C.green)),
+        child: Center(
+          child: Icon(
+            LucideIcons.landmark,
+            size: 20,
+            color: (_ifscStatus == 'not_found' || _ifscStatus == 'invalid')
+                ? const Color(0xFFC92526)
+                : C.green,
+          ),
+        ),
       ),
       Positioned(
         left: 90,
@@ -222,6 +427,10 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         height: 22,
         child: TextField(
           controller: _bank,
+          readOnly: _ifscStatus == 'loading',
+          onChanged: (_) {
+            if (_bank.text.trim() != _autoBank) _autoBank = '';
+          },
           style: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.ink),
           decoration: InputDecoration(
             filled: false,
@@ -233,19 +442,39 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
             focusedErrorBorder: InputBorder.none,
             isDense: true,
             contentPadding: EdgeInsets.zero,
-            hintText: tr(context, 'Bank name (e.g. HDFC Bank)'),
-            hintStyle: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
+            hintText: tr(
+              context,
+              _ifscStatus == 'loading'
+                  ? 'Looking up bank…'
+                  : _ifscStatus == 'not_found' || _ifscStatus == 'invalid'
+                      ? 'Bank not found'
+                      : _ifscStatus == 'error'
+                          ? 'Enter bank name manually'
+                          : 'Bank name',
+            ),
+            hintStyle: const TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w700, color: C.muted),
           ),
         ),
       ),
       DTxt(
-        _ifscOk ? 'Branch code ${_ifscText.substring(5)}' : 'Enter the IFSC from your cheque book',
+        _branch.isNotEmpty
+            ? _branch
+            : _ifscStatus == 'loading'
+                ? 'Fetching bank and branch details…'
+                : (_ifscStatus == 'not_found' || _ifscStatus == 'invalid') && _ifscError != null
+                    ? _ifscError!
+                    : _ifscStatus == 'error' && _ifscFormatOk
+                        ? 'Branch code ${_ifscText.substring(5)}'
+                        : 'Enter the 11-character IFSC from your cheque book',
         x: 90,
         y: top + 408,
+        w: 280,
         s: 12,
         wt: FontWeight.w500,
         lh: 16.8,
-        c: C.muted,
+        c: (_ifscStatus == 'not_found' || _ifscStatus == 'invalid')
+            ? const Color(0xFFC92526)
+            : C.muted,
       ),
       const DTxt('Account type', x: 20, y: top + 451, s: 13, wt: FontWeight.w600, lh: 18.2),
       for (var i = 0; i < 2; i++)

@@ -31,7 +31,7 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateMixin {
   List _methods = [];
   Map<String, dynamic>? _vehicle;
-  int _missing = 0;
+  int? _missing;
   int _expiring = 0;
   bool _out = false;
   late final AnimationController _enterCtrl;
@@ -39,6 +39,9 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   int _loadGeneration = 0;
   bool _methodsFailed = false;
   bool _vehicleFailed = false;
+
+  bool _isBicycleVehicle(Map<String, dynamic>? v) =>
+      v != null && v['type'] == 'bicycle';
 
   @override
   void initState() {
@@ -134,7 +137,9 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final l = l10nOf(context);
     final me = widget.state.partner ?? {};
-    final kycStatus = asString(me['kycStatus'], 'not_started');
+    final rawKycStatus = asString(me['kycStatus'], 'not_started');
+    final isFullSubmission = _missing == 0;
+    final kycStatus = (rawKycStatus == 'not_started' && !_documentsFailed && isFullSubmission) ? 'in_review' : rawKycStatus;
     final kycColor = _kycColors[kycStatus] ?? _kycColors['not_started']!;
     final primary = _methods.where((m) => asBool(m['isPrimary'])).toList();
     final method = primary.isNotEmpty
@@ -204,8 +209,8 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                       title: l.documentsTitle,
                                       right: _documentsFailed
                                           ? _pill('Unavailable')
-                                          : _missing > 0
-                                              ? _pill(l.docsToUpload(_missing))
+                                          : (_missing != null && _missing! > 0)
+                                              ? _pill(l.docsToUpload(_missing!))
                                               : _expiring > 0
                                                   ? _pill(l.docsExpiring(_expiring))
                                                   : null,
@@ -224,10 +229,12 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                                           ? 'Unavailable'
                                           : _vehicle == null
                                               ? l.notAdded
-                                              : asString(
-                                                  _vehicle!['registrationNumber'],
-                                                  l.notAdded,
-                                                ),
+                                              : _isBicycleVehicle(_vehicle)
+                                                  ? l.bicycle
+                                                  : asString(
+                                                      _vehicle!['registrationNumber'],
+                                                      l.notAdded,
+                                                    ),
                                       onTap: () =>
                                           _push(VehicleScreen(state: widget.state)),
                                     ),

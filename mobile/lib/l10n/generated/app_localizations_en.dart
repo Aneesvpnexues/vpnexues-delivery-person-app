@@ -219,6 +219,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vehicleTitle => 'Vehicle';
 
   @override
+  String get bicycle => 'Bicycle';
+
+  @override
   String get secAppSupport => 'APP & SUPPORT';
 
   @override

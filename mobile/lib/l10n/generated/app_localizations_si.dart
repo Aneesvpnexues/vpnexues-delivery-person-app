@@ -219,6 +219,9 @@ class AppLocalizationsSi extends AppLocalizations {
   String get vehicleTitle => 'වාහනය';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'යෙදුම සහ සහායනය';
 
   @override

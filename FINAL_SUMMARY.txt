@@ -1,0 +1,35 @@
+NOTIFICATIONS FIX - SUMMARY
+============================
+
+Two critical fixes have been applied to the backend:
+
+FIX 1: Missing 'payout' category notification
+---------------------------------------------
+File: backend/src/main/java/com/vpnexues/partner/service/MoneyService.java
+Line: 234 (added after wallet_ledger insert)
+The instantPayout() method was creating payout records and ledger entries
+but never inserting a 'payout' category notification into the notifications table.
+FIX: Added db.update("INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES (?, 'payout', ?, ?, ?)", ...)
+
+FIX 2: PostgreSQL NULL partner_id bug
+--------------------------------------
+File: backend/src/main/java/com/vpnexues/partner/service/EngagementService.java
+Line: 41-43 (added at start of notifications() method)
+In PostgreSQL, WHERE partner_id = NULL always evaluates to FALSE, matching zero rows.
+If current.partnerId() returned null, the query would silently return zero notifications.
+FIX: Added null check: if (pid == null || pid.isEmpty()) { return Json.map("items", new ArrayList<>(), "unreadCount", 0); }
+
+WHAT THESE FIXES ENABLE:
+- Payouts tab: Now shows 'payout' notifications when instant payouts are made
+- All tab: Properly shows all notifications instead of silently returning zero rows
+- Account tab: Continues to show welcome notifications from sign-up
+
+NEXT STEPS:
+1. Make an instant payout in the app
+2. Log out and log back in
+3. Check all three tabs (All, Payouts, Account)
+4. If still empty, verify /v1/me returns partner info and DB has notification rows
+
+The root causes were:
+1. Missing INSERT INTO notifications in MoneyService.instantPayout()
+2. PostgreSQL WHERE partner_id = NULL matching zero rows (not an equality match)

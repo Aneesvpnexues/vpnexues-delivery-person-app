@@ -88,6 +88,17 @@ class _DocsScreenState extends State<DocsScreen> {
     ('selfie', 0),
   ];
 
+  static const _vehicleDocTypes = {
+    'driving_licence',
+    'vehicle_rc',
+    'vehicle_insurance',
+    'pucc',
+  };
+
+  List<(String, int)> get _visibleGrid => widget.state.isBicycleVehicle
+      ? _grid.where((e) => !_vehicleDocTypes.contains(e.$1)).toList()
+      : _grid;
+
   static const _thumbs = [
     [Color(0xFFE6F1CF), Color(0xFFD5E6B4)],
     [Color(0xFFE0EFF5), Color(0xFFC2E1EC)],
@@ -389,20 +400,31 @@ class _DocsScreenState extends State<DocsScreen> {
       }
     }
 
-    final attention = byType.values.where(_needsAttention).toList();
+    final attention = byType.values
+        .where(
+          (d) =>
+              !widget.state.isBicycleVehicle ||
+              !_vehicleDocTypes.contains(asString(d['type'])),
+        )
+        .where(_needsAttention)
+        .toList();
 
     final missing = (_data?.missing ?? const <String>[])
         .where(
           (t) =>
-              !widget.state.api.isLocalSession ||
-              !widget.state.localDocuments.containsKey(
-                AppState.documentTypeKey(t),
-              ),
+              (!widget.state.isBicycleVehicle ||
+                  !_vehicleDocTypes.contains(AppState.documentTypeKey(t))) &&
+              (!widget.state.api.isLocalSession ||
+                  !widget.state.localDocuments.containsKey(
+                    AppState.documentTypeKey(t),
+                  )),
         )
         .toList();
-    // Driving licence, RC and insurance are mandatory, even when the
-    // server does not list them.
-    if (_data != null && _data!.requiredCount == null) {
+    // Driving licence, RC and insurance are mandatory for motor vehicles, even
+    // when the server does not list them. Bicycles do not need them.
+    if (_data != null &&
+        _data!.requiredCount == null &&
+        !widget.state.isBicycleVehicle) {
       for (final t in ['driving_licence', 'vehicle_rc', 'vehicle_insurance']) {
         if (byType[t] == null && !missing.contains(t)) missing.add(t);
       }
@@ -411,21 +433,33 @@ class _DocsScreenState extends State<DocsScreen> {
 
     // Use the standard grid unless the backend reports document types outside
     // it (for example `passport`); in that case show only backend types.
-    final standardTypes = _grid.map((e) => e.$1).toSet();
+    final grid = _visibleGrid;
+    final standardTypes = grid.map((e) => e.$1).toSet();
     final backendTypes = <String>[
       for (final d in docs) asString(d['type']),
       ...missing,
-    ].where((t) => t.isNotEmpty).toSet().toList();
+    ]
+        .where(
+          (t) =>
+              t.isNotEmpty &&
+              (!widget.state.isBicycleVehicle ||
+                  !_vehicleDocTypes.contains(AppState.documentTypeKey(t))),
+        )
+        .toSet()
+        .toList();
     final hasCustomType = backendTypes.any(
       (t) => !standardTypes.contains(AppState.documentTypeKey(t)),
     );
     final types = hasCustomType
         ? backendTypes
-        : _grid.map((e) => e.$1).toList();
+        : grid.map((e) => e.$1).toList();
 
     // Each missing type is listed once, so it is counted once.
     final toUpload = <String>{
-      for (final t in [...missing, ...DocumentStatus.requiredTypes])
+      for (final t in [
+        ...missing,
+        ...DocumentStatus.requiredTypesForVehicle(widget.state.vehicleType),
+      ])
         AppState.documentTypeKey(t),
     }.where((t) => byType[t] == null).toList();
 

@@ -21,6 +21,24 @@ class LocalDemoClient extends http.BaseClient {
   static const String demoDeliveryCode = '7391';
 
   int _ledgerSeq = 0;
+  int _notifSeq = 0;
+
+  void _notify(
+    String category,
+    String title,
+    String body, {
+    String? actionUrl,
+    DateTime? at,
+  }) {
+    notifications.insert(0, {
+      'id': 'local-notif-${++_notifSeq}',
+      'category': category,
+      'title': title,
+      'body': body,
+      'actionUrl': ?actionUrl,
+      'createdAt': (at ?? DateTime.now()).toUtc().toIso8601String(),
+    });
+  }
 
   final List<Map<String, dynamic>> contacts = [
     {
@@ -390,6 +408,13 @@ class LocalDemoClient extends http.BaseClient {
       'createdAt': now.toIso8601String(),
     };
     orders.insert(0, order);
+    _notify(
+      'order',
+      'New order assigned',
+      'Order #$code is waiting for you.',
+      actionUrl: '/orders/$id',
+      at: now,
+    );
     return order;
   }
 
@@ -428,6 +453,12 @@ class LocalDemoClient extends http.BaseClient {
         order['acceptedAt'] = now;
         record('accepted');
         order['timeline'] = timeline;
+        _notify(
+          'order',
+          'Order accepted',
+          'You accepted order #${order['orderCode']}',
+          actionUrl: '/orders/${order['id']}',
+        );
         return order;
       case 'reject':
         if (order['status'] != 'assigned' && order['status'] != 'accepted') {
@@ -438,6 +469,11 @@ class LocalDemoClient extends http.BaseClient {
         order['rejectReason'] = body['reason'];
         record('cancelled');
         order['timeline'] = timeline;
+        _notify(
+          'order',
+          'Order rejected',
+          'You rejected order #${order['orderCode']}',
+        );
         return {'ok': true};
       case 'crates':
         if (parts.length >= 3 && parts[2] == 'scan') {
@@ -474,6 +510,12 @@ class LocalDemoClient extends http.BaseClient {
         order['pickedUpAt'] = now;
         record('picked_up');
         order['timeline'] = timeline;
+        _notify(
+          'order',
+          'Order picked up',
+          'You picked up order #${order['orderCode']}',
+          actionUrl: '/orders/${order['id']}',
+        );
         return order;
       case 'arrive':
         if (order['status'] != 'picked_up') {
@@ -483,6 +525,12 @@ class LocalDemoClient extends http.BaseClient {
         order['arrivedAt'] = now;
         record('arrived');
         order['timeline'] = timeline;
+        _notify(
+          'order',
+          'Arrived at drop location',
+          'You arrived at the customer for order #${order['orderCode']}',
+          actionUrl: '/orders/${order['id']}',
+        );
         return {'status': 'arrived'};
       case 'deliver':
         if (order['status'] != 'arrived') {
@@ -496,6 +544,20 @@ class LocalDemoClient extends http.BaseClient {
         record('delivered');
         order['timeline'] = timeline;
         final earned = _creditOrder(order, DateTime.parse(now));
+        _notify(
+          'order',
+          'Delivery completed · #${order['orderCode']}',
+          '₹${(earned / 100).toStringAsFixed(2)} earned',
+          actionUrl: '/orders/${order['id']}',
+        );
+        if (earned > 0) {
+          _notify(
+            'payout',
+            'Earnings credited',
+            '₹${(earned / 100).toStringAsFixed(2)} credited for order #${order['orderCode']}',
+            actionUrl: '/payouts',
+          );
+        }
         return {'status': 'delivered', 'earnedPaise': earned};
       case 'feedback':
         order['dropOffEase'] = body['dropOffEase'];
@@ -505,6 +567,19 @@ class LocalDemoClient extends http.BaseClient {
     }
   }
 
+  static const Map<String, Map<String, String>> _demoIfsc = {
+    'HDFC0001234': {'bankName': 'HDFC Bank', 'branch': 'PARK STREET'},
+    'SBIN0001234': {'bankName': 'State Bank of India', 'branch': 'HAJIGANJ'},
+  };
+
+  Map<String, dynamic>? _lookupDemoIfsc(String raw) {
+    final ifsc = raw.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) return null;
+    final known = _demoIfsc[ifsc];
+    if (known == null) return null;
+    return Map<String, dynamic>.from(known);
+  }
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
@@ -512,6 +587,26 @@ class LocalDemoClient extends http.BaseClient {
     final route = start < 0 ? '' : path.substring(start);
     if (request.method == 'GET') {
       switch (route) {
+        case '/v1/ifsc-lookup':
+          final rawIfsc = (request.url.queryParameters['ifsc'] ?? '').trim().toUpperCase();
+          if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(rawIfsc)) {
+            return _reply({
+              'error': {
+                'code': 'INVALID_IFSC',
+                'message': 'Enter a valid 11-character IFSC',
+              },
+            }, 400);
+          }
+          final result = _lookupDemoIfsc(rawIfsc);
+          if (result == null) {
+            return _reply({
+              'error': {
+                'code': 'IFSC_NOT_FOUND',
+                'message': 'No bank found for this IFSC code',
+              },
+            }, 404);
+          }
+          return _reply(result);
         case '/v1/me':
           return _reply(partner);
         case '/v1/me/settings':
@@ -551,7 +646,26 @@ class LocalDemoClient extends http.BaseClient {
                 .length,
           });
         case '/v1/transactions':
-          return _reply({'items': transactions});
+          final filter = request.url.queryParameters['filter'];
+          if (filter == null || filter == 'all') {
+            return _reply({'items': transactions});
+          }
+          final filtered = <Map<String, dynamic>>[];
+          for (final t in transactions) {
+            final type = t['type'] as String?;
+            if (filter == 'earnings' &&
+                ['delivery_base', 'delivery_distance', 'tip']
+                    .contains(type)) {
+              filtered.add(t);
+            } else if (filter == 'payouts' && type == 'payout') {
+              filtered.add(t);
+            } else if (filter == 'bonuses' && type == 'bonus') {
+              filtered.add(t);
+            } else if (filter == 'deductions' && type == 'deduction') {
+              filtered.add(t);
+            }
+          }
+          return _reply({'items': filtered});
         case '/v1/earnings/summary':
           return _reply(
             _earningsSummary(

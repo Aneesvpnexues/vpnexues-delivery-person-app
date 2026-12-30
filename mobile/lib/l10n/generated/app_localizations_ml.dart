@@ -219,6 +219,9 @@ class AppLocalizationsMl extends AppLocalizations {
   String get vehicleTitle => 'വാഹനം';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'ആപ്പും സഹായവും';
 
   @override

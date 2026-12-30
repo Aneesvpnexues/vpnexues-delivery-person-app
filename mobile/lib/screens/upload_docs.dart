@@ -35,7 +35,7 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
   bool _picking = false;
   final ImagePicker _picker = ImagePicker();
 
-  static const _docs = [
+  static const _allDocs = [
     _DocItem(
       id: 'aadhaar',
       title: 'Aadhaar card',
@@ -78,7 +78,12 @@ class _UploadDocsScreenState extends State<UploadDocsScreen> {
     ),
   ];
 
-  int get _uploadedCount => _uploaded.values.where((v) => v).length;
+  List<_DocItem> get _docs => widget.state.isBicycleVehicle
+      ? _allDocs.where((d) => d.id != 'dl' && d.id != 'rc').toList()
+      : _allDocs;
+
+  int get _uploadedCount =>
+      _docs.where((d) => _uploaded[d.id] == true).length;
   double get _progress => _uploadedCount / _docs.length;
 
   @override

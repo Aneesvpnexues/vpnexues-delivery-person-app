@@ -168,7 +168,12 @@ export default async function orderRoutes(app: FastifyInstance) {
           [pid, type, amt, id, desc], db)
         creditedPaise += inserted.reduce((sum, row) => sum + Number(row.amount_paise), 0)
       }
-      return { ok: true as const, earnedPaise: o.pay_base_paise + o.pay_distance_paise + o.tip_paise, creditedPaise }
+      const totalEarned = o.pay_base_paise + o.pay_distance_paise + o.tip_paise
+      await query(
+        `INSERT INTO notifications (partner_id, category, title, body, action_url) VALUES ($1, 'order', $2, $3, $4)`,
+        [pid, `Delivery completed · #${o.order_code}`, `₹${(totalEarned / 100).toFixed(2)} earned`, `/orders/${id}`], db
+      )
+      return { ok: true as const, earnedPaise: totalEarned, creditedPaise }
     })
     // Wrong-code counter must persist, so the 400 is raised after the transaction commits.
     if (!result.ok) throw new AppError(400, 'CODE_INVALID', 'That code is not correct. Ask the customer to check their app')

@@ -599,7 +599,7 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
         const SizedBox(height: 8),
         const Text(
-          'Takes about 5 minutes. Keep your Aadhaar, driving licence and bank details ready.',
+          'Takes about 5 minutes. Keep your Aadhaar, PAN and bank details ready.',
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 13.2,

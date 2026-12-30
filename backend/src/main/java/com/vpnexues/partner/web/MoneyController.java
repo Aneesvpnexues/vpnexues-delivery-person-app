@@ -28,6 +28,16 @@ public class MoneyController {
         return ResponseEntity.status(201).body(service.addPayoutMethod(body));
     }
 
+    @PostMapping("/ifsc-lookup")
+    public Dtos.IfscLookupResponse ifscLookup(@RequestBody(required = false) Dtos.IfscLookupRequest request) {
+        return service.ifscLookup(request == null ? null : request.ifsc());
+    }
+
+    @GetMapping("/ifsc-lookup")
+    public Dtos.IfscLookupResponse ifscLookupByQuery(@RequestParam(required = false) String ifsc) {
+        return service.ifscLookup(ifsc);
+    }
+
     @PutMapping("/payout-methods/{id}/primary")
     public Map<String, Object> primary(@PathVariable String id) {
         return service.makePrimary(id);

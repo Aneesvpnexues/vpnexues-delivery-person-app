@@ -48,6 +48,7 @@ app:
   firebase-service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
   firebase-project-id: ${FIREBASE_PROJECT_ID:vpnexues-otp-and-img-s}
   cors-origins: ${APP_CORS_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://localhost:3000,http://localhost:8080,http://localhost:5199,http://localhost:5200}
+  ifsc-api-base-url: ${APP_IFSC_API_BASE_URL:https://ifsc.razorpay.com}
   upload-dir: ${APP_UPLOAD_DIR:./uploads}
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8080}
   instant-payout-fee-paise: ${APP_INSTANT_PAYOUT_FEE_PAISE:1000}

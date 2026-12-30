@@ -219,6 +219,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get vehicleTitle => 'वाहन';
 
   @override
+  String get bicycle => ' bicycle';
+
+  @override
   String get secAppSupport => 'ऐप और सहायता';
 
   @override

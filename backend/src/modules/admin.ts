@@ -8,7 +8,7 @@ import { numericCode, sha256 } from '../lib/crypto.js'
 import { requireRole } from '../lib/auth.js'
 import { presignDownload } from '../aws/s3.js'
 import { phoneSchema } from './auth.js'
-import { REQUIRED_DOCS } from './documents.js'
+import { partnerVehicleType, requiredDocsForVehicle } from './documents.js'
 
 /**
  * Ops console API — /v1/admin. Staff sign in with email + password and receive an 8-hour JWT (typ 'admin').
@@ -192,7 +192,8 @@ export default async function adminRoutes(app: FastifyInstance) {
                   OR (l.entity = 'document' AND l.entity_id IN (SELECT id::text FROM partner_documents WHERE partner_id = $2))
                ORDER BY l.id DESC LIMIT 15`, [id, id]),
       ])
-      return { ...p, documents, vehicle, payoutMethods, stats, orders, emergencyContacts: emergency, history, requiredDocuments: REQUIRED_DOCS }
+      const vehicleType = (vehicle as { type?: string } | null)?.type ?? (p as { vehicle_type?: string }).vehicle_type
+      return { ...p, documents, vehicle, payoutMethods, stats, orders, emergencyContacts: emergency, history, requiredDocuments: requiredDocsForVehicle(vehicleType) }
     })
 
     r.patch('/partners/:id', ops, async (req) => {
@@ -346,10 +347,11 @@ export default async function adminRoutes(app: FastifyInstance) {
         await audit(db, req, `document.${b.decision}`, 'document', id, { type: d.type, partnerId: d.partner_id, reason: b.reason })
 
         // KYC is complete once every required document is verified.
+        const requiredDocs = requiredDocsForVehicle(await partnerVehicleType(d.partner_id, db))
         const done = await one<{ n: number }>(
           `SELECT count(*)::int AS n FROM partner_documents WHERE partner_id = $1 AND status = 'verified' AND type = ANY($2)`,
-          [d.partner_id, REQUIRED_DOCS], db)
-        const allVerified = done!.n === REQUIRED_DOCS.length
+          [d.partner_id, requiredDocs], db)
+        const allVerified = done!.n === requiredDocs.length
         const kyc = allVerified ? 'verified' : b.decision === 'rejected' ? 'rejected' : 'in_review'
         const partner = await one(`UPDATE partners SET kyc_status = CASE WHEN kyc_status = 'verified' THEN kyc_status ELSE $2::kyc_status END
           WHERE id = $1 RETURNING kyc_status`, [d.partner_id, kyc], db)
