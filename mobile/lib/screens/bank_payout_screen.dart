@@ -50,8 +50,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
   int get _receiveRupees =>
       (_amountRupees - _feeRupees).clamp(0, 1 << 30).toInt();
   int get _balanceRupees => widget.availableBalancePaise ~/ 100;
-  int get _eligibleRupees =>
-      (_balanceRupees - _feeRupees).clamp(0, _balanceRupees);
+  int get _eligibleRupees => _balanceRupees;
 
   @override
   void initState() {
@@ -115,9 +114,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
     }
     if (_amountRupees > _eligibleRupees) {
       setState(
-        () => _error = _instant
-            ? 'Amount plus the ₹10 fee cannot exceed your available balance.'
-            : 'Amount cannot be higher than your available balance.',
+        () => _error = 'Amount cannot be higher than your available balance.',
       );
       return;
     }
@@ -334,10 +331,10 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                       const SizedBox(height: 9),
                                       _summaryRow(
                                         _instant
-                                            ? 'Instant fee (from balance)'
+                                            ? 'Instant fee (from payout)'
                                             : 'Payout fee',
                                         _instant
-                                            ? '₹${_feeRupees.toStringAsFixed(2)}'
+                                            ? '-₹${_feeRupees.toStringAsFixed(2)}'
                                             : '₹0.00',
                                       ),
                                       const SizedBox(height: 9),
@@ -346,7 +343,9 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                         '₹${_receiveRupees.toStringAsFixed(2)}',
                                         emphasize: true,
                                       ),
-                                      if (_error != null) ...[
+                                      if (_error != null ||
+                                          (_instant &&
+                                              _amountRupees > _eligibleRupees)) ...[
                                         const SizedBox(height: 7),
                                         Row(
                                           crossAxisAlignment:
@@ -356,7 +355,8 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                               child: Semantics(
                                                 liveRegion: true,
                                                 child: Text(
-                                                  _error!,
+                                                  _error ??
+                                                      'Amount cannot exceed your available balance (₹$_eligibleRupees).',
                                                   maxLines: 2,
                                                   style: const TextStyle(
                                                     color: Color(0xFFB42318),
@@ -398,7 +398,10 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                         child: ElevatedButton(
                                           onPressed: _busy ||
                                                   !_instant ||
-                                                  (!_uncertain && _amountRupees < 100)
+                                                  (!_uncertain &&
+                                                      (_amountRupees < 100 ||
+                                                          _amountRupees >
+                                                              _eligibleRupees))
                                               ? null
                                               : (_uncertain
                                                     ? _checkPayoutStatus
@@ -431,7 +434,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                                   _uncertain
                                                       ? 'CHECK PAYOUT STATUS'
                                                       : (_instant
-                                                            ? 'TRANSFER ₹$_amountRupees NOW'
+                                                            ? 'WITHDRAW ₹$_receiveRupees NOW'
                                                             : 'WEEKLY PAYOUT SELECTED'),
                                                   style: const TextStyle(
                                                     fontSize: 14,

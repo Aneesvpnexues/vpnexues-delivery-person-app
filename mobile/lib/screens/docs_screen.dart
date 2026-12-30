@@ -404,7 +404,7 @@ class _DocsScreenState extends State<DocsScreen> {
         .where(
           (d) =>
               !widget.state.isBicycleVehicle ||
-              !_vehicleDocTypes.contains(asString(d['type'])),
+              !_vehicleDocTypes.contains(AppState.documentTypeKey(asString(d['type']))),
         )
         .where(_needsAttention)
         .toList();
@@ -754,7 +754,7 @@ class _DocsScreenState extends State<DocsScreen> {
         );
       }
 
-      final message = attentionReasons.join('. ') + '.';
+      final message = '${attentionReasons.join('. ')}.';
 
       return Container(
         padding: const EdgeInsets.all(14),

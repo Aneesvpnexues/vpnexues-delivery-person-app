@@ -8,7 +8,7 @@ import { config } from '../config.js'
 
 const LIST_COLS = `o.id, o.order_code, o.status, o.customer_name, o.drop_address, o.distance_km, o.eta_minutes, o.scheduled_for,
   (o.pay_base_paise + o.pay_distance_paise + o.tip_paise) AS earning_paise, o.created_at, o.delivered_at,
-  h.name AS hub_name, (SELECT count(*) FROM order_crates c WHERE c.order_id = o.id) AS crate_count`
+  h.name AS hub_name, (SELECT count(*)::int FROM order_crates c WHERE c.order_id = o.id) AS crate_count`
 
 const point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).partial()
 
@@ -57,7 +57,8 @@ export default async function orderRoutes(app: FastifyInstance) {
       `SELECT o.id, o.order_code, o.status, o.customer_name, o.drop_address, o.drop_lat, o.drop_lng, o.drop_instructions, o.leave_at_door,
               o.distance_km, o.eta_minutes, o.scheduled_for, o.pay_base_paise, o.pay_distance_paise, o.tip_paise,
               -- never expose the customer's real number; the app calls through a masked line
-              '+91 ••••• ' || right(o.customer_phone, 5) AS customer_phone_masked,
+              CASE WHEN NULLIF(trim(o.customer_phone), '') IS NOT NULL THEN '+91 ••••• ' || right(o.customer_phone, 5) ELSE 'Masked line' END AS customer_phone_masked,
+              (SELECT count(*)::int FROM order_crates c WHERE c.order_id = o.id) AS crate_count,
               json_build_object('id', h.id, 'name', h.name, 'address', h.address, 'lat', h.lat, 'lng', h.lng) AS pickup,
               COALESCE((SELECT json_agg(json_build_object('id', c.id, 'position', c.position, 'label', c.label, 'weightGrams', c.weight_grams, 'scanned', c.scanned_at IS NOT NULL,
                                                    'trialQr', CASE WHEN $3 THEN c.qr_code END) ORDER BY c.position)
@@ -178,6 +179,24 @@ export default async function orderRoutes(app: FastifyInstance) {
     // Wrong-code counter must persist, so the 400 is raised after the transaction commits.
     if (!result.ok) throw new AppError(400, 'CODE_INVALID', 'That code is not correct. Ask the customer to check their app')
     return { status: 'delivered', earnedPaise: result.earnedPaise, creditedPaise: result.creditedPaise }
+  })
+
+  /** Initiate a masked customer call without exposing the customer's real phone number. */
+  app.post('/:id/call', async (req) => {
+    const { id } = parse(z.object({ id: z.uuid() }), req.params)
+    const o = await one<{ id: string; status: string; customer_phone: string | null }>(
+      `SELECT id, status, customer_phone FROM orders WHERE id = $1 AND partner_id = $2`,
+      [id, partnerId(req)],
+    )
+    if (!o) throw notFound('Order')
+    if (['delivered', 'cancelled'].includes(o.status)) {
+      throw new AppError(409, 'BAD_ORDER_STATE', 'Customer calls are only available for active orders')
+    }
+    const maskedNumber = o.customer_phone && o.customer_phone.trim().length > 0
+      ? `+91 ••••• ${o.customer_phone.trim().slice(-5)}`
+      : 'Masked line'
+    const proxyNumber = (process.env.CALL_MASKED_NUMBER ?? '').trim() || null
+    return { maskedNumber, dialNumber: proxyNumber }
   })
 
   /** "How was the drop-off?" after delivery. */

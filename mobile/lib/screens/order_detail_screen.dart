@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/delivery_order_listener.dart';
 import '../core/format.dart';
+import '../core/order_actions.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'handover_screen.dart';
@@ -83,6 +83,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       final res = await widget.state.api.get('/v1/orders/${widget.orderId}');
       if (!mounted) return;
       final order = res is Map ? Map<String, dynamic>.from(res) : null;
+      if (order != null) widget.state.upsertOrder(order);
       setState(() {
         _order = order;
         _loading = false;
@@ -168,6 +169,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         await widget.state.api.post('/v1/orders/${widget.orderId}/accept');
         await DeliveryOrderListener.instance.stopAlert();
         if (!mounted) return;
+        final accepted = {...o, 'status': 'accepted'};
+        widget.state.upsertOrder(accepted);
+        setState(() => _order = accepted);
         showToast(context, 'Order accepted. Head to the hub.');
         await _load();
       } catch (e) {
@@ -228,6 +232,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         'reason': 'Rejected by partner',
       });
       if (!mounted) return;
+      widget.state.upsertOrder({...o, 'status': 'cancelled', 'cancelReason': 'Rejected by partner'});
       showToast(context, 'Order rejected.');
       Navigator.of(context).maybePop();
     } catch (e) {
@@ -239,27 +244,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
   }
 
-  Future<void> _navigate(Map<String, dynamic> o, bool toPickup) async {
-    if (widget.isDemo) {
-      showToast(context, 'Navigation is unavailable for demo orders.');
-      return;
-    }
-
-    final lat = toPickup
-        ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lat'] : null)
-        : asDouble(o['dropLat']);
-    final lng = toPickup
-        ? asDouble((o['pickup'] is Map) ? (o['pickup'] as Map)['lng'] : null)
-        : asDouble(o['dropLng']);
-    final uri = Uri.parse(
-      'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=two-wheeler',
-    );
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (mounted) showToast(context, 'Could not open Maps');
-    }
-  }
+  Future<void> _navigate(Map<String, dynamic> o, bool toPickup) =>
+      openOrderMaps(context, o, toPickup: toPickup);
 
   void _goHome() {
     widget.state.setHomeTabIndex(0);
@@ -586,9 +572,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             icon: LucideIcons.phone,
             x: 328,
             y: 611,
-            onTap: () => showToast(
+            onTap: () => callMaskedCustomer(
               context,
-              'Calls connect through a masked number (${asString(o['customerPhoneMasked'])}). Coming soon.',
+              widget.state,
+              o,
+              isDemo: widget.isDemo,
             ),
           ),
 

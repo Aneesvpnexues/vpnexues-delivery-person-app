@@ -250,8 +250,19 @@ function creditInRange(c: PendingCredit, range: string) {
     return day >= today - ((weekday + 6) % 7) && day <= today
   }
   const dt = new Date(day * DAY_MS)
-  if (range === 'month') return dt.getUTCFullYear() === new Date(today * DAY_MS).getUTCFullYear() && dt.getUTCMonth() === new Date(today * DAY_MS).getUTCMonth()
-  if (range === 'year') return dt.getUTCFullYear() === new Date(today * DAY_MS).getUTCFullYear()
+  const todayDt = new Date(today * DAY_MS)
+  if (range === 'month') return dt.getUTCFullYear() === todayDt.getUTCFullYear() && dt.getUTCMonth() === todayDt.getUTCMonth()
+  if (range === 'year') {
+    const at = new Date(c.deliveredAt)
+    if (Number.isNaN(+at)) return false
+    const day = istDayNumber(at)
+    const today = istDayNumber(new Date())
+    const now = new Date()
+    const currentYear = now.getFullYear()
+    const jan1Utc = new Date(Date.UTC(currentYear, 0, 1))
+    const jan1Day = istDayNumber(jan1Utc)
+    return day >= jan1Day && day <= today
+  }
   return true
 }
 

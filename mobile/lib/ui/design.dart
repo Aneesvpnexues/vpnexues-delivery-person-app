@@ -1421,6 +1421,25 @@ void showToast(BuildContext context, String message) {
           ? ScaffoldMessenger.maybeOf(Navigator.of(context).context)
           : null);
   if (messenger == null) return;
+  final isCanvas =
+      context.findAncestorWidgetOfExactType<DesignCanvas>() != null;
+  final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final screenSize = MediaQuery.sizeOf(context);
+  final screenH = screenSize.height;
+  // Keep floating alerts clear of BottomNav, swipe bars and bottom action
+  // buttons. Canvas screens place their primary action button at y=781 in
+  // design coordinates; on tall phones the canvas stretches vertically, so
+  // account for the rendered scale instead of using a fixed margin.
+  final canvasScale = screenSize.width > 600
+      ? math.min(1.0, math.min(screenSize.width / kDesignW, screenH / kDesignH))
+      : math.min(screenSize.width / kDesignW, screenH / kMinCanvasH);
+  final buttonClearance = isCanvas
+      ? screenH - (781.0 * canvasScale) + 8.0
+      : 112.0 + bottomInset;
+  final bottomMargin = math.min(
+    screenH * 0.28,
+    isCanvas ? math.max(144.0, buttonClearance) : buttonClearance,
+  );
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -1436,7 +1455,7 @@ void showToast(BuildContext context, String message) {
         ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        margin: EdgeInsets.fromLTRB(20, 0, 20, bottomMargin),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         duration: const Duration(seconds: 3),
       ),

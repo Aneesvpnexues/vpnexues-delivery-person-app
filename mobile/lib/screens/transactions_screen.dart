@@ -66,6 +66,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
     return _items.where((item) {
       final type = item['type'] as String?;
+      // If the backend already filtered the rows and omitted a type, keep the
+      // row instead of hiding valid transactions from the user.
+      if (type == null || type.isEmpty) return true;
       return _typeToFilterCategory[type] == _cat;
     }).toList();
   }

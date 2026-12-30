@@ -82,6 +82,7 @@ class ApiClient {
   String? sessionId;
   String? partnerId;
   void Function()? onSessionExpired;
+  bool _sessionExpiredNotified = false;
 
   Future<bool>? _refreshing;
   Future<void>? _expiring;
@@ -355,6 +356,7 @@ class ApiClient {
     expiresAt = pair.expiresAt;
     sessionId = pair.sessionId;
     partnerId = null;
+    _sessionExpiredNotified = false;
     return epoch;
   }
 
@@ -379,6 +381,12 @@ class ApiClient {
 
   Future<void> removePendingLogout(String token) =>
       _serializeStorage(() => _vault.removePendingRevocation(token));
+
+  void _notifySessionExpired() {
+    if (_sessionExpiredNotified) return;
+    _sessionExpiredNotified = true;
+    onSessionExpired?.call();
+  }
 
   Future<void> clearIfSessionGeneration(int epoch) async {
     if (epoch == _sessionEpoch) await clear();
@@ -408,7 +416,7 @@ class ApiClient {
     try {
       await clear();
     } finally {
-      onSessionExpired?.call();
+      _notifySessionExpired();
     }
   }
 
@@ -509,22 +517,14 @@ class ApiClient {
     } on TimeoutException catch (e) {
       _logDocumentRequest(method, normalizedPath, 0, stopwatch,
           exceptionType: e.runtimeType.toString());
-      throw ApiException(0, 'TIMEOUT', 'The request timed out. Please check your connection and try again.');
-    } on http.ClientException catch (e) {
-      _logDocumentRequest(method, normalizedPath, 0, stopwatch,
-          exceptionType: e.runtimeType.toString());
-      throw ApiException(
-        0,
-        'NETWORK',
-        'Cannot reach the server. Please check your internet connection and try again.',
-      );
+      throw ApiException(0, 'TIMEOUT', 'The request timed out. Please try again.');
     } catch (e) {
       _logDocumentRequest(method, normalizedPath, 0, stopwatch,
           exceptionType: e.runtimeType.toString());
       throw ApiException(
         0,
         'NETWORK',
-        'Cannot reach the server. Please check your connection and try again.',
+        'Cannot reach the server. Check your connection and API address.',
       );
     }
 
@@ -565,6 +565,17 @@ class ApiClient {
           timeout: timeout,
         );
       }
+    }
+    // Authenticated request hit an auth challenge but refresh was unavailable.
+    if (isAuthChallenge && auth && !path.contains('/auth/refresh')) {
+      if (requestEpoch != _sessionEpoch) throw _sessionChanged();
+      await clearIfSessionGeneration(requestEpoch);
+      _notifySessionExpired();
+      throw ApiException(
+        401,
+        'UNAUTHENTICATED',
+        'Your session has expired. Sign in again.',
+      );
     }
     try {
       final decoded = _decode(res);
@@ -647,7 +658,7 @@ class ApiClient {
     if (sessionEpoch != _sessionEpoch) throw _sessionChanged();
     if (!ok) {
       await clearIfSessionGeneration(sessionEpoch);
-      onSessionExpired?.call();
+      _notifySessionExpired();
       throw ApiException(
         401,
         'UNAUTHENTICATED',
@@ -690,7 +701,7 @@ class ApiClient {
         } catch (_) {
           await _revokeRefreshToken(pair.refreshToken);
           await clearIfSessionGeneration(sessionEpoch);
-          onSessionExpired?.call();
+          _notifySessionExpired();
           throw ApiException(
             0,
             'SECURE_STORAGE_FAILED',
@@ -913,25 +924,10 @@ class ApiClient {
     if (res.statusCode >= 200 && res.statusCode < 300) return _camelize(data);
     // Server errors may contain SQL, stack traces or infrastructure details.
     if (res.statusCode >= 500) {
-      // Extract error code and message from response body, if available,
-      // so we can map them to user-friendly messages via _mapServerError.
-      String code = _errorCode(res);
-      String message = 'Service temporarily unavailable. Please try again later.';
-
-      if (data is Map && data['error'] is Map) {
-        final e = data['error'] as Map;
-        code = '${e['code'] ?? code}';
-        message = '${e['message'] ?? message}';
-      } else if (data is Map && data['error'] is String) {
-        final errorMsg = data['error'] as String;
-        message = errorMsg.isNotEmpty ? errorMsg : message;
-      }
-
-      final userMessage = _mapServerError(code, message);
       throw ApiException(
         res.statusCode,
-        code,
-        _safeErrorMessage(userMessage),
+        _errorCode(res),
+        'Service temporarily unavailable. Please try again.',
       );
     }
     if (data is Map && data['error'] is Map) {
@@ -947,13 +943,10 @@ class ApiClient {
             .join('; ');
         if (parts.isNotEmpty) message = parts;
       }
-      final code = '${e['code'] ?? 'ERROR'}';
-      // Map specific error codes to user-friendly messages
-      final userMessage = _mapServerError(code, message);
       throw ApiException(
         res.statusCode,
-        code,
-        _safeErrorMessage(userMessage),
+        '${e['code'] ?? 'ERROR'}',
+        _safeErrorMessage(message),
         details,
       );
     }
@@ -969,8 +962,7 @@ class ApiClient {
               (data['code'] as String).trim().isNotEmpty)
           ? (data['code'] as String).trim()
           : _errorCode(res);
-      final userMessage = _mapServerError(code, message);
-      throw ApiException(res.statusCode, code, _safeErrorMessage(userMessage), data);
+      throw ApiException(res.statusCode, code, _safeErrorMessage(message), data);
     }
     if (data is String && data.trim().isNotEmpty) {
       final trimmed = data.trim();
@@ -978,8 +970,7 @@ class ApiClient {
       final looksLikeHtml =
           trimmed.startsWith('<') || trimmed.contains('<html');
       if (!looksLikeHtml) {
-        final userMessage = _mapServerError(_errorCode(res), trimmed);
-        throw ApiException(res.statusCode, _errorCode(res), _safeErrorMessage(userMessage));
+        throw ApiException(res.statusCode, _errorCode(res), _safeErrorMessage(trimmed));
       }
     }
     throw ApiException(
@@ -987,32 +978,6 @@ class ApiClient {
       _errorCode(res),
       'Request failed (${res.statusCode}). Please try again.',
     );
-  }
-
-  /// Map server error codes and messages to user-friendly feedback.
-  String _mapServerError(String code, String message) {
-    final lower = code.toUpperCase();
-    // Client / validation errors
-    if (lower == 'VALIDATION' || lower == 'INVALID_REQUEST') {
-      return message.isNotEmpty ? message : 'Invalid request. Please check your input.';
-    }
-    if (lower == 'BAD_REQUEST' || lower == 'VALIDATION_ERROR') {
-      return message.isNotEmpty ? message : 'Please check your input and try again.';
-    }
-    // Not found / order not found
-    if (lower == 'NOT_FOUND' || lower == 'ORDER_NOT_FOUND') {
-      return 'The requested order could not be found. It may have been completed or cancelled.';
-    }
-    // Conflict / already scanned
-    if (lower == 'DUPLICATE_QR' || lower == 'ALREADY_SCANNED' || lower == 'CONFLICT') {
-      return 'This QR code has already been scanned. Please use a different code.';
-    }
-    // Unauthorized / session errors
-    if (lower == 'UNAUTHENTICATED' || lower == 'INVALID_SESSION' || lower == 'TOKEN_EXPIRED') {
-      return 'Your session has expired. Please sign in again.';
-    }
-    // Generic fallback
-    return message.isNotEmpty ? message : 'An error occurred. Please try again.';
   }
 
   static Uri resolveUploadUri(String rawUrl, {String? apiBaseUrl}) {

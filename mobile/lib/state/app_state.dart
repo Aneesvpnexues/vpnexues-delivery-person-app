@@ -330,6 +330,7 @@ class AppState extends ChangeNotifier {
 
   int unread = 0;
   int homeTabIndex = 0;
+  String ordersTab = 'active';
   final Map<String, Map<String, dynamic>> earningsByRange = {};
 
   /// Real deliveries whose credits have not yet appeared in the server's
@@ -374,7 +375,7 @@ class AppState extends ChangeNotifier {
     final parsed = DateTime.tryParse(asString(credit['deliveredAt']));
     if (parsed == null) return false;
     final date = getIstDate(parsed);
-    final today = getIstDate(DateTime.now());
+    final today = getIstDate(DateTime.now());
     switch (range) {
       case 'today':
         return date == today;
@@ -420,6 +421,26 @@ class AppState extends ChangeNotifier {
 
   // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
   final List<Map<String, dynamic>> demoOrders = [];
+  // Latest known order payloads (real + demo) for cross-screen status sync.
+  final Map<String, Map<String, dynamic>> orderCache = {};
+
+  void upsertOrder(Map<String, dynamic> order) {
+    final id = asString(order['id']);
+    if (id.isEmpty) return;
+    final copy = Map<String, dynamic>.from(order);
+    orderCache[id] = copy;
+    final demoIndex = demoOrders.indexWhere((o) => asString(o['id']) == id);
+    if (demoIndex >= 0) {
+      demoOrders[demoIndex] = copy;
+      _applyDemoOrdersToEarnings();
+    }
+    _notify();
+  }
+
+  Map<String, dynamic>? cachedOrder(String id) {
+    final cached = orderCache[id];
+    return cached == null ? null : Map<String, dynamic>.from(cached);
+  }
 
   /// Only on-device demo orders are backed by [demoOrders]. Server orders
   /// (including server-created trial orders) must always be read from the API.
@@ -520,6 +541,7 @@ class AppState extends ChangeNotifier {
   void upsertDemoOrder(Map<String, dynamic> order) {
     final id = asString(order['id']);
     final copy = Map<String, dynamic>.from(order);
+    if (id.isNotEmpty) orderCache[id] = copy;
     final index = id.isEmpty
         ? -1
         : demoOrders.indexWhere((o) => asString(o['id']) == id);
@@ -591,6 +613,18 @@ class AppState extends ChangeNotifier {
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();
+    _notify();
+  }
+
+  void openOrders({String tab = 'active'}) {
+    ordersTab = tab;
+    homeTabIndex = 1;
+    _notify();
+  }
+
+  void setOrdersTab(String tab) {
+    const allowed = {'active', 'upcoming', 'completed'};
+    ordersTab = allowed.contains(tab) ? tab : 'active';
     _notify();
   }
 
@@ -677,14 +711,29 @@ class AppState extends ChangeNotifier {
   int get todayDeliveries => asInt(earningsByRange['today']?['deliveries']);
 
   int get availableBalancePaise {
-    final today = earningsByRange['today'];
-    if (today != null &&
-        (today.containsKey('availableBalancePaise') || today.containsKey('available_balance_paise'))) {
-      return asInt(today['availableBalancePaise'] ?? today['available_balance_paise']);
+    // Prefer the broadest loaded range so withdrawable balance stays stable
+    // across Today / Weekly / Monthly / Yearly tabs (even on older backends
+    // that returned the selected range's netPaise as availableBalancePaise).
+    const order = ['year', 'month', 'week', 'yesterday', 'today'];
+    int? best;
+    for (final key in order) {
+      final entry = earningsByRange[key];
+      if (entry != null &&
+          (entry.containsKey('availableBalancePaise') ||
+              entry.containsKey('available_balance_paise'))) {
+        final v = asInt(
+          entry['availableBalancePaise'] ?? entry['available_balance_paise'],
+        );
+        if (best == null || v > best) best = v;
+      }
     }
+    if (best != null) return best;
     for (final entry in earningsByRange.values) {
-      if (entry.containsKey('availableBalancePaise') || entry.containsKey('available_balance_paise')) {
-        return asInt(entry['availableBalancePaise'] ?? entry['available_balance_paise']);
+      if (entry.containsKey('availableBalancePaise') ||
+          entry.containsKey('available_balance_paise')) {
+        return asInt(
+          entry['availableBalancePaise'] ?? entry['available_balance_paise'],
+        );
       }
     }
     return 0;
@@ -921,15 +970,15 @@ class AppState extends ChangeNotifier {
 
   Locale get locale {
     // The language picked on this phone wins over the server value.
-    final String lang = asString(
+    // English is the safe default (never assume Malayalam).
+    final settingsCode = asString(
       settings['appLanguage'],
-      isLocalizationTestMode
-          ? asString(settings['language'], 'en')
-          : asString(
-              partner?['language'],
-              asString(settings['language'], 'en'),
-            ),
-    );
+      asString(settings['language']),
+    ).trim();
+    final partnerCode = asString(partner?['language']).trim();
+    final lang = settingsCode.isNotEmpty
+        ? settingsCode
+        : (partnerCode.isNotEmpty ? partnerCode : 'en');
     switch (lang) {
       case 'en':
         return const Locale('en');
@@ -997,6 +1046,8 @@ class AppState extends ChangeNotifier {
     unawaited(_cacheSettings());
   }
 
+  String? sessionNotice;
+
   void _handleSessionExpired() {
     _authGeneration++;
     unawaited(
@@ -1010,7 +1061,9 @@ class AppState extends ChangeNotifier {
     earningsByRange.clear();
     _earningsBase.clear();
     localDocuments.clear();
+    orderCache.clear();
     demoOrders.clear();
+    sessionNotice = 'Your session expired. Please login again.';
     _notify();
   }
 
@@ -1036,10 +1089,12 @@ class AppState extends ChangeNotifier {
     citiesFailed = false;
     unread = 0;
     homeTabIndex = 0;
+    ordersTab = 'active';
     localDocuments.clear();
     documentPreviews.clear();
     payoutDraftPrimary = true;
     payoutDraftBackup = true;
+    orderCache.clear();
     demoOrders.clear();
     _serverOrderSnapshots.clear();
     _serverScannedCounts.clear();
@@ -1349,7 +1404,19 @@ class AppState extends ChangeNotifier {
       final remote = result is Map
           ? Map<String, dynamic>.from(result)
           : <String, dynamic>{};
+      final localOverride =
+          local['languageOverride'] == true || local['lang_override'] == true;
+      final localLanguage = asString(local['language']).trim();
       settings = {...local, ...remote};
+      // Device language choice wins over server value. Treat any locally saved
+      // language as the device choice (covers older app versions too).
+      if (localOverride || localLanguage.isNotEmpty) {
+        if (localLanguage.isNotEmpty) {
+          settings['language'] = localLanguage;
+        }
+        settings['languageOverride'] = true;
+        settings['lang_override'] = true;
+      }
       // An absent server value is unknown. A previous account's cached
       // voice preference must never stand in for the current account's value.
       if (!remote.containsKey('voiceNavigation')) {
@@ -1626,6 +1693,7 @@ class AppState extends ChangeNotifier {
     earningsByRange.clear();
     _earningsBase.clear();
     localDocuments.clear();
+    orderCache.clear();
     demoOrders.clear();
     offline = false;
     _notify();

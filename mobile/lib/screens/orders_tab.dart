@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -22,18 +24,21 @@ class OrdersTab extends StatefulWidget {
 
 class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMixin {
   String _tab = 'active';
-  String _range = 'today';
+  String _range = 'all';
   final List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   bool _creatingDemo = false;
   bool _searchOpen = false;
   bool _loadingInFlight = false;
+  bool _hasLoadedOnce = false;
   final _cache = <String, List<Map<String, dynamic>>>{};
   final _search = TextEditingController();
   late final AnimationController _enterCtrl;
 
   static const _ranges = [('Today', 'today'), ('This week', 'week'), ('This month', 'month'), ('All time', 'all')];
   static const _progress = {'assigned': 1, 'accepted': 2, 'at_pickup': 2, 'picked_up': 3, 'arrived': 4};
+  static const _tabs = ['active', 'upcoming', 'completed'];
+  int _tabDir = 1;
 
   @override
   void initState() {
@@ -42,14 +47,64 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       vsync: this,
       duration: const Duration(milliseconds: 420),
     )..forward();
+    _tab = widget.state.ordersTab;
     widget.state.addListener(_onAppStateChanged);
     _load();
   }
 
   void _onAppStateChanged() {
-    // Refresh when app state changes (e.g. demo order stored), but avoid
-    // overlapping requests.
-    if (mounted && !_loading) _load();
+    if (!mounted) return;
+    final desired = widget.state.ordersTab;
+    if (desired != _tab && (desired == 'active' || desired == 'upcoming' || desired == 'completed')) {
+      setState(() {
+        _tab = desired;
+        _searchOpen = false;
+        _search.clear();
+        _items.clear();
+      });
+      _enterCtrl.forward(from: 0);
+      _load();
+      return;
+    }
+    // Merge latest known statuses (from detail actions / other screens).
+    var changed = false;
+    for (var i = 0; i < _items.length; i++) {
+      final id = asString(_items[i]['id']);
+      final cached = id.isEmpty ? null : widget.state.cachedOrder(id);
+      if (cached != null && asString(cached['status']) != asString(_items[i]['status'])) {
+        _items[i] = {..._items[i], ...cached};
+        changed = true;
+      }
+    }
+    if (changed) {
+      final filtered = _applyTabFilter(_items, _tab, _range);
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(filtered);
+      });
+    }
+  }
+
+  void _switchTab(String next) {
+    if (next == _tab) return;
+    final from = _tabs.indexOf(_tab);
+    final to = _tabs.indexOf(next);
+    _tabDir = to >= from ? 1 : -1;
+    setState(() {
+      _tab = next;
+      _searchOpen = false;
+      _search.clear();
+      _items.clear();
+    });
+    widget.state.setOrdersTab(next);
+    _load();
+  }
+
+  void _swipeTab(int dir) {
+    final i = _tabs.indexOf(_tab);
+    final j = (i + dir).clamp(0, _tabs.length - 1);
+    if (j != i) _switchTab(_tabs[j]);
   }
 
   @override
@@ -69,47 +124,134 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       case 'month':
         return 'month';
       case 'all':
-        return 'all'; // explicitly request all-time range from backend
+        return 'all';
     }
     return null;
   }
 
-  /// Returns true if the order status is one that should appear in 'Upcoming'.
-  /// Upcoming orders are those not yet delivered or cancelled.
+  /// Returns true if [status] belongs in the Upcoming tab.
   bool _isUpcomingStatus(String status) {
-    // Statuses that mean the order is still in progress but not yet picked up:
-    // assigned, accepted, at_pickup, arrived
-    // 'picked_up' is excluded: picked-up orders belong in the 'Active' tab only.
-    final upcomingStatuses = {
+    // 'picked_up' is excluded: picked-up orders belong in the Active tab only.
+    return const {
       'assigned',
       'accepted',
       'at_pickup',
       'arrived',
-    };
-    return upcomingStatuses.contains(status.toLowerCase());
+    }.contains(status.toLowerCase());
   }
 
-  Future<void> _load() async {
+  /// Applies the client-side status and range filters for the active tab so
+  /// stale/demo backend rows can never leak into the wrong tab.
+  List<Map<String, dynamic>> _applyTabFilter(
+    List<Map<String, dynamic>> list,
+    String tab,
+    String range,
+  ) {
+    if (tab == 'upcoming') {
+      return list
+          .where((o) => _isUpcomingStatus(asString(o['status'])))
+          .toList();
+    }
+    if (tab == 'completed') {
+      return _filterCompletedByRange(list, range);
+    }
+    return list;
+  }
+
+  List<Map<String, dynamic>> _filterCompletedByRange(
+    List<Map<String, dynamic>> list,
+    String range,
+  ) {
+    bool isCompletedStatus(Map<String, dynamic> o) {
+      final status = asString(o['status']).toLowerCase();
+      return status == 'delivered' || status == 'cancelled';
+    }
+    if (range == 'all' || range.isEmpty) {
+      return list.where(isCompletedStatus).toList();
+    }
+
+    final today = _istDate(DateTime.now());
+    final weekStart = DateTime(
+      today.year,
+      today.month,
+      today.day - (today.weekday - 1),
+    );
+    return list.where((o) {
+      if (!isCompletedStatus(o)) return false;
+      final completedAt = _completedAt(o);
+      if (completedAt == null) return false;
+      final date = _istDate(completedAt);
+      switch (range) {
+        case 'today':
+          return date == today;
+        case 'week':
+          return !date.isBefore(weekStart) && !date.isAfter(today);
+        case 'month':
+          return date.year == today.year && date.month == today.month;
+        default:
+          return true;
+      }
+    }).toList();
+  }
+
+  /// Completion timestamp matching the backend's
+  /// `COALESCE(delivered_at, cancelled_at)` ordering.
+  DateTime? _completedAt(Map<String, dynamic> order) {
+    for (final key in const [
+      'deliveredAt',
+      'cancelledAt',
+      'completedAt',
+      'updatedAt',
+    ]) {
+      final raw = order[key];
+      if (raw is DateTime) return raw;
+      final parsed = DateTime.tryParse(asString(raw));
+      if (parsed != null) return parsed;
+    }
+    final timeline = mapList(order['timeline']);
+    for (final event in timeline.reversed) {
+      final status = asString(event['status']).toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') {
+        final raw = event['at'];
+        if (raw is DateTime) return raw;
+        final parsed = DateTime.tryParse(asString(raw));
+        if (parsed != null) return parsed;
+      }
+    }
+    return null;
+  }
+
+  /// Current calendar date in IST, matching the backend's Asia/Kolkata day
+  /// boundaries.
+  DateTime _istDate(DateTime at) {
+    final ist = at.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateTime(ist.year, ist.month, ist.day);
+  }
+
+  Future<void> _load({bool userRefresh = false}) async {
     if (_loadingInFlight) return;
     _loadingInFlight = true;
     final requestedTab = _tab;
     final requestedRange = _range;
     final cacheKey = '$requestedTab|$requestedRange';
-    // Check cache first - if we have data, use it immediately to avoid loading screen,
-    // but still make a backend request to refresh/fetch fresh data.
-    if (_cache.containsKey(cacheKey)) {
-      // Use cached data immediately, then fetch fresh data in background.
-      final cachedList = _cache[cacheKey]!;
-      final filteredList = _applyTabFilter(cachedList, requestedTab, requestedRange);
-      if (!mounted) return;
+    // Show cached data immediately to avoid a loading flash, then always
+    // refresh from the backend for authoritative data.
+    final cachedList = _cache[cacheKey];
+    if (cachedList != null) {
+      final cachedItems = _applyTabFilter(cachedList, requestedTab, requestedRange);
+      if (!mounted) {
+        _loadingInFlight = false;
+        return;
+      }
       setState(() {
-        _items.clear();
-        _items.addAll(filteredList);
+        _items
+          ..clear()
+          ..addAll(cachedItems);
         _loading = false;
       });
     }
-    // Always make a backend request to get fresh data.
-    if (mounted) setState(() => _loading = true);
+    final showFullLoading = !_hasLoadedOnce && _items.isEmpty;
+    if (mounted && showFullLoading) setState(() => _loading = true);
     try {
       final query = <String, String>{'tab': requestedTab};
       final range = _rangeQueryFor(requestedRange);
@@ -118,6 +260,22 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       final list = res is List
           ? res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
           : <Map<String, dynamic>>[];
+      // Include local demo/trial orders (they may not exist in backend list).
+      final demo = widget.state.demoOrders.where((o) {
+        final status = asString(o['status']).toLowerCase();
+        if (requestedTab == 'active') {
+          return status != 'delivered' && status != 'cancelled';
+        }
+        if (requestedTab == 'completed') {
+          return status == 'delivered' || status == 'cancelled';
+        }
+        return false; // upcoming not used for local demo orders
+      }).map((e) => Map<String, dynamic>.from(e));
+      for (final d in demo) {
+        final id = asString(d['id']);
+        if (id.isEmpty || list.any((x) => asString(x['id']) == id)) continue;
+        list.insert(0, d);
+      }
       if (!mounted) return;
       // Ignore stale responses after tab/range changes.
       if (requestedTab != _tab || requestedRange != _range) return;
@@ -125,15 +283,24 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       final filteredList = _applyTabFilter(list, requestedTab, requestedRange);
       _cache[cacheKey] = list;
       setState(() {
-        _items.clear();
-        _items.addAll(filteredList);
+        _items
+          ..clear()
+          ..addAll(filteredList);
         _loading = false;
+        _hasLoadedOnce = true;
       });
+      // Fill missing crate counts in background without blocking the list.
+      unawaited(_hydrateMissingCrateCounts(
+        tab: requestedTab,
+        range: requestedRange,
+      ));
     } catch (e) {
       if (!mounted) return;
       if (requestedTab != _tab || requestedRange != _range) return;
       setState(() => _loading = false);
-      showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      if (!_hasLoadedOnce || userRefresh) {
+        showToast(context, e is ApiException ? e.message : 'Could not load orders');
+      }
     } finally {
       _loadingInFlight = false;
       // If filters changed while a request was in flight, reload latest.
@@ -143,65 +310,37 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     }
   }
 
-  /// Apply status/range filtering for the given tab.
-  List<Map<String, dynamic>> _applyTabFilter(
-      List<Map<String, dynamic>> list,
-      String tab,
-      String range,
-      ) {
-    if (tab == 'upcoming') {
-      // Only show orders that are not delivered or cancelled.
-      return list.where((o) {
-        final status = asString(o['status']).toLowerCase();
-        // Exclude delivered and cancelled from upcoming.
-        if (status == 'delivered' || status == 'cancelled') return false;
-        // Only include in-progress statuses.
-        return _isUpcomingStatus(status);
-      }).toList();
+  Future<void> _hydrateMissingCrateCounts({
+    required String tab,
+    required String range,
+  }) async {
+    for (var i = 0; i < _items.length; i++) {
+      if (!mounted || tab != _tab || range != _range) return;
+      final order = _items[i];
+      final hasCount = order['crateCount'] != null;
+      final hasCrates = mapList(order['crates']).isNotEmpty;
+      if (hasCount || hasCrates) continue;
+      final id = asString(order['id']);
+      if (id.isEmpty) continue;
+      try {
+        final detail = await widget.state.api.get('/v1/orders/$id');
+        if (!mounted || tab != _tab || range != _range) return;
+        if (detail is! Map) continue;
+        final d = Map<String, dynamic>.from(detail);
+        final crates = mapList(d['crates']);
+        final count = d['crateCount'] ?? (crates.isNotEmpty ? crates.length : null);
+        if (count == null && crates.isEmpty) continue;
+        setState(() {
+          final idx = _items.indexWhere((o) => asString(o['id']) == id);
+          if (idx < 0) return;
+          _items[idx] = {
+            ..._items[idx],
+            if (crates.isNotEmpty) 'crates': crates,
+            'crateCount': count ?? crates.length,
+          };
+        });
+      } catch (_) {}
     }
-
-    if (tab == 'completed') {
-      // Filter completed orders by date range.
-      return _filterCompletedByRange(list, range);
-    }
-
-    // 'active' tab: return all orders as-is.
-    return list;
-  }
-
-  /// Filter completed orders by the selected date range.
-  List<Map<String, dynamic>> _filterCompletedByRange(
-      List<Map<String, dynamic>> list, String range) {
-    final now = DateTime.now();
-    final todayIST = widget.state.getIstDate(now);
-    final weekStart = DateTime(todayIST.year, todayIST.month, todayIST.day -
-        (now.weekday - 1));
-
-    return list.where((o) {
-      final status = asString(o['status']).toLowerCase();
-      // Only include delivered/completed orders.
-      if (status != 'delivered') return false;
-
-      final deliveredAt = o['deliveredAt'] ?? o['completedAt'] ?? o['updatedAt'];
-      if (deliveredAt == null) return false;
-
-      final date = DateTime.tryParse('$deliveredAt');
-      if (date == null) return false;
-
-      final istDate = widget.state.getIstDate(date);
-
-      switch (range) {
-        case 'today':
-          return istDate == todayIST;
-        case 'week':
-          return !date.isBefore(weekStart) && !date.isAfter(now);
-        case 'month':
-          return date.year == now.year && date.month == now.month;
-        case 'all':
-        default:
-          return true;
-      }
-    }).toList();
   }
 
   Future<void> _setOnline() async {
@@ -229,27 +368,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       }
 
       // Refresh from backend so we show the real server order (not a local mock).
-      await _load();
-      Map<String, dynamic>? created;
-      for (final o in _items) {
-        if (asString(o['id']) == orderId) {
-          created = o;
-          break;
-        }
-      }
-      // If not in current tab/filter, fetch the specific order.
-      created ??= await _fetchOrderById(orderId);
-      if (created != null && !widget.state.isLocalDemoOrder(created)) {
-        widget.state.upsertDemoOrder(created);
-      }
-
-      if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => OrderDetailScreen(
-          state: widget.state,
-          orderId: orderId,
-        ),
-      ));
+      // Server trial orders stay on the backend only: keeping a local copy in
+      // `state.demoOrders` would make later screens treat it as an on-device
+      // demo order and shadow the server's delivered state.
       await _load();
     } catch (e) {
       if (mounted) {
@@ -266,14 +387,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     } finally {
       if (mounted) setState(() => _creatingDemo = false);
     }
-  }
-
-  Future<Map<String, dynamic>?> _fetchOrderById(String id) async {
-    try {
-      final full = await widget.state.api.get('/v1/orders/$id');
-      if (full is Map) return Map<String, dynamic>.from(full);
-    } catch (_) {}
-    return null;
   }
 
   Future<void> _open(Map<String, dynamic> o) async {
@@ -296,10 +409,12 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   Widget build(BuildContext context) {
     final online = widget.state.online;
     final offline = _tab == 'active' && !online;
-    final filtered = _tab == 'completed' && _search.text.trim().isNotEmpty
+    final query = _search.text.trim().toLowerCase();
+    final searching = _tab == 'completed' && _searchOpen && query.isNotEmpty;
+    final filtered = searching
         ? _items.where((o) {
             final s = '${asString(o['orderCode'])} ${asString(o['customerName'])} ${asString(o['hubName'])}'.toLowerCase();
-            return s.contains(_search.text.trim().toLowerCase());
+            return s.contains(query);
           }).toList()
         : _items;
 
@@ -312,7 +427,14 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
         active: 'orders',
         onTap: (k) => widget.onOpenTab({'home': 0, 'orders': 1, 'earnings': 2, 'profile': 3}[k] ?? 1),
       ),
-      child: Stack(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v < -250) _swipeTab(1);
+          if (v > 250) _swipeTab(-1);
+        },
+        child: Stack(
         children: [
           const Backdrop(),
 
@@ -443,6 +565,26 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
 
           _segmented(y: 112),
 
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 260),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeOutCubic,
+              transitionBuilder: (child, anim) {
+                final inAnim = Tween<Offset>(
+                  begin: Offset(_tabDir * 0.10, 0),
+                  end: Offset.zero,
+                ).animate(anim);
+                return ClipRect(
+                  child: SlideTransition(
+                    position: inAnim,
+                    child: FadeTransition(opacity: anim, child: child),
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+              key: ValueKey(_tab),
+              child: Stack(clipBehavior: Clip.none, children: [
           if (_tab == 'active' && !offline) ...[
             Positioned(
               left: 20,
@@ -462,7 +604,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
               ),
             ),
             DTxt(
-              _loading ? 'Loading your orders…' : '${_items.length} active order${_items.length == 1 ? '' : 's'}',
+              _loading && _items.isEmpty ? 'Loading your orders...' : '${_items.length} active order${_items.length == 1 ? '' : 's'}',
               x: 20,
               y: 219,
               s: 13,
@@ -478,11 +620,16 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                 top: 254,
                 width: 372,
                 height: 552,
-                child: ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  itemCount: _items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (_, i) => _OrderCard(order: _items[i], primary: i == 0, onTap: () => _open(_items[i])),
+                child: RefreshIndicator(
+                  color: C.green,
+                  onRefresh: () => _load(userRefresh: true),
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+                    padding: const EdgeInsets.only(bottom: 16),
+                    itemCount: _items.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 14),
+                    itemBuilder: (_, i) => _OrderCard(order: _items[i], primary: i == 0, onTap: () => _open(_items[i])),
+                  ),
                 ),
               ),
           ],
@@ -503,11 +650,40 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
               ),
             ),
             ToggleSwitch(x: 328, y: 197, on: false, onChanged: (_) => _setOnline()),
-            _empty(
-              y: 262,
-              title: _items.isNotEmpty ? '${_items.length} order${_items.length == 1 ? '' : 's'} still open' : 'No active orders right now',
-              text: _items.isNotEmpty ? 'Go online to keep working on your open orders.' : 'Go online inside your zone. New orders appear here the moment the hub assigns them.',
-            ),
+            if (_items.isEmpty)
+              _empty(
+                y: 262,
+                title: 'No active orders right now',
+                text: 'Go online inside your zone. New orders appear here the moment the hub assigns them.',
+              )
+            else ...[
+              DTxt(
+                '${_items.length} order${_items.length == 1 ? '' : 's'} still open · Offline',
+                x: 20,
+                y: 256,
+                s: 13,
+                wt: FontWeight.w500,
+                lh: 18.2,
+                c: C.muted,
+              ),
+              Positioned(
+                left: 20,
+                top: 286,
+                width: 372,
+                height: 432,
+                child: RefreshIndicator(
+                  color: C.green,
+                  onRefresh: () => _load(userRefresh: true),
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+                    padding: const EdgeInsets.only(bottom: 16),
+                    itemCount: _items.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 14),
+                    itemBuilder: (_, i) => _OrderCard(order: _items[i], primary: i == 0, onTap: () => _open(_items[i])),
+                  ),
+                ),
+              ),
+            ],
             Positioned(left: 20, top: 735, child: Btn(w: 198, label: 'GO ONLINE', onTap: _setOnline)),
             Positioned(
               left: 229,
@@ -534,10 +710,16 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                 top: 254,
                 width: 372,
                 height: 552,
-                child: ListView.separated(
-                  itemCount: _items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (_, i) => _OrderCard(order: _items[i], primary: false, onTap: () => _open(_items[i])),
+                child: RefreshIndicator(
+                  color: C.green,
+                  onRefresh: () => _load(userRefresh: true),
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+                    padding: const EdgeInsets.only(bottom: 16),
+                    itemCount: _items.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 14),
+                    itemBuilder: (_, i) => _OrderCard(order: _items[i], primary: false, onTap: () => _open(_items[i])),
+                  ),
                 ),
               ),
           ],
@@ -600,7 +782,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         padding: const EdgeInsets.only(right: 8),
                         child: BouncyTap(
                           onTap: () {
+                            if (_range == r.$2) return;
                             setState(() => _range = r.$2);
+                            _load();
                           },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
@@ -664,8 +848,8 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
               ),
             ),
 
-            if (_loading)
-              const DTxt('Loading…', x: 20, y: 370, w: 372, s: 13, c: C.muted, align: TextAlign.center)
+            if (_loading && _items.isEmpty)
+              const DTxt('Loading...', x: 20, y: 370, w: 372, s: 13, c: C.muted, align: TextAlign.center)
             else if (filtered.isEmpty)
               Positioned(
                 left: 20,
@@ -732,6 +916,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                 width: 372,
                 height: 464,
                 child: ListView.separated(
+                  physics: const ClampingScrollPhysics(),
                   padding: const EdgeInsets.only(bottom: 18),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
@@ -745,7 +930,12 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                 ),
               ),
           ],
+              ]),
+            ),
+          ),
+          ),
         ],
+      ),
       ),
     );
   }
@@ -793,14 +983,8 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            setState(() {
-                              _tab = tabs[j].$1;
-                              if (_tab != 'completed') {
-                                _searchOpen = false;
-                                _search.clear();
-                              }
-                            });
-                            _load();
+                            final next = tabs[j].$1;
+                            _switchTab(next);
                           },
                           child: Center(
                             child: AnimatedDefaultTextStyle(
@@ -930,12 +1114,11 @@ class _HistoryTripCard extends StatelessWidget {
   final Map<String, dynamic> order;
   final VoidCallback onTap;
 
-  /// Returns the earning in paise for this order, with a fallback calculation
-  /// using base + distance + tip if earningPaise is missing or zero.
+  /// Prefer the backend's saved earning, falling back to base + distance + tip
+  /// when the list payload omits `earningPaise`.
   int _earningPaise(Map<String, dynamic> o) {
     final saved = asInt(o['earningPaise']);
     if (saved > 0) return saved;
-    // Fallback: calculate from component parts.
     return asInt(o['payBasePaise']) +
         asInt(o['payDistancePaise']) +
         asInt(o['tipPaise']);
@@ -1047,12 +1230,11 @@ class _OrderCard extends StatelessWidget {
   final bool primary;
   final VoidCallback onTap;
 
-  /// Returns the earning in paise for this order, with a fallback calculation
-  /// using base + distance + tip if earningPaise is missing or zero.
+  /// Prefer the backend's saved earning, falling back to base + distance + tip
+  /// when the list payload omits `earningPaise`.
   int _earningPaise(Map<String, dynamic> o) {
     final saved = asInt(o['earningPaise']);
     if (saved > 0) return saved;
-    // Fallback: calculate from component parts.
     return asInt(o['payBasePaise']) +
         asInt(o['payDistancePaise']) +
         asInt(o['tipPaise']);

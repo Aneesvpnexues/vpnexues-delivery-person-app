@@ -105,7 +105,17 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       _requestReload();
       return;
     }
-    setState(() {});
+    // Merge latest known statuses (from detail actions / other screens).
+    var changed = false;
+    for (var i = 0; i < _orders.length; i++) {
+      final id = asString(_orders[i]['id']);
+      final cached = id.isEmpty ? null : widget.state.cachedOrder(id);
+      if (cached != null && asString(cached['status']) != asString(_orders[i]['status'])) {
+        _orders[i] = {..._orders[i], ...cached};
+        changed = true;
+      }
+    }
+    if (changed || mounted) setState(() {});
   }
 
   void _requestReload() {
@@ -151,13 +161,41 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
           ]);
           final ordersRes = results[1];
           if (ordersRes is List && mounted && session == widget.state.sessionRevision) {
+            final loaded = ordersRes
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+            // Some backends omit crate count in the list response. Fetch detail
+            // (which includes crates) so the dashboard shows the real count.
+            for (var i = 0; i < loaded.length; i++) {
+              final order = loaded[i];
+              final hasCount = order['crateCount'] != null || order['cratesCount'] != null;
+              final hasCrates = mapList(order['crates']).isNotEmpty;
+              if (hasCount || hasCrates) continue;
+              final id = asString(order['id']);
+              if (id.isEmpty) continue;
+              try {
+                final detail = await widget.state.api.get('/v1/orders/$id');
+                if (detail is Map && mounted && session == widget.state.sessionRevision) {
+                  final d = Map<String, dynamic>.from(detail);
+                  final crates = mapList(d['crates']);
+                  if (crates.isNotEmpty) {
+                    loaded[i] = {
+                      ...order,
+                      'crates': crates,
+                      'crateCount': d['crateCount'] ?? crates.length,
+                    };
+                  } else if (d['crateCount'] != null) {
+                    loaded[i] = {...order, 'crateCount': d['crateCount']};
+                  }
+                }
+              } catch (_) {
+                // Keep list row as-is; count may remain 0 if backend omits it.
+              }
+            }
             _orders
               ..clear()
-              ..addAll(
-                ordersRes
-                    .whereType<Map>()
-                    .map((e) => Map<String, dynamic>.from(e)),
-              );
+              ..addAll(loaded);
           }
         } catch (_) {
           // Keep last known orders/earnings if offline.
@@ -187,11 +225,12 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
       setState(() => _loading = false);
     } finally {
       _loadingInFlight = false;
-      if (!mounted || !widget.state.loggedIn) return;
-      final sessionChanged = session != widget.state.sessionRevision;
-      if (_reloadRequested || sessionChanged) {
-        _reloadRequested = false;
-        _load();
+      if (mounted && widget.state.loggedIn) {
+        final sessionChanged = session != widget.state.sessionRevision;
+        if (_reloadRequested || sessionChanged) {
+          _reloadRequested = false;
+          _load();
+        }
       }
     }
   }
@@ -515,7 +554,7 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
   /// count is missing (for example on trial orders or order details).
   int _bannerCrateCount(Map<String, dynamic> order) {
     final crates = mapList(order['crates']).length;
-    final raw = order['crateCount'];
+    final raw = order['crateCount'] ?? order['cratesCount'];
     final count = raw == null ? 0 : asInt(raw);
     if (count > 0) return count;
     if (crates > 0) return crates;
@@ -1312,6 +1351,18 @@ class _HomeTabState extends State<HomeTab> with TickerProviderStateMixin {
               wt: FontWeight.w500,
               lh: 18.2,
               c: C.muted,
+            ),
+            // Tap "Then deliver to" card -> Orders page (Active).
+            Positioned(
+              left: 20,
+              top: 556,
+              width: 372,
+              height: 157,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.state.openOrders(tab: 'active'),
+                child: const SizedBox.expand(),
+              ),
             ),
           ] else ...[
             Positioned(

@@ -54,6 +54,17 @@ class _RootGateState extends State<RootGate> {
     }
     _wasLoggedIn = state.loggedIn;
 
+    final notice = state.sessionNotice;
+    if (notice != null && !state.loggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final msg = state.sessionNotice;
+        if (msg == null) return;
+        state.sessionNotice = null;
+        showToast(context, msg);
+      });
+    }
+
     if (state.loggedIn) {
       return HomeShell(state: state);
     }
@@ -148,7 +159,9 @@ class SplashScreen extends StatelessWidget {
                     parent: AlwaysScrollableScrollPhysics(),
                   ),
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
                     child: Align(
                       alignment: Alignment.topCenter,
                       child: ConstrainedBox(

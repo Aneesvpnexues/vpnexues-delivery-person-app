@@ -224,7 +224,7 @@ void main() {
         isA<ApiException>().having(
           (e) => e.message,
           'message',
-          'Request could not be completed. Please try again.',
+          'Service temporarily unavailable. Please try again.',
         ),
       ),
     );

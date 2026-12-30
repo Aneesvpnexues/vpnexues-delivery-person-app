@@ -111,7 +111,7 @@ void main() {
     await pumpDismissedToast(tester);
 
     expect(
-      find.text('Include your number without the country code.'),
+      find.text('Enter your number without the country code.'),
       findsOneWidget,
     );
     expect(

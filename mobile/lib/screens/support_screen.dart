@@ -16,9 +16,10 @@ import '../i18n/tr_text.dart';
 const bool _pauseBackend = true;
 
 class SupportScreen extends StatefulWidget {
-  const SupportScreen({super.key, required this.state});
+  const SupportScreen({super.key, required this.state, this.activeOrder});
 
   final AppState state;
+  final Map<String, dynamic>? activeOrder;
 
   @override
   State<SupportScreen> createState() => _SupportScreenState();
@@ -80,6 +81,15 @@ class _SupportScreenState extends State<SupportScreen> {
   }
 
   Future<void> _loadOrder() async {
+    if (widget.activeOrder != null) {
+      if (mounted) {
+        setState(() {
+          _order = Map<String, dynamic>.from(widget.activeOrder!);
+          _loading = false;
+        });
+      }
+      return;
+    }
     if (_pauseBackend) {
       // Backend paused: skip API call and finish loading immediately.
       if (mounted) setState(() => _loading = false);
@@ -184,6 +194,7 @@ class _SupportScreenState extends State<SupportScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(context, firstName(asString(me['fullName']))),
+            const SizedBox(height: 16),
             Padding(
               padding: EdgeInsets.fromLTRB(
   16,
@@ -420,6 +431,7 @@ class _SupportScreenState extends State<SupportScreen> {
           ),
         ),
         child: Stack(
+          fit: StackFit.loose,
           children: [
             Positioned(
               right: 15,
@@ -437,8 +449,9 @@ class _SupportScreenState extends State<SupportScreen> {
               ),
             ),
             Padding(
-              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 22),
+              padding: EdgeInsets.fromLTRB(20, topPad + 14, 20, 26),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
@@ -1188,6 +1201,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                       return OutlinedButton(
                         onPressed: _busy ? null : () => _send(item.$2),
                         style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 36),
                           backgroundColor: Colors.white,
                           foregroundColor: C.green,
                           side: const BorderSide(color: C.line),

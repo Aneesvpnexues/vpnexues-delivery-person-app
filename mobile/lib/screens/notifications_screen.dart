@@ -362,7 +362,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
                     : ListView.separated(
                         padding: const EdgeInsets.only(bottom: 24),
                         itemCount: list.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 11),
+                        separatorBuilder: (_, _) => const SizedBox(height: 11),
                         itemBuilder: (_, i) => StaggerFadeSlide(
                           animation: _enterCtrl,
                           tier: i.clamp(0, 4),

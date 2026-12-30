@@ -22,6 +22,7 @@ export function BankPayout() {
   const methods = useApi<PayoutMethod[]>('/v1/payout-methods')
   const [instant, setInstant] = useState(true)
   const [amount, setAmount] = useState(0)
+  const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   // One key per payout attempt: retries after a network error reuse it, so the server never pays twice.
   const [idem, setIdem] = useState(() => crypto.randomUUID())
@@ -29,18 +30,28 @@ export function BankPayout() {
   const max = Math.max(0, balance - FEE)
   const primary = methods.data?.find((m) => m.is_primary)
   const fee = instant ? FEE : 0
+  const netAmount = Math.max(0, amount - fee)
   const fmt = (paise: number) => (paise / 100).toLocaleString('en-IN')
 
+  const getAmountError = (val: number) => {
+    if (!instant) return ''
+    if (!primary) return 'Add a bank account or UPI ID first'
+    if (val < MIN) return `Minimum instant payout is ${inr(MIN)}`
+    if (val > max) return `You can withdraw up to ${inr(max)} (after the ${inr(FEE)} fee)`
+    return ''
+  }
+  const rawError = getAmountError(amount)
+  const amountError = touched || amount > 0 ? rawError : ''
+
   const transfer = async () => {
+    setTouched(true)
     if (!instant) return toast(`Your balance is paid automatically on ${date(sum.summary?.nextWeeklyPayoutAt, { weekday: 'long', day: 'numeric', month: 'short' })}`)
-    if (!primary) return toast('Add a bank account or UPI ID first')
-    if (amount < MIN) return toast(`Minimum instant payout is ${inr(MIN)}`)
-    if (amount > max) return toast(`You can withdraw up to ${inr(max)} (after the ${inr(FEE)} fee)`)
+    if (rawError) return toast(rawError)
     setBusy(true)
     try {
       await api('/v1/payouts/instant', { body: { amountPaise: amount }, headers: { 'Idempotency-Key': idem } })
       setIdem(crypto.randomUUID())
-      toast(`${inr(amount)} payout requested to ${methodName(primary)}`)
+      toast(`${inr(netAmount, true)} payout requested to ${methodName(primary!)}`)
       nav(P('1:1953'))
     } catch (e) {
       showError(e)
@@ -68,17 +79,22 @@ export function BankPayout() {
       {opt(231, 69, !instant, 'Weekly payout', 'Free · lands Monday by 6 PM', <Pill x={314} y={245} w={62} label="Free" {...pill.ok} />, () => setInstant(false))}
       {opt(314, 70, instant, 'Instant payout', `Within 30 min · min ${inr(MIN)}`, <Pill x={294} y={328} w={82} label={`${inr(FEE)} fee`} {...pill.warn} />, () => setInstant(true))}
 
-      <div style={{ position: 'absolute', left: 20, top: 400, width: 372, height: 163, ...card }} />
+      <div style={{ position: 'absolute', left: 20, top: 400, width: 372, height: 173, ...card }} />
       <T x={36} y={416} s={13} wt={700} lh={18.2}>Amount</T>
       <T x={36} y={446} s={24} wt={700} lh={34} c={C.muted}>₹</T>
-      <input aria-label="Amount" inputMode="numeric" placeholder="0" value={amount ? fmt(amount) : ''} onChange={(e) => setAmount((Number(e.target.value.replace(/\D/g, '')) || 0) * 100)}
+      <input aria-label="Amount" inputMode="numeric" placeholder="0" value={amount ? fmt(amount) : ''} onChange={(e) => {
+        const v = (Number(e.target.value.replace(/\D/g, '')) || 0) * 100
+        setAmount(v)
+        setTouched(true)
+      }}
         style={{ position: 'absolute', left: 62, top: 438, width: 300, height: 48, border: 0, outline: 0, background: 'transparent', font: '700 32px/48px Inter', color: C.ink }} />
-      <Box x={36} y={494} w={339} h={2} bg={C.green} />
-      <div style={{ position: 'absolute', left: 37, top: 507, display: 'flex', gap: 9 }}>
+      <Box x={36} y={492} w={339} h={2} bg={amountError ? '#b3261e' : C.green} />
+      {amountError && <T x={36} y={497} w={339} s={11.5} wt={600} lh={15} c="#b3261e">{amountError}</T>}
+      <div style={{ position: 'absolute', left: 37, top: 519, display: 'flex', gap: 9 }}>
         {[50000, 100000, 200000].map((v) => (
-          <button key={v} type="button" onClick={() => setAmount(Math.min(v, max))} style={chip(amount === v)}>{inr(v)}</button>
+          <button key={v} type="button" onClick={() => { setAmount(Math.min(v, max)); setTouched(true) }} style={chip(amount === v)}>{inr(v)}</button>
         ))}
-        <button type="button" onClick={() => setAmount(max)} style={chip(amount === max && max > 0)}>All</button>
+        <button type="button" onClick={() => { setAmount(max); setTouched(true) }} style={chip(amount === max && max > 0)}>All</button>
       </div>
 
       <div style={{ position: 'absolute', left: 20, top: 579, width: 372, height: 71, ...card }} />
@@ -94,9 +110,10 @@ export function BankPayout() {
         </div>
       ))}
       <T x={24} y={721} s={14} wt={700} lh={20}>You receive</T>
-      <T x={220} y={717} w={168} s={17} wt={700} lh={24} c={C.accent} align="right">{inr(amount, true)}</T>
+      <T x={220} y={717} w={168} s={17} wt={700} lh={24} c={C.accent} align="right">{inr(netAmount, true)}</T>
+      {instant && <T x={24} y={745} s={12} lh={16.8} c={C.muted}>{`(fee of ${inr(fee, true)} deducted from balance separately)`}</T>}
 
-      <Btn y={811} label={busy ? 'REQUESTING…' : instant ? `TRANSFER ${inr(amount)} NOW` : 'KEEP WEEKLY PAYOUT'} onClick={() => !busy && void transfer()} />
+      <Btn y={811} label={busy ? 'REQUESTING…' : instant ? `WITHDRAW ${inr(netAmount, true)} NOW` : 'KEEP WEEKLY PAYOUT'} onClick={() => !busy && void transfer()} disabled={busy || (instant && !!rawError)} />
       <T x={20} y={876} w={372} s={11.5} lh={16} c={C.muted} align="center">Payouts go only to your verified primary account.</T>
     </Screen>
   )

@@ -111,32 +111,30 @@ class _VehicleScreenState extends State<VehicleScreen> {
     return null;
   }
 
-  String _formatValidUntil(Map<String, dynamic> doc) {
-    final v = doc['validUntil'] != null ? DateTime.tryParse(asString(doc['validUntil'])) : null;
-    if (v == null) return '';
-    final mon = '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][v.month - 1]} ${v.year}';
-    return 'Valid till $mon';
-  }
-
   String _getFirstMissingType() {
-    final missing = _docs?['missing'] as List?;
-    if (missing != null && missing.isNotEmpty) {
-      final first = missing.first;
-      if (first is String) return first;
-      if (first is Map) {
-        final type = first['type'] as String?;
-        if (type != null && type.isNotEmpty) return type;
+    if (widget.state.isBicycleVehicle || _isBicycle) return 'selfie';
+    final missing = _docs?['missing'];
+    final reported = <String>{};
+    if (missing is List) {
+      for (final item in missing) {
+        if (item is String) {
+          reported.add(AppState.documentTypeKey(item));
+        } else if (item is Map) {
+          reported.add(AppState.documentTypeKey(asString(item['type'])));
+        }
       }
     }
-    return '';
+    // Only pick a vehicle document for this screen's upload action.
+    for (final type in _vehicleDocs) {
+      if (reported.contains(type) && _doc(type) == null) return type;
+    }
+    if (_doc('vehicle_rc') == null) return 'vehicle_rc';
+    if (_doc('vehicle_insurance') == null) return 'vehicle_insurance';
+    return 'vehicle_insurance';
   }
 
   Future<void> _uploadMissingDocument() async {
-    final missingType = _getFirstMissingType();
-    final type = missingType.isNotEmpty
-        ? missingType
-        : (widget.state.isBicycleVehicle ? 'selfie' : 'vehicle_insurance');
-    await _upload(type);
+    await _upload(_getFirstMissingType());
   }
 
   void _openEdit() {
@@ -252,7 +250,6 @@ class _VehicleScreenState extends State<VehicleScreen> {
             ('OWNER', widget.state.name),
             ('TYPE', _label(_vtypes, asString(v?['type']))),
           ];
-
     return DesignCanvas(
       child: Stack(
         children: [

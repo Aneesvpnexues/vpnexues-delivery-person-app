@@ -113,7 +113,7 @@ export function Toggle({ x, y, on, onChange, onColor = C.accent }: { x?: number;
 
 export const card: CSSProperties = { background: '#fff', border: `1px solid ${C.line}`, borderRadius: 24, boxShadow: '0 8px 20px rgba(9,83,52,.04)' }
 
-export function Btn({ x = 20, y, w = 372, h = 56, label, onClick, to, kind = 'primary', fs = 14, icon }: { x?: number; y?: number; w?: number | string; h?: number; label: string; onClick?: () => void; to?: string; kind?: 'primary' | 'outline' | 'yellow' | 'muted' | 'danger'; fs?: number; icon?: LucideIcon }) {
+export function Btn({ x = 20, y, w = 372, h = 56, label, onClick, to, kind = 'primary', fs = 14, icon, disabled = false }: { x?: number; y?: number; w?: number | string; h?: number; label: string; onClick?: () => void; to?: string; kind?: 'primary' | 'outline' | 'yellow' | 'muted' | 'danger'; fs?: number; icon?: LucideIcon; disabled?: boolean }) {
   const nav = useNavigate()
   const k = {
     primary: { background: C.green, color: '#fff', boxShadow: '0 10px 18px rgba(9,83,52,.18)' },
@@ -123,8 +123,8 @@ export function Btn({ x = 20, y, w = 372, h = 56, label, onClick, to, kind = 'pr
     danger: { background: '#c92526', color: '#fff', boxShadow: '0 10px 18px rgba(201,37,38,.2)' },
   }[kind]
   return (
-    <button type="button" onClick={() => (to ? nav(to) : onClick?.())}
-      style={{ position: y === undefined ? 'relative' : 'absolute', left: y === undefined ? undefined : x, top: y, width: w, height: h, borderRadius: 28, font: `700 ${fs}px/21px Inter`, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flex: 'none', ...k }}>
+    <button type="button" disabled={disabled} onClick={() => { if (!disabled) (to ? nav(to) : onClick?.()) }}
+      style={{ position: y === undefined ? 'relative' : 'absolute', left: y === undefined ? undefined : x, top: y, width: w, height: h, borderRadius: 28, font: `700 ${fs}px/21px Inter`, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flex: 'none', opacity: disabled ? 0.5 : 1, cursor: disabled ? 'not-allowed' : 'pointer', ...k }}>
       {icon && <Ic icon={icon} s={16} c={k.color} />}
       {label}
     </button>
