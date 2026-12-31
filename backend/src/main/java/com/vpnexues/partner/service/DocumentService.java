@@ -132,15 +132,52 @@ public class DocumentService {
         return Json.map("ok", true);
     }
 
+    public StoredFile file(String type) {
+        validateType(type);
+        Map<String, Object> doc = db.one(
+                "SELECT s3_keys FROM partner_documents WHERE partner_id = ? AND type = ?::document_type",
+                current.partnerId(), type);
+        if (doc == null || !(doc.get("s3Keys") instanceof java.sql.Array arr)) {
+            throw ApiException.notFound("Document");
+        }
+        String key = null;
+        try {
+            Object raw = arr.getArray();
+            if (raw instanceof String[] keys && keys.length > 0) {
+                key = keys[0];
+            } else if (raw instanceof Object[] keys && keys.length > 0 && keys[0] != null) {
+                key = keys[0].toString();
+            }
+        } catch (Exception e) {
+            throw ApiException.notFound("Document");
+        }
+        if (key == null || key.isBlank()) throw ApiException.notFound("Document");
+        byte[] bytes = storage.read(key);
+        String lower = key.toLowerCase();
+        String contentType = lower.endsWith(".png")
+                ? "image/png"
+                : lower.endsWith(".pdf") ? "application/pdf" : "image/jpeg";
+        return new StoredFile(bytes, contentType);
+    }
+
+    public record StoredFile(byte[] bytes, String contentType) {}
+
     public Map<String, Object> vehicle() {
         return db.one("SELECT * FROM vehicles WHERE partner_id = ?", current.partnerId());
     }
 
     public Map<String, Object> saveVehicle(Dtos.VehicleBody b) {
         if (!VEHICLES.contains(b.type())) throw ApiException.badRequest("INVALID_VEHICLE", "Choose a valid vehicle type");
-        String reg = b.registrationNumber().trim().toUpperCase();
-        if (!reg.matches("^[A-Z]{2}\\s?\\d{1,2}\\s?[A-Z]{0,3}\\s?\\d{1,4}$")) {
-            throw ApiException.badRequest("INVALID_REGISTRATION", "Enter a valid registration number");
+        String pid = current.partnerId();
+        String rawReg = b.registrationNumber() == null ? "" : b.registrationNumber().trim().toUpperCase();
+        String reg;
+        if ("bicycle".equals(b.type()) && rawReg.isEmpty()) {
+            reg = "BICYCLE-" + pid.substring(0, Math.min(8, pid.length())).toUpperCase();
+        } else {
+            if (!rawReg.matches("^[A-Z]{2}\\s?\\d{1,2}\\s?[A-Z]{0,3}\\s?\\d{1,4}$")) {
+                throw ApiException.badRequest("INVALID_REGISTRATION", "Enter a valid registration number");
+            }
+            reg = rawReg;
         }
         if (b.fuel() != null && !FUELS.contains(b.fuel())) {
             throw ApiException.badRequest("INVALID_FUEL", "Choose a valid fuel type");
@@ -153,7 +190,7 @@ public class DocumentService {
                         "VALUES (?, ?::vehicle_type, ?, ?, ?, ?, ?) " +
                         "ON CONFLICT (partner_id) DO UPDATE SET type = EXCLUDED.type, registration_number = EXCLUDED.registration_number, " +
                         "make_model = EXCLUDED.make_model, year = EXCLUDED.year, colour = EXCLUDED.colour, fuel = EXCLUDED.fuel RETURNING *",
-                current.partnerId(), b.type(), reg, b.makeModel(), b.year(), b.colour(), b.fuel());
+                pid, b.type(), reg, b.makeModel(), b.year(), b.colour(), b.fuel());
     }
 
     private void validateType(String type) {

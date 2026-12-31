@@ -307,6 +307,51 @@ class ApiClient {
 
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
+  /// Fetches raw binary bytes (or follows a `{url}` presigned download response).
+  Future<Uint8List?> getBytes(String urlOrPath, {bool auth = true}) async {
+    final isAbsolute =
+        urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://');
+    final uri = isAbsolute
+        ? Uri.parse(urlOrPath)
+        : Uri.parse(
+            '$effectiveBaseUrl${urlOrPath.startsWith('/') ? urlOrPath : '/$urlOrPath'}',
+          );
+    final h = <String, String>{};
+    if (auth && !isAbsolute && accessToken != null) {
+      h['Authorization'] = 'Bearer $accessToken';
+    }
+    try {
+      var res = await _http.get(uri, headers: h).timeout(_defaultTimeout);
+      if (res.statusCode == 401 &&
+          auth &&
+          !isAbsolute &&
+          refreshToken != null) {
+        final refreshed = await _ensureRefreshed(refreshToken!, _generation);
+        if (refreshed && accessToken != null) {
+          h['Authorization'] = 'Bearer $accessToken';
+          res = await _http.get(uri, headers: h).timeout(_defaultTimeout);
+        }
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
+        return null;
+      }
+      final ct = (res.headers['content-type'] ?? '').toLowerCase();
+      if (ct.contains('application/json')) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['url'] is String) {
+          final signedUrl = (decoded['url'] as String).trim();
+          if (signedUrl.isNotEmpty && signedUrl != urlOrPath) {
+            return await getBytes(signedUrl, auth: false);
+          }
+        }
+        return null;
+      }
+      return res.bodyBytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<dynamic> _send(
     String method,
     String path, {

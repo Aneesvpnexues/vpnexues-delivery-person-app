@@ -83,6 +83,8 @@ class _DocsScreenState extends State<DocsScreen> {
     ('vehicle_rc', 1),
     ('vehicle_insurance', 2),
     ('police_verification', 0),
+    ('pucc', 1),
+    ('selfie', 2),
   ];
 
   static const _thumbs = [
@@ -156,14 +158,15 @@ class _DocsScreenState extends State<DocsScreen> {
       ),
     );
 
-    if (ok == true && mounted) {
+    if (!mounted) return;
+    if (ok == true) {
       showToast(
         context,
         '${docLabel(type)} saved on this device session and submitted for review',
       );
-      await _load();
-      await widget.state.loadMe();
     }
+    await _load();
+    await widget.state.loadMe();
   }
 
   @override

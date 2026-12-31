@@ -36,6 +36,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   Uint8List? _bytes;
   String? _fileName;
   Map<String, dynamic>? _existing;
+  bool _loadingRemoteImage = false;
 
   bool get _needsConsent => widget.type == 'aadhaar' || widget.type == 'pan';
   bool get _hasImage => _bytes != null && _bytes!.isNotEmpty;
@@ -57,6 +58,49 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     final date = saved?['validUntil'];
     if (date != null) _validUntil = DateTime.tryParse(asString(date));
     if (saved?['consent'] is bool) _consent = saved!['consent'] as bool;
+    if (_bytes == null && _hasSavedDoc && !widget.state.api.isLocalSession) {
+      _loadRemoteDocument();
+    }
+  }
+
+  Future<void> _loadRemoteDocument() async {
+    setState(() => _loadingRemoteImage = true);
+    final fetched = await widget.state.api.getBytes('/v1/documents/${widget.type}/file');
+    if (!mounted) return;
+    setState(() {
+      _loadingRemoteImage = false;
+      if (fetched != null && fetched.isNotEmpty) {
+        _bytes = fetched;
+      }
+    });
+  }
+
+  void _openFullScreenPreview() {
+    if (_bytes == null || _bytes!.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Center(
+                child: Image.memory(_bytes!, fit: BoxFit.contain),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(LucideIcons.x, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -294,7 +338,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
               color: hasDoc ? const Color(0xFFDDEBC3) : const Color(0xFFCFD8CB),
               width: 1.5,
             ),
-            onTap: _busy ? null : _pick,
+            onTap: _busy
+                ? null
+                : (hasImage ? _openFullScreenPreview : _pick),
             child: Padding(
               padding: const EdgeInsets.all(10),
               child: Stack(
@@ -315,7 +361,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                               ),
                               const SizedBox(height: 5),
                               Text(
-                                _fileName ?? 'Selected document',
+                                _fileName ?? '${docLabel(widget.type)} preview · Tap to view',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -327,7 +373,23 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                               ),
                             ],
                           )
-                        : _hasSavedDoc
+                        : _loadingRemoteImage
+                            ? const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: C.green),
+                                  ),
+                                  SizedBox(height: 10),
+                                  Text(
+                                    'Loading document preview…',
+                                    style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: C.muted),
+                                  ),
+                                ],
+                              )
+                            : _hasSavedDoc
                             ? Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [

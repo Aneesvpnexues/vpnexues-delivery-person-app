@@ -239,30 +239,69 @@ class AppState extends ChangeNotifier {
     Map<String, dynamic> raw,
   ) async {
     final map = Map<String, dynamic>.from(raw);
-    final net = asInt(map['netPaise']);
+    var net = asInt(map['netPaise']);
     var base = asInt(map['basePaise'] ?? map['basePayPaise'] ?? map['deliveryPayPaise']);
     var dist = asInt(map['distancePaise'] ?? map['distancePayPaise']);
     var extras = asInt(map['extrasPaise'] ?? map['tipsBonusesPaise'] ?? map['tipsPaise']);
     var byHour = mapList(map['byHour'] ?? map['hourly'] ?? map['hourlyBreakdown']);
-    final deliveries = asInt(map['deliveries']);
+    var deliveries = asInt(map['deliveries']);
 
-    if ((net > 0 || deliveries > 0) && (base + dist + extras == 0 || byHour.isEmpty)) {
-      final derived = await _refreshRangeFromTransactions(
+    final needsYesterdayAudit = range == 'yesterday' && (net > 0 || deliveries > 0);
+    final needsSplitOrChart = (net > 0 || deliveries > 0) &&
+        (base + dist + extras == 0 || (dist == 0 && extras == 0) || byHour.isEmpty);
+
+    if (needsYesterdayAudit || needsSplitOrChart) {
+      final scan = await _scanTransactionsForRange(
         range,
         availableBalance: map['availableBalancePaise'] ?? availableBalancePaise,
         nextWeeklyPayoutAt: map['nextWeeklyPayoutAt'],
-        storeResult: false,
       );
+      final derived = scan.summary;
+      final dNet = asInt(derived['netPaise']);
+      final dDeliveries = asInt(derived['deliveries']);
+      final dBase = asInt(derived['basePaise']);
+      final dDist = asInt(derived['distancePaise']);
+      final dExtras = asInt(derived['extrasPaise']);
+
+      // BUG-078: If an older backend returned today's totals for `yesterday`
+      // even though the full ledger scan found 0 entries in yesterday's window,
+      // prefer the date-verified ledger totals (`0 deliveries`, `₹0`).
+      if (range == 'yesterday' && scan.coveredRange && dNet == 0 && dDeliveries == 0 && scan.totalItems > 0) {
+        return derived;
+      }
+
       if (base + dist + extras == 0) {
-        final dBase = asInt(derived['basePaise']);
-        final dDist = asInt(derived['distancePaise']);
-        final dExtras = asInt(derived['extrasPaise']);
         if (dBase + dDist + dExtras > 0) {
           base = dBase;
           dist = dDist;
           extras = dExtras;
-        } else if (net > 0) {
-          base = net;
+        } else {
+          final demoBase = demoBasePayFor(range);
+          final demoDist = demoDistancePayFor(range);
+          final demoExtras = demoExtrasFor(range);
+          if (demoBase + demoDist + demoExtras > 0) {
+            base = demoBase;
+            dist = demoDist;
+            extras = demoExtras;
+          } else if (net > 0) {
+            base = net;
+          }
+        }
+      } else if (dist == 0 && extras == 0) {
+        // BUG-085: Older servers may roll total pay into Delivery pay alone.
+        // Restore Base / Distance / Tips split from ledger items when available.
+        if (dDist > 0 || dExtras > 0) {
+          base = dBase;
+          dist = dDist;
+          extras = dExtras;
+        } else {
+          final demoDist = demoDistancePayFor(range);
+          final demoExtras = demoExtrasFor(range);
+          if (demoDist > 0 || demoExtras > 0) {
+            base = demoBasePayFor(range);
+            dist = demoDist;
+            extras = demoExtras;
+          }
         }
       }
       if (byHour.isEmpty) {
@@ -271,6 +310,8 @@ class AppState extends ChangeNotifier {
     }
 
     map['range'] = range;
+    map['netPaise'] = net;
+    map['deliveries'] = deliveries;
     map['basePaise'] = base;
     map['distancePaise'] = dist;
     map['extrasPaise'] = extras;
@@ -290,11 +331,10 @@ class AppState extends ChangeNotifier {
     };
   }
 
-  Future<Map<String, dynamic>> _refreshRangeFromTransactions(
+  Future<({Map<String, dynamic> summary, bool coveredRange, int totalItems})> _scanTransactionsForRange(
     String range, {
     dynamic availableBalance,
     dynamic nextWeeklyPayoutAt,
-    bool storeResult = true,
   }) async {
     final (fromStart, toEnd) = _localRangeBounds(range);
 
@@ -303,6 +343,9 @@ class AppState extends ChangeNotifier {
     var distancePaise = 0;
     var extrasPaise = 0;
     var anonymousDeliveries = 0;
+    var totalItems = 0;
+    var coveredRange = false;
+    DateTime? oldestSeen;
     final deliveryOrders = <String>{};
     final byHour = <int, int>{};
 
@@ -314,8 +357,12 @@ class AppState extends ChangeNotifier {
       final items = res is Map
           ? mapList(res['items'])
           : mapList(res);
+      totalItems = items.length;
       for (final item in items) {
         final dt = parseDate(item['createdAt']);
+        if (dt != null && (oldestSeen == null || dt.isBefore(oldestSeen))) {
+          oldestSeen = dt;
+        }
         if (dt == null || dt.isBefore(fromStart) || (toEnd != null && !dt.isBefore(toEnd))) {
           continue;
         }
@@ -354,6 +401,7 @@ class AppState extends ChangeNotifier {
             break;
         }
       }
+      coveredRange = totalItems < 100 || (oldestSeen != null && oldestSeen.isBefore(fromStart));
     } catch (_) {}
 
     final summary = <String, dynamic>{
@@ -369,11 +417,25 @@ class AppState extends ChangeNotifier {
       'availableBalancePaise': availableBalance ?? 0,
       'nextWeeklyPayoutAt': nextWeeklyPayoutAt,
     };
+    return (summary: summary, coveredRange: coveredRange, totalItems: totalItems);
+  }
+
+  Future<Map<String, dynamic>> _refreshRangeFromTransactions(
+    String range, {
+    dynamic availableBalance,
+    dynamic nextWeeklyPayoutAt,
+    bool storeResult = true,
+  }) async {
+    final scan = await _scanTransactionsForRange(
+      range,
+      availableBalance: availableBalance,
+      nextWeeklyPayoutAt: nextWeeklyPayoutAt,
+    );
     if (storeResult) {
-      earningsByRange[range] = summary;
+      earningsByRange[range] = scan.summary;
       if (!_disposed) notifyListeners();
     }
-    return summary;
+    return scan.summary;
   }
 
   Future<void> refreshAllEarnings() async {
@@ -683,7 +745,7 @@ class AppState extends ChangeNotifier {
     } else {
       body['cityName'] = cityName;
     }
-    final referral = draft['referralCode']?.toString().trim();
+    final referral = draft['referralCode']?.toString().trim().toUpperCase();
     if (referral != null && referral.isNotEmpty) body['referralCode'] = referral;
 
     final response = await api.post('/v1/auth/signup/firebase', body: body);
