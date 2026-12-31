@@ -87,23 +87,8 @@ class AppState extends ChangeNotifier {
   int unread = 0;
   int homeTabIndex = 0;
   final Map<String, Map<String, dynamic>> earningsByRange = {};
-  final List<Map<String, dynamic>> demoOrders = [];
-
   // Demo/trial orders kept locally so the Orders tab can reflect demo progress.
   final List<Map<String, dynamic>> demoOrders = [];
-
-  void upsertDemoOrder(Map<String, dynamic> order) {
-    final id = asString(order['id']);
-    final copy = Map<String, dynamic>.from(order);
-    final index =
-        id.isEmpty ? -1 : demoOrders.indexWhere((o) => asString(o['id']) == id);
-    if (index >= 0) {
-      demoOrders[index] = copy;
-    } else {
-      demoOrders.insert(0, copy);
-    }
-    _notify();
-  }
 
   void setHomeTabIndex(int index) {
     homeTabIndex = index.clamp(0, 3).toInt();

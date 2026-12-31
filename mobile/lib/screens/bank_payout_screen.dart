@@ -29,16 +29,28 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
   static const _line = Color(0xFFE7EBE5);
 
   final _amountController = TextEditingController(text: '0');
+  String _instantAmountText = '0';
   bool _instant = true;
   bool _busy = false;
   bool _loadingMethods = true;
   bool _hasPrimaryAccount = false;
+  bool _hasVerifiedPrimaryAccount = false;
+  String _primaryVerification = '';
+  late int _availableBalancePaise = widget.availableBalancePaise;
   String? _error;
 
   int get _amountRupees => int.tryParse(_amountController.text.trim()) ?? 0;
   int get _feeRupees => _instant ? 10 : 0;
   int get _receiveRupees => (_amountRupees - _feeRupees).clamp(0, 1 << 30).toInt();
-  int get _balanceRupees => widget.availableBalancePaise ~/ 100;
+  int get _balanceRupees => _availableBalancePaise ~/ 100;
+
+  bool get _canTransfer =>
+      !_busy &&
+      _instant &&
+      !_loadingMethods &&
+      _hasVerifiedPrimaryAccount &&
+      _amountRupees >= 100 &&
+      _amountRupees <= _balanceRupees;
 
   @override
   void initState() {
@@ -54,11 +66,30 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
 
   Future<void> _loadPayoutMethods() async {
     try {
-      final result = await widget.state.api.get('/v1/payout-methods');
-      final methods = mapList(result);
+      final results = await Future.wait<dynamic>([
+        widget.state.api.get('/v1/payout-methods'),
+        widget.state.refreshEarnings(range: 'today'),
+      ]);
+      final methods = mapList(results[0]);
+      final primary = methods.where((m) => asBool(m['isPrimary'])).toList();
+      final main = primary.isNotEmpty ? primary.first : null;
+      final summary = results[1] is Map
+          ? Map<String, dynamic>.from(results[1] as Map)
+          : widget.state.earningsFor('today');
+      final freshBalance = summary != null && summary.containsKey('availableBalancePaise')
+          ? asInt(summary['availableBalancePaise'])
+          : widget.state.availableBalancePaise;
       if (!mounted) return;
       setState(() {
-        _hasPrimaryAccount = methods.any((m) => asBool(m['isPrimary']));
+        _hasPrimaryAccount = main != null;
+        _primaryVerification = main == null ? '' : asString(main['verification'], 'pending');
+        _hasVerifiedPrimaryAccount = main != null && _primaryVerification == 'verified';
+        if (summary != null) {
+          _availableBalancePaise = freshBalance;
+          if (!_instant) {
+            _amountController.text = _balanceRupees.toString();
+          }
+        }
         _loadingMethods = false;
       });
     } catch (_) {
@@ -66,9 +97,26 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
     }
   }
 
+  void _selectMode(bool instant) {
+    setState(() {
+      if (instant == _instant) return;
+      _error = null;
+      if (!instant) {
+        _instantAmountText = _amountController.text.trim();
+        _instant = false;
+        _amountController.text = _balanceRupees.toString();
+      } else {
+        _instant = true;
+        _amountController.text = _instantAmountText.isEmpty ? '0' : _instantAmountText;
+      }
+    });
+  }
+
   void _setAmount(int value) {
+    if (!_instant) return;
     setState(() {
       _amountController.text = value.toString();
+      _instantAmountText = _amountController.text;
       _error = null;
     });
   }
@@ -83,6 +131,10 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
   Future<void> _transfer() async {
     if (!_hasPrimaryAccount) {
       setState(() => _error = 'Please add and verify a primary payout account first.');
+      return;
+    }
+    if (!_hasVerifiedPrimaryAccount) {
+      setState(() => _error = 'Primary account verification is $_primaryVerification. Transfer unlocks once verified.');
       return;
     }
     if (_amountRupees < 100) {
@@ -100,6 +152,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
         body: {'amountPaise': _amountRupees * 100},
         headers: {'Idempotency-Key': DateTime.now().microsecondsSinceEpoch.toString()},
       );
+      await widget.state.refreshAllEarnings();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Payout request submitted successfully.')),
@@ -185,7 +238,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                               badge: '●  Free',
                               badgeColor: const Color(0xFFDDF1E7),
                               badgeText: _green,
-                              onTap: () => setState(() { _instant = false; _error = null; }),
+                              onTap: () => _selectMode(false),
                             ),
                             const SizedBox(height: 13),
                             _payoutChoice(
@@ -195,7 +248,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                               badge: '●  ₹10 fee',
                               badgeColor: const Color(0xFFFFF0C9),
                               badgeText: const Color(0xFF8B6412),
-                              onTap: () => setState(() { _instant = true; _error = null; }),
+                              onTap: () => _selectMode(true),
                             ),
                             const SizedBox(height: 17),
                             _amountCard(),
@@ -219,7 +272,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                             SizedBox(
                               height: 54,
                               child: ElevatedButton(
-                                onPressed: _busy || !_instant ? null : _transfer,
+                                onPressed: _canTransfer ? _transfer : null,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: _green,
                                   disabledBackgroundColor: const Color(0xFF9EB8AA),
@@ -231,8 +284,14 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                                 child: _busy
                                   ? const SizedBox(width: 21, height: 21,
                                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                  : Text(_instant ? 'TRANSFER ₹$_amountRupees NOW' : 'WEEKLY PAYOUT SELECTED',
-                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                                  : Text(
+                                      !_instant
+                                          ? 'WEEKLY PAYOUT SELECTED'
+                                          : (_hasPrimaryAccount && !_hasVerifiedPrimaryAccount)
+                                              ? 'ACCOUNT VERIFICATION PENDING'
+                                              : 'TRANSFER ₹$_amountRupees NOW',
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                                    ),
                               ),
                             ),
                             const SizedBox(height: 9),
@@ -406,12 +465,17 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
               Expanded(
                 child: TextField(
                   controller: _amountController,
+                  readOnly: !_instant,
+                  enableInteractiveSelection: _instant,
                   keyboardType: TextInputType.number,
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(8),
                   ],
-                  onChanged: (_) => setState(() => _error = null),
+                  onChanged: (_) => setState(() {
+                    _instantAmountText = _amountController.text;
+                    _error = null;
+                  }),
                   decoration: const InputDecoration(
                     border: InputBorder.none,
                     hintText: '0',
@@ -429,11 +493,21 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
             ],
           ),
         ),
-        Container(height: 1.5, color: _green),
+        Container(height: 1.5, color: _instant ? _green : _line),
         const SizedBox(height: 5),
         SizedBox(
           height: 34,
-          child: Row(
+          child: !_instant
+              ? const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Automatic Monday payout sends your full available balance.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: _muted, fontWeight: FontWeight.w500),
+                  ),
+                )
+              : Row(
             children: [
               Expanded(child: _quickAmount('₹500', 500)),
               const SizedBox(width: 5),
@@ -502,13 +576,23 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_loadingMethods ? 'Checking payout account' : _hasPrimaryAccount ? 'Primary payout account' : 'No payout account yet',
+                Text(_loadingMethods
+                    ? 'Checking payout account'
+                    : !_hasPrimaryAccount
+                        ? 'No payout account yet'
+                        : _hasVerifiedPrimaryAccount
+                            ? 'Primary payout account · Verified'
+                            : 'Primary account · ${_primaryVerification == 'failed' ? 'Verification failed' : 'Verification pending'}',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: _ink, fontSize: 13, height: 1.1, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 2),
-                Text(_hasPrimaryAccount ? 'Your saved account details' : 'Add one to get paid',
+                Text(!_hasPrimaryAccount
+                    ? 'Add one to get paid'
+                    : _hasVerifiedPrimaryAccount
+                        ? 'Your saved account details'
+                        : 'Instant transfer unlocks once verified',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.1)),
+                  style: TextStyle(color: (_hasPrimaryAccount && !_hasVerifiedPrimaryAccount) ? const Color(0xFF8B6412) : _muted, fontSize: 10.5, height: 1.1)),
               ],
             )),
             Text(_hasPrimaryAccount ? 'View' : 'Add',

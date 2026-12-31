@@ -126,8 +126,15 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
       showToast(context, 'Your password needs all four items in the checklist');
       return;
     }
+    if (!_hasConfirmText) {
+      HapticFeedback.lightImpact();
+      _confirmFocus.requestFocus();
+      showToast(context, 'Please enter the confirm password');
+      return;
+    }
     if (!_passwordsMatch) {
       HapticFeedback.lightImpact();
+      _confirmFocus.requestFocus();
       showToast(context, "The two passwords don't match");
       return;
     }
@@ -464,10 +471,11 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   }
 
   Widget _buildConfirmSection() {
+    final showEmptyConfirm = _submittedOnce && !_hasConfirmText;
     final showMismatch = _hasConfirmText && !_passwordsMatch;
     final borderColor = _passwordsMatch
         ? const Color(0xFF81C895)
-        : (showMismatch
+        : ((showMismatch || showEmptyConfirm)
             ? const Color(0xFFB3261E)
             : (_confirmFocus.hasFocus ? C.green : C.line));
 
@@ -534,13 +542,15 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topLeft,
-          child: _hasConfirmText
+          child: (_hasConfirmText || showEmptyConfirm)
               ? Padding(
                   padding: const EdgeInsets.only(top: 8, left: 2),
                   child: Text(
-                    _passwordsMatch
-                        ? 'Passwords match'
-                        : 'Passwords do not match',
+                    showEmptyConfirm
+                        ? 'Please enter the confirm password'
+                        : (_passwordsMatch
+                            ? 'Passwords match'
+                            : 'Passwords do not match'),
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,

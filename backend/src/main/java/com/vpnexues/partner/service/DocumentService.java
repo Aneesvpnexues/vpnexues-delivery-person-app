@@ -117,6 +117,21 @@ public class DocumentService {
         });
     }
 
+    public Map<String, Object> deleteDocument(String type) {
+        validateType(type);
+        String pid = current.partnerId();
+        Map<String, Object> existing = db.one(
+                "SELECT id, status FROM partner_documents WHERE partner_id = ? AND type = ?::document_type",
+                pid, type);
+        if (existing != null && "verified".equals(String.valueOf(existing.get("status")))) {
+            throw ApiException.badRequest("CANNOT_DELETE_VERIFIED", "Verified documents cannot be deleted");
+        }
+        if (existing != null) {
+            db.update("DELETE FROM partner_documents WHERE id = ? AND partner_id = ?", existing.get("id"), pid);
+        }
+        return Json.map("ok", true);
+    }
+
     public Map<String, Object> vehicle() {
         return db.one("SELECT * FROM vehicles WHERE partner_id = ?", current.partnerId());
     }

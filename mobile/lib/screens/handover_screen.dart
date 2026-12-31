@@ -33,6 +33,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
   bool _loading = true;
   bool _busy = false;
   int _focus = 0;
+  String? _codeError;
   final _controllers = List.generate(4, (_) => TextEditingController());
   final _nodes = List.generate(4, (_) => FocusNode());
 
@@ -92,6 +93,9 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final digit = v.replaceAll(RegExp(r'\D'), '');
     _controllers[i].text = digit.isEmpty ? '' : digit.substring(digit.length - 1);
     _controllers[i].selection = TextSelection.collapsed(offset: _controllers[i].text.length);
+    if (_codeError != null) {
+      setState(() => _codeError = null);
+    }
     if (digit.isNotEmpty && i < 3) _nodes[i + 1].requestFocus();
   }
 
@@ -105,16 +109,21 @@ class _HandOverScreenState extends State<HandOverScreen> {
   Future<void> _confirm() async {
     final code = _controllers.map((c) => c.text).join();
     if (!RegExp(r'^\d{4}$').hasMatch(code)) {
-      showToast(context, 'Enter the 4-digit code from the customer');
+      setState(() => _codeError = 'Enter the 4-digit code from the customer');
       return;
     }
     if (_isTrialOrder && code != '7391') {
-      showToast(context, 'Delivery code is incorrect. Trial orders use 7391.');
+      setState(() {
+        _codeError = 'Delivery code is incorrect. Trial orders use 7391.';
+      });
       for (final controller in _controllers) {
         controller.clear();
       }
       _nodes[0].requestFocus();
       return;
+    }
+    if (_codeError != null) {
+      setState(() => _codeError = null);
     }
     if (widget.isDemo) {
       final deliveredOrder = Map<String, dynamic>.from(_order ?? widget.demoOrder!);
@@ -170,7 +179,9 @@ class _HandOverScreenState extends State<HandOverScreen> {
       ));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, e is ApiException ? e.message : 'Could not confirm delivery');
+      setState(() {
+        _codeError = e is ApiException ? e.message : 'Could not confirm delivery';
+      });
       for (final c in _controllers) {
         c.clear();
       }
@@ -189,6 +200,7 @@ class _HandOverScreenState extends State<HandOverScreen> {
     final who = firstName(asString(o?['customerName'], 'Customer'));
     final crates = mapList(o?['crates']).length;
     final trial = _isTrialOrder;
+    final errorOffset = _codeError != null ? 32.0 : 0.0;
 
     return DesignCanvas(
       child: Stack(
@@ -289,13 +301,39 @@ class _HandOverScreenState extends State<HandOverScreen> {
           if (trial)
             const DTxt('Trial demo orders use code 7391',
                 x: 20, y: 344, w: 372, s: 13.5, wt: FontWeight.w700, lh: 20, c: C.green, align: TextAlign.center),
+          if (_codeError != null)
+            Positioned(
+              left: 20,
+              top: trial ? 368 : 350,
+              width: 372,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFDECEC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFF5C2C0)),
+                ),
+                child: Text(
+                  _codeError!,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFB3261E),
+                  ),
+                ),
+              ),
+            ),
 
-          DBox(x: 20, y: 381, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
-          const DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
+          DBox(x: 20, y: 381 + errorOffset, w: 372, h: 250, r: 24, bg: Colors.white, border: Border.all(color: C.line), shadow: sh(8, 20, .04)),
+          DTxt('CUSTOMER NOT ANSWERING?', x: 37, y: 396 + errorOffset, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent),
           for (var i = 0; i < 3; i++)
             Positioned(
               left: 36,
-              top: 415 + i * 73,
+              top: 415 + errorOffset + i * 73,
               width: 340,
               height: 73,
               child: GestureDetector(

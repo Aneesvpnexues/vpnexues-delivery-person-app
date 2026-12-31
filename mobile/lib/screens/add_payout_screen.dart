@@ -292,7 +292,7 @@ class _AddPayoutScreenState extends State<AddPayoutScreen> {
         child: const Center(child: Icon(LucideIcons.zap, size: 24, color: C.green)),
       ),
       const DTxt('Get paid to UPI', x: 102, y: 195, s: 16, wt: FontWeight.w700, lh: 22.4),
-      const DTxt('Instant payouts land in seconds, any day of the week.',
+      const DTxt('Instant payouts land within 30 min, any day of the week.',
           x: 102, y: 219, w: 280, s: 12, lh: 18, c: Color(0xFF333333)),
       Field(
         y: 286,

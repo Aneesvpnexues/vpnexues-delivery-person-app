@@ -8,9 +8,16 @@ import '../ui/design.dart';
 import '../i18n/tr_text.dart';
 
 class TransactionsScreen extends StatefulWidget {
-  const TransactionsScreen({super.key, required this.state});
+  const TransactionsScreen({
+    super.key,
+    required this.state,
+    this.initialFilter = 'all',
+    this.title = 'Transactions',
+  });
 
   final AppState state;
+  final String initialFilter;
+  final String title;
 
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -26,11 +33,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   ];
 
   final _q = TextEditingController();
-  String _cat = 'all';
+  late String _cat = widget.initialFilter;
   String _search = '';
   List<Map<String, dynamic>> _items = [];
   int _monthNet = 0;
   int _paidOut = 0;
+  int _availableBalancePaise = 0;
   bool _loading = true;
 
   @override
@@ -62,7 +70,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       final month = res[1] is Map ? Map<String, dynamic>.from(res[1] as Map) : const <String, dynamic>{};
       final payouts = mapList(res[2]);
       final now = DateTime.now();
-      final paid = payouts
+      final paidFromPayouts = payouts
           .where((p) {
             final d = parseDate(p['requestedAt']);
             return d != null &&
@@ -70,11 +78,32 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 d.month == now.month &&
                 asString(p['status']) != 'failed';
           })
-          .fold<int>(0, (a, p) => a + asInt(p['amountPaise']));
+          .fold<int>(
+            0,
+            (a, p) => a + asInt(p['amountPaise']) + asInt(p['feePaise']),
+          );
+      final paid = month.containsKey('paidOutPaise')
+          ? asInt(month['paidOutPaise'])
+          : paidFromPayouts;
+      final available = month.containsKey('availableBalancePaise')
+          ? asInt(month['availableBalancePaise'])
+          : widget.state.availableBalancePaise;
+      if (month.isNotEmpty) {
+        final today = widget.state.earningsFor('today');
+        if (today != null) {
+          widget.state.setEarningsSummary('today', {
+            ...today,
+            'availableBalancePaise': available,
+          });
+        } else {
+          widget.state.setEarningsSummary('month', month);
+        }
+      }
       setState(() {
         _items = items;
         _monthNet = asInt(month['netPaise']);
         _paidOut = paid;
+        _availableBalancePaise = available;
         _loading = false;
       });
     } catch (e) {
@@ -93,7 +122,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       child: Stack(
         children: [
           const Backdrop(),
-          const BackBar(title: 'Transactions'),
+          BackBar(title: widget.title),
           RoundBtn(
             icon: LucideIcons.download,
             x: 344,
@@ -202,6 +231,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
             ),
           const DTxt('TRANSACTIONS', x: 20, y: 313, s: 11, wt: FontWeight.w700, lh: 15.4, c: C.accent, ls: 1.2),
+          DTxt(
+            'Available · ${money(_availableBalancePaise)}',
+            x: 170,
+            y: 313,
+            w: 222,
+            s: 11,
+            wt: FontWeight.w700,
+            lh: 15.4,
+            c: C.muted,
+            align: TextAlign.right,
+          ),
           Positioned(
             left: 20,
             top: 340,

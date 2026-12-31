@@ -108,9 +108,12 @@ ThemeData buildDarkTheme() {
     secondary: C.yellow,
     onSecondary: const Color(0xFF142018),
     surface: surface,
+    surfaceContainerHighest: const Color(0xFF233229),
     onSurface: textPrimary,
+    onSurfaceVariant: textSecondary,
     error: const Color(0xFFFF7777),
     outline: border,
+    outlineVariant: border,
   );
 
   return ThemeData(

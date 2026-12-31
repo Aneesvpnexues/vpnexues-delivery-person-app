@@ -87,7 +87,12 @@ Future<void> callMaskedCustomer(
       }
     } catch (e) {
       if (!context.mounted) return;
-      if (e is ApiException && e.status != 404 && e.status != 501) {
+      final fallbackAllowed = e is ApiException &&
+          (e.status == 403 ||
+              e.status == 404 ||
+              e.status == 405 ||
+              e.status == 501);
+      if (!fallbackAllowed && e is ApiException) {
         showToast(context, e.message);
         return;
       }

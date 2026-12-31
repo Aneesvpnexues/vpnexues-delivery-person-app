@@ -37,6 +37,11 @@ public class DocumentController {
         return ResponseEntity.status(201).body(service.submit(type, body));
     }
 
+    @DeleteMapping("/documents/{type}")
+    public Map<String, Object> deleteDocument(@PathVariable String type) {
+        return service.deleteDocument(type);
+    }
+
     @GetMapping("/vehicle")
     public Map<String, Object> vehicle() {
         return service.vehicle();

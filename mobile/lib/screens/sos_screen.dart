@@ -71,6 +71,7 @@ bool _sent = false;
   final _phone = TextEditingController();
   String _relationship = 'parent';
   bool _saving = false;
+  String? _contactError;
 
   @override
 void initState() {
@@ -328,14 +329,17 @@ Future<void> _sendHapticPattern() async {
     FocusScope.of(context).unfocus();
     final nameErr = Validators.contactName(_name.text);
     if (nameErr != null) {
-      showToast(context, nameErr);
+      setState(() => _contactError = nameErr);
       return;
     }
     if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
-      showToast(context, 'Enter a valid 10-digit phone number');
+      setState(() => _contactError = 'Enter a valid 10-digit phone number');
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _contactError = null;
+    });
     try {
       await widget.state.api.post('/v1/emergency-contacts', body: {
         'name': _name.text.trim(),
@@ -346,16 +350,17 @@ Future<void> _sendHapticPattern() async {
       showToast(context, 'Emergency contact saved');
       setState(() {
         _add = false;
+        _contactError = null;
         _name.clear();
         _phone.clear();
       });
       await _loadContacts();
     } catch (e) {
       if (mounted) {
-        showToast(
-          context,
-          e is ApiException ? e.message : 'Could not save the contact',
-        );
+        setState(() {
+          _contactError =
+              e is ApiException ? e.message : 'Could not save the contact';
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -1301,7 +1306,10 @@ AnimatedBuilder(
 
           if (_add)
             Modal(
-              onClose: () => setState(() => _add = false),
+              onClose: () => setState(() {
+                _add = false;
+                _contactError = null;
+              }),
               child: SingleChildScrollView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
@@ -1323,6 +1331,11 @@ AnimatedBuilder(
                       label: 'Name',
                       controller: _name,
                       placeholder: 'Full name',
+                      onChanged: (_) {
+                        if (_contactError != null) {
+                          setState(() => _contactError = null);
+                        }
+                      },
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -1373,7 +1386,35 @@ AnimatedBuilder(
                       controller: _phone,
                       placeholder: '10-digit number',
                       keyboard: TextInputType.phone,
+                      onChanged: (_) {
+                        if (_contactError != null) {
+                          setState(() => _contactError = null);
+                        }
+                      },
                     ),
+                    if (_contactError != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDECEC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFF5C2C0)),
+                        ),
+                        child: Text(
+                          _contactError!,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFB3261E),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     SizedBox(
                       height: 50,
@@ -1557,12 +1598,14 @@ class _SosModalField extends StatelessWidget {
     required this.controller,
     required this.placeholder,
     this.keyboard,
+    this.onChanged,
   });
 
   final String label;
   final TextEditingController controller;
   final String placeholder;
   final TextInputType? keyboard;
+  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1591,6 +1634,7 @@ class _SosModalField extends StatelessWidget {
           child: TextField(
             controller: controller,
             keyboardType: keyboard,
+            onChanged: onChanged,
             style: const TextStyle(
               fontFamily: 'Inter',
               fontSize: 14.5,

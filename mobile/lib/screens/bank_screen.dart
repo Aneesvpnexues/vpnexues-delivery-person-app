@@ -8,6 +8,9 @@ import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
 import 'add_payout_screen.dart';
+import 'bank_payout_screen.dart';
+import 'docs_screen.dart';
+import 'transactions_screen.dart';
 import '../i18n/tr_text.dart';
 
 class BankScreen extends StatefulWidget {
@@ -37,6 +40,7 @@ class _BankScreenState extends State<BankScreen> {
       final res = await Future.wait([
         widget.state.api.get('/v1/payout-methods'),
         widget.state.api.get('/v1/documents'),
+        widget.state.refreshEarnings(range: 'today'),
       ]);
       if (!mounted) return;
       final docs = res[1] is Map
@@ -167,10 +171,18 @@ class _BankScreenState extends State<BankScreen> {
                             child: Column(
                               children: [
                                 InkWell(
-                                  onTap: () => showToast(
-                                    context,
-                                    'Instant withdrawals are available in the Earnings tab',
-                                  ),
+                                  onTap: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => BankPayoutScreen(
+                                          state: widget.state,
+                                          availableBalancePaise:
+                                              widget.state.availableBalancePaise,
+                                        ),
+                                      ),
+                                    );
+                                    _load();
+                                  },
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 16,
@@ -226,12 +238,22 @@ class _BankScreenState extends State<BankScreen> {
                                   color: C.tint5,
                                 ),
                                 InkWell(
-                                  onTap: () => showToast(
-                                    context,
-                                    pan == null
-                                        ? 'Upload your PAN in My documents'
-                                        : 'PAN ${asString(pan['numberMasked'], '')} is ${asString(pan['status']).replaceAll('_', ' ')}',
-                                  ),
+                                  onTap: () async {
+                                    if (pan == null) {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) =>
+                                              DocsScreen(state: widget.state),
+                                        ),
+                                      );
+                                      _load();
+                                    } else {
+                                      showToast(
+                                        context,
+                                        'PAN ${asString(pan['numberMasked'], '')} is ${asString(pan['status']).replaceAll('_', ' ')}',
+                                      );
+                                    }
+                                  },
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 16,
@@ -244,9 +266,14 @@ class _BankScreenState extends State<BankScreen> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              const Text(
-                                                'PAN linked for TDS',
-                                                style: TextStyle(
+                                              Text(
+                                                pan == null
+                                                    ? 'PAN not linked'
+                                                    : (asString(pan['status']) ==
+                                                            'verified'
+                                                        ? 'PAN linked for TDS'
+                                                        : 'PAN in review for TDS'),
+                                                style: const TextStyle(
                                                   fontFamily: 'Inter',
                                                   fontSize: 15,
                                                   fontWeight: FontWeight.w700,
@@ -302,10 +329,18 @@ class _BankScreenState extends State<BankScreen> {
                                   color: C.tint5,
                                 ),
                                 InkWell(
-                                  onTap: () => showToast(
-                                    context,
-                                    'View full payout history in the Earnings tab',
-                                  ),
+                                  onTap: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => TransactionsScreen(
+                                          state: widget.state,
+                                          initialFilter: 'payouts',
+                                          title: 'Payout history',
+                                        ),
+                                      ),
+                                    );
+                                    _load();
+                                  },
                                   child: const Padding(
                                     padding: EdgeInsets.symmetric(
                                       horizontal: 16,
