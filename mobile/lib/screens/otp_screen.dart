@@ -21,8 +21,9 @@ class OtpScreen extends StatefulWidget {
     required this.state,
     required this.phone,
     required this.purpose,
-    required this.verificationId,
+    this.verificationId = '',
     this.resendToken,
+    this.initialSendFuture,
     this.otpService,
   });
 
@@ -31,6 +32,7 @@ class OtpScreen extends StatefulWidget {
   final String purpose; // signup | login
   final String verificationId;
   final int? resendToken;
+  final Future<FirebasePhoneSendResult>? initialSendFuture;
   final PhoneOtpService? otpService;
 
   @override
@@ -49,9 +51,9 @@ class _OtpScreenState extends State<OtpScreen> {
   late final TapGestureRecognizer _editTapRecognizer;
 
   bool _busy = false;
+  bool _sendingInitial = false;
   late String _verificationId;
-  int? _resendToken;
-  int _wait = 30;
+  int _wait = 60;
   Timer? _timer;
   String? _errorText;
 
@@ -62,11 +64,29 @@ class _OtpScreenState extends State<OtpScreen> {
     super.initState();
     _editTapRecognizer = TapGestureRecognizer()..onTap = () => Navigator.of(context).maybePop();
     _verificationId = widget.verificationId;
-    _resendToken = widget.resendToken;
     for (final node in _focus) {
       node.addListener(() => _handleFocus(node));
     }
     _startTimer();
+    final pendingSend = widget.initialSendFuture;
+    if (pendingSend != null && _verificationId.isEmpty) {
+      _sendingInitial = true;
+      pendingSend.then((sent) {
+        if (!mounted) return;
+        setState(() {
+          _verificationId = sent.verificationId;
+          _sendingInitial = false;
+        });
+      }).catchError((Object e) {
+        if (!mounted) return;
+        _timer?.cancel();
+        setState(() {
+          _sendingInitial = false;
+          _wait = 0;
+          _errorText = _friendlyError(e);
+        });
+      });
+    }
   }
 
   void _handleFocus(FocusNode node) {
@@ -85,7 +105,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
   void _startTimer() {
     _timer?.cancel();
-    _wait = 30;
+    _wait = 60;
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) return t.cancel();
       setState(() {
@@ -142,6 +162,11 @@ class _OtpScreenState extends State<OtpScreen> {
     HapticFeedback.mediumImpact();
     setState(() { _busy = true; _errorText = null; });
     try {
+      if (_verificationId.isEmpty && widget.initialSendFuture != null) {
+        final sent = await widget.initialSendFuture!;
+        _verificationId = sent.verificationId;
+        _sendingInitial = false;
+      }
       final result = await _otpService.verifyCode(_verificationId, _code);
       if (_isSignup) {
         await widget.state.firebaseSignup(idToken: result.idToken);
@@ -179,13 +204,19 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _resend() async {
-    if (_wait > 0 || _busy) return;
+    if (_wait > 0 || _busy || _sendingInitial) return;
     HapticFeedback.selectionClick();
-    setState(() { _busy = true; _errorText = null; });
+    setState(() {
+      _busy = true;
+      _errorText = null;
+      _verificationId = '';
+    });
     try {
+      // Omit forceResendingToken so Firebase initiates a fresh verification
+      // session rather than re-sending the previously cached OTP code.
       final sent = await _otpService.sendCode(
         phoneNumber: widget.phone,
-        resendToken: _resendToken,
+        resendToken: null,
         onAutoVerified: (result) async {
           if (!mounted || _busy) return;
           setState(() => _busy = true);
@@ -209,7 +240,6 @@ class _OtpScreenState extends State<OtpScreen> {
       );
       if (!mounted) return;
       _verificationId = sent.verificationId;
-      _resendToken = sent.resendToken;
       for (final c in _controllers) { c.clear(); }
       _focus.first.requestFocus();
       setState(() {});
@@ -351,6 +381,14 @@ class _OtpScreenState extends State<OtpScreen> {
                               ),
                               const SizedBox(height: 28),
                               _buildOtpRow(),
+                              if (_sendingInitial) ...[
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'Sending verification code to your mobile…',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w600, color: C.accent),
+                                ),
+                              ],
                               if (_errorText != null) ...[
                                 const SizedBox(height: 12),
                                 Text(_errorText!, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w500, color: Color(0xFFB3261E))),
@@ -486,7 +524,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Widget _buildResendCard() {
-    final canResend = _wait <= 0 && !_busy;
+    final canResend = _wait <= 0 && !_busy && !_sendingInitial;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(23), border: Border.all(color: const Color(0xFFE9ECE5)), boxShadow: sh(8, 15, .04)),
@@ -500,7 +538,7 @@ class _OtpScreenState extends State<OtpScreen> {
             onTap: canResend ? _resend : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(_wait > 0 ? 'Resend in ${_wait}s' : 'Resend', style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w700, color: _wait > 0 ? const Color(0xFF90A496) : C.green)),
+              child: Text(_wait > 0 ? 'Resend in ${_wait}s' : 'Resend', style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, fontWeight: FontWeight.w700, color: canResend ? C.green : const Color(0xFF90A496))),
             ),
           ),
         ],

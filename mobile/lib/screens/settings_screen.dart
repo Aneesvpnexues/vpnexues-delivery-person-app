@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/api_client.dart';
@@ -30,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
+    _s = Map<String, dynamic>.from(widget.state.settings);
     _enterCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
@@ -75,24 +76,25 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
 
   Future<void> _update(String key, dynamic value) async {
     final previous = _s;
+    final prevSettings = Map<String, dynamic>.from(widget.state.settings);
     setState(() {
       _s = {
         ...?_s,
         key: value,
       };
     });
+    widget.state.updateLocalSettings({key: value});
 
-    if (widget.state.isLocalizationTestMode) {
-      widget.state.updateLocalSettings({key: value});
+    if (widget.state.isLocalizationTestMode || widget.state.api.isLocalSession) {
       return;
     }
 
     try {
       await widget.state.api.patch('/v1/me/settings', body: {key: value});
-      widget.state.updateLocalSettings({key: value});
     } catch (e) {
       if (!mounted) return;
       setState(() => _s = previous);
+      widget.state.updateLocalSettings(prevSettings);
       showToast(
         context,
         e is ApiException
@@ -127,14 +129,19 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       asString(me['language'], 'en'),
     );
 
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final switchOnColor = isDark ? const Color(0xFF2E8555) : C.green;
+
     Widget toggle(String key) => ToggleSwitch(
           on: _b(key),
-          onColor: C.green,
+          onColor: switchOnColor,
           onChanged: (v) => _update(key, v),
         );
 
     return Scaffold(
-      backgroundColor: C.bg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SingleChildScrollView(
         physics: const ClampingScrollPhysics(),
         child: Column(
@@ -193,7 +200,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                   : l.navGoogleMaps,
                               right: ToggleSwitch(
                                 on: navApp != 'in_app',
-                                onColor: C.green,
+                                onColor: switchOnColor,
                                 onChanged: (v) => _update(
                                   'navigationApp',
                                   v ? 'google_maps' : 'in_app',
@@ -284,14 +291,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                             _SettingRow(
                               icon: LucideIcons.moon,
                               title: l.darkModeTitle,
-                              right: ToggleSwitch(
-                                on: false,
-                                onColor: C.green,
-                                onChanged: (_) => showToast(
-                                  context,
-                                  'Dark theme mode will be available soon.',
-                                ),
-                              ),
+                              right: toggle('darkModeAtNight'),
                             ),
                             _SettingRow(
                               icon: LucideIcons.activity,
@@ -354,10 +354,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cs.surface,
                         borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: C.line),
-                        boxShadow: sh(6, 16, .04),
+                        border: Border.all(color: theme.dividerColor),
+                        boxShadow: sh(6, 16, isDark ? .14 : .04),
                       ),
                       child: Row(
                         children: [
@@ -365,25 +365,31 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                             width: 36,
                             height: 36,
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEEF5DB),
+                              color: isDark
+                                  ? cs.primary.withValues(alpha: 0.16)
+                                  : const Color(0xFFEEF5DB),
                               borderRadius: BorderRadius.circular(11),
-                              border: Border.all(color: const Color(0xFFD9E8BE)),
+                              border: Border.all(
+                                color: isDark
+                                    ? cs.outlineVariant
+                                    : const Color(0xFFD9E8BE),
+                              ),
                             ),
-                            child: const Icon(LucideIcons.info, size: 17, color: C.green),
+                            child: Icon(LucideIcons.info, size: 17, color: cs.primary),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               l.aboutApp,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
-                                color: C.ink,
+                                color: cs.onSurface,
                               ),
                             ),
                           ),
-                          const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF8A988F)),
+                          Icon(LucideIcons.chevronRight, size: 16, color: cs.onSurfaceVariant),
                         ],
                       ),
                     ),
@@ -498,10 +504,12 @@ class _LanguageScreenState extends State<LanguageScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: C.bg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: Column(
         children: [
           Expanded(
@@ -518,18 +526,18 @@ class _LanguageScreenState extends State<LanguageScreen> {
                       children: [
                         Text(
                           l.appLanguageDesc,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13.5,
                             height: 19 / 13.5,
-                            color: C.muted,
+                            color: cs.onSurfaceVariant,
                           ),
                         ),
                         const SizedBox(height: 16),
 
                         for (var i = 0; i < _langs.length; i++) ...[
                           if (i > 0) const SizedBox(height: 10),
-                          _buildLangTile(_langs[i], cs),
+                          _buildLangTile(_langs[i], cs, isDark),
                         ],
                         const SizedBox(height: 18),
 
@@ -552,20 +560,20 @@ class _LanguageScreenState extends State<LanguageScreen> {
                                   children: [
                                     Text(
                                       l.voiceNavTitle,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontFamily: 'Inter',
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
-                                        color: C.ink,
+                                        color: cs.onSurface,
                                       ),
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
                                       l.voiceNavSub,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontFamily: 'Inter',
                                         fontSize: 12,
-                                        color: C.muted,
+                                        color: cs.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
@@ -574,7 +582,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
                               const SizedBox(width: 12),
                               ToggleSwitch(
                                 on: _voice,
-                                onColor: C.green,
+                                onColor: isDark ? const Color(0xFF2E8555) : C.green,
                                 onChanged: (v) => setState(() => _voice = v),
                               ),
                             ],
@@ -591,8 +599,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
           // Pinned Apply button
           Container(
             decoration: BoxDecoration(
-              color: C.bg,
-              border: Border(top: BorderSide(color: C.line.withOpacity(0.7))),
+              color: theme.scaffoldBackgroundColor,
+              border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.7))),
             ),
             padding: EdgeInsets.fromLTRB(
               20,
@@ -640,7 +648,7 @@ class _LanguageScreenState extends State<LanguageScreen> {
     );
   }
 
-  Widget _buildLangTile((String, String, String, String) lang, ColorScheme cs) {
+  Widget _buildLangTile((String, String, String, String) lang, ColorScheme cs, bool isDark) {
     final selected = _sel == lang.$4;
 
     return BouncyTap(
@@ -650,10 +658,14 @@ class _LanguageScreenState extends State<LanguageScreen> {
         curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFEEF5DB) : cs.surface,
+          color: selected
+              ? (isDark ? cs.primary.withValues(alpha: 0.16) : const Color(0xFFEEF5DB))
+              : cs.surface,
           borderRadius: BorderRadius.circular(22),
           border: Border.all(
-            color: selected ? C.accent.withValues(alpha: 0.45) : Theme.of(context).dividerColor,
+            color: selected
+                ? (isDark ? cs.primary.withValues(alpha: 0.6) : C.accent.withValues(alpha: 0.45))
+                : Theme.of(context).dividerColor,
             width: selected ? 1.4 : 1,
           ),
           boxShadow: selected ? sh(6, 16, .08) : sh(4, 12, .03),
@@ -666,7 +678,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
               height: 48,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: selected ? C.green : const Color(0xFFF2F5EE),
+                color: selected
+                    ? (isDark ? cs.primary : C.green)
+                    : (isDark ? const Color(0xFF233229) : const Color(0xFFF2F5EE)),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
@@ -675,7 +689,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
                   fontFamily: 'Inter',
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : C.green,
+                  color: selected
+                      ? (isDark ? cs.onPrimary : Colors.white)
+                      : cs.primary,
                 ),
               ),
             ),
@@ -847,11 +863,11 @@ class _SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: 'Inter',
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          color: C.accent,
+          color: Theme.of(context).colorScheme.primary,
           letterSpacing: 1.2,
           height: 15.4 / 11,
         ),
@@ -883,14 +899,16 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       decoration: BoxDecoration(
         color: cs.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Theme.of(context).dividerColor),
-        boxShadow: sh(8, 20, .04),
+        border: Border.all(color: theme.dividerColor),
+        boxShadow: sh(8, 20, isDark ? .14 : .04),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
@@ -900,12 +918,12 @@ class _SettingsCard extends StatelessWidget {
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0)
-                  const Divider(
+                  Divider(
                     height: 1,
                     thickness: 1,
                     indent: 16,
                     endIndent: 16,
-                    color: C.tint5,
+                    color: theme.dividerColor,
                   ),
                 InkWell(
                   onTap: rows[i].onTap,
@@ -920,15 +938,21 @@ class _SettingsCard extends StatelessWidget {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEEF5DB),
+                            color: isDark
+                                ? cs.primary.withValues(alpha: 0.16)
+                                : const Color(0xFFEEF5DB),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFD9E8BE)),
+                            border: Border.all(
+                              color: isDark
+                                  ? cs.outlineVariant
+                                  : const Color(0xFFD9E8BE),
+                            ),
                           ),
                           alignment: Alignment.center,
                           child: Icon(
                             rows[i].icon,
                             size: 17,
-                            color: C.green,
+                            color: cs.primary,
                           ),
                         ),
                         const SizedBox(width: 12),

@@ -127,10 +127,11 @@ public class MoneyService {
                 ") ";
         Map<String, Object> totals = db.one(
                 boundsCte +
-                        "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction')), 0) AS net_paise, " +
+                        "SELECT COALESCE(sum(amount_paise) FILTER (WHERE type IN ('delivery_base','delivery_distance','tip','bonus','incentive','deduction','adjustment')), 0) AS net_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_base'), 0) AS base_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type = 'delivery_distance'), 0) AS distance_paise, " +
                         "COALESCE(sum(amount_paise) FILTER (WHERE type IN ('tip','bonus','incentive')), 0) AS extras_paise, " +
+                        "COALESCE(-sum(amount_paise) FILTER (WHERE type IN ('payout','payout_fee')), 0) AS paid_out_paise, " +
                         "count(DISTINCT order_id) FILTER (WHERE order_id IS NOT NULL AND type IN ('delivery_base','delivery_distance','tip')) AS deliveries " +
                         "FROM wallet_ledger, bounds b WHERE partner_id = ? AND created_at >= b.from_ts AND (b.to_ts IS NULL OR created_at < b.to_ts)",
                 isYesterday, trunc, isYesterday, pid);

@@ -76,6 +76,21 @@ export default async function documentRoutes(app: FastifyInstance) {
     return doc
   })
 
+  app.delete('/documents/:type', async (req) => {
+    const { type } = parse(z.object({ type: z.enum(docTypes) }), req.params)
+    const deleted = await one(
+      `DELETE FROM partner_documents WHERE partner_id = $1 AND type = $2 AND status <> 'verified' RETURNING id`,
+      [partnerId(req), type],
+    )
+    if (!deleted) {
+      const existing = await one(`SELECT status FROM partner_documents WHERE partner_id = $1 AND type = $2`, [partnerId(req), type])
+      if (existing?.status === 'verified') {
+        throw new AppError(400, 'CANNOT_DELETE_VERIFIED', 'Verified documents cannot be deleted')
+      }
+    }
+    return { ok: true }
+  })
+
   /** My vehicle screen. */
   app.get('/vehicle', async (req) => (await one(`SELECT * FROM vehicles WHERE partner_id = $1`, [partnerId(req)])) ?? null)
 

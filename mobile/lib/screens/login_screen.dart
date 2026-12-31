@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -106,24 +108,23 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       if (_tab == 'password') {
+        setState(() => _busy = true);
         await widget.state.login(normalizedPhone, _password.text.trim());
         if (!mounted) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
       } else {
         final otpService = PhoneOtpService();
-        final sent = await otpService.sendCode(phoneNumber: normalizedPhone);
-        // Persist locally without delaying navigation.
-        // ignore: discarded_futures
-        widget.state.saveLoginPhone(normalizedPhone);
+        final sendFuture = otpService.sendCode(phoneNumber: normalizedPhone);
+        unawaited(widget.state.saveLoginPhone(normalizedPhone));
         if (!mounted) return;
-        Navigator.of(context).push(
+        await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => OtpScreen(
               state: widget.state,
               phone: normalizedPhone,
               purpose: 'login',
-              verificationId: sent.verificationId,
-              resendToken: sent.resendToken,
+              initialSendFuture: sendFuture,
+              otpService: otpService,
             ),
           ),
         );

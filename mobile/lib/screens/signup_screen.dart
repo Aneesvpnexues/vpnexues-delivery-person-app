@@ -1,9 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
-import 'package:firebase_auth/firebase_auth.dart';
 import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import '../core/api_client.dart';
 import '../core/cities.dart';
 import '../state/app_state.dart';
 import '../ui/country_picker.dart';
@@ -55,7 +55,7 @@ class _SignupScreenState extends State<SignupScreen> {
   String _selectedCountryCode = '+91';
   String _selectedCountryIso = 'IN';
   bool _agree = true;
-  bool _busy = false;
+  final bool _busy = false;
   bool _submittedOnce = false;
 
   static const vehicles = [
@@ -304,10 +304,10 @@ class _SignupScreenState extends State<SignupScreen> {
     }
 
     HapticFeedback.mediumImpact();
-    setState(() => _busy = true);
-
-    try {
-      await widget.state.saveSignupDraft({
+    // Navigate immediately to OTP verification while draft saving and
+    // Firebase OTP dispatch run asynchronously so the CTA never stalls.
+    unawaited(
+      widget.state.saveSignupDraft({
         'fullName': name,
         'phone': phoneNumber,
         'phoneE164': phone,
@@ -318,39 +318,26 @@ class _SignupScreenState extends State<SignupScreen> {
         'vehicleType': vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
         'referralCode': _ref.text.trim(),
         'acceptedTerms': _agree,
-      });
+      }).catchError((Object e) {
+        debugPrint('Signup draft save failed: $e');
+      }),
+    );
 
-      final otpService = PhoneOtpService();
-      final sent = await otpService.sendCode(phoneNumber: phone);
-      if (!mounted) return;
+    final otpService = PhoneOtpService();
+    final sendFuture = otpService.sendCode(phoneNumber: phone);
+    if (!mounted) return;
 
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => OtpScreen(
-            state: widget.state,
-            phone: phone,
-            purpose: 'signup',
-            verificationId: sent.verificationId,
-            resendToken: sent.resendToken,
-          ),
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OtpScreen(
+          state: widget.state,
+          phone: phone,
+          purpose: 'signup',
+          initialSendFuture: sendFuture,
+          otpService: otpService,
         ),
-      );
-    } on FirebaseAuthException catch (e) {
-      if (!mounted) return;
-      debugPrint('Firebase phone verification failed: ${e.code} ${e.message}');
-      showToast(context, firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'));
-    } catch (e) {
-      if (!mounted) return;
-      debugPrint('Signup OTP request failed: $e');
-      showToast(
-        context,
-        e is ApiException
-            ? e.message
-            : firebasePhoneOtpMessage(e, packageName: 'com.vpnexues.vpnexues_partner', firebaseProjectId: 'vpnexues-otp-and-img-s'),
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+      ),
+    );
   }
 
   @override

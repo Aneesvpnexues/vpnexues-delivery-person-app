@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/api_client.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../ui/design.dart';
@@ -34,13 +35,19 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   String? _error;
   Uint8List? _bytes;
   String? _fileName;
+  Map<String, dynamic>? _existing;
 
   bool get _needsConsent => widget.type == 'aadhaar' || widget.type == 'pan';
+  bool get _hasImage => _bytes != null && _bytes!.isNotEmpty;
+  bool get _hasSavedDoc =>
+      _existing != null && asString(_existing!['status']).isNotEmpty;
+  bool get _hasDocument => _hasImage || _hasSavedDoc;
 
   @override
   void initState() {
     super.initState();
     final saved = widget.state.getLocalDocument(widget.type) ?? widget.existing;
+    _existing = saved == null ? null : Map<String, dynamic>.from(saved);
     final savedBytes = saved?['bytes'];
     if (savedBytes is Uint8List) _bytes = savedBytes;
     _fileName = asString(saved?['fileName']).isEmpty
@@ -143,12 +150,64 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     if (picked != null && mounted) setState(() => _validUntil = picked);
   }
 
-  void _removePhoto() {
+  Future<void> _removePhoto() async {
+    if (_busy || !_hasDocument) return;
+    if (_hasSavedDoc && !_hasImage) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Delete ${docLabel(widget.type)}?'),
+          content: const Text('This will remove your uploaded document so you can upload a new one.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: C.danger,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+    }
+
     setState(() {
-      _bytes = null;
-      _fileName = null;
+      _busy = true;
       _error = null;
     });
+    try {
+      if (_existing != null &&
+          asString(_existing!['id']).isNotEmpty &&
+          !widget.state.api.isLocalSession) {
+        try {
+          await widget.state.api.delete('/v1/documents/${widget.type}');
+        } catch (e) {
+          if (e is ApiException && e.status != 404 && e.status != 501) {
+            if (mounted) setState(() => _error = e.message);
+            return;
+          }
+        }
+      }
+      widget.state.clearLocalDocument(widget.type);
+      if (!mounted) return;
+      setState(() {
+        _bytes = null;
+        _fileName = null;
+        _existing = null;
+      });
+      showToast(context, '${docLabel(widget.type)} deleted');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   void _save() {
@@ -173,10 +232,37 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     Navigator.of(context).pop(true);
   }
 
+  (String, Color, Color) _statusPill() {
+    if (_hasImage) {
+      return ('Selected', pillInfo.bg, pillInfo.fg);
+    }
+    if (_hasSavedDoc) {
+      final status = asString(_existing?['status']);
+      switch (status) {
+        case 'verified':
+          return ('Verified', pillOk.bg, pillOk.fg);
+        case 'in_review':
+          return ('In review', pillInfo.bg, pillInfo.fg);
+        case 'uploaded':
+          return ('Uploaded', pillInfo.bg, pillInfo.fg);
+        case 'rejected':
+          return ('Re-upload', pillBad.bg, pillBad.fg);
+        case 'expired':
+          return ('Expired', pillBad.bg, pillBad.fg);
+        default:
+          return ('Submitted', pillInfo.bg, pillInfo.fg);
+      }
+    }
+    return ('Not selected', pillWarn.bg, pillWarn.fg);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final existing = widget.state.getLocalDocument(widget.type) ?? widget.existing;
-    final hasImage = _bytes != null && _bytes!.isNotEmpty;
+    final hasImage = _hasImage;
+    final hasDoc = _hasDocument;
+    final statusBadge = _statusPill();
+    final savedStatus = asString(_existing?['status']).replaceAll('_', ' ');
+    final canDelete = hasDoc && asString(_existing?['status']) != 'verified';
 
     return DesignCanvas(
       child: Stack(
@@ -184,9 +270,11 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
           const Backdrop(),
           BackBar(title: docLabel(widget.type)),
           DTxt(
-            existing == null
-                ? 'Upload a clear photo of the original.'
-                : 'Document selected. You can replace it with a new photo.',
+            hasImage
+                ? 'Document selected. You can replace or delete it below.'
+                : _hasSavedDoc
+                    ? 'Document $savedStatus. You can replace or delete it below.'
+                    : 'Upload a clear photo of the original.',
             x: 20,
             y: 104,
             w: 372,
@@ -201,62 +289,103 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             w: 372,
             h: 172,
             r: 22,
-            bg: hasImage ? const Color(0xFFEEF5DB) : const Color(0xFFF4F6EE),
+            bg: hasDoc ? const Color(0xFFEEF5DB) : const Color(0xFFF4F6EE),
             border: Border.all(
-              color: hasImage ? const Color(0xFFDDEBC3) : const Color(0xFFCFD8CB),
+              color: hasDoc ? const Color(0xFFDDEBC3) : const Color(0xFFCFD8CB),
               width: 1.5,
             ),
             onTap: _busy ? null : _pick,
             child: Padding(
               padding: const EdgeInsets.all(10),
-              child: hasImage
-                  ? Column(
-                      children: [
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Image.memory(
-                              _bytes!,
-                              width: double.infinity,
-                              fit: BoxFit.contain,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          _fileName ?? 'Selected document',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: C.ink,
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(LucideIcons.camera, size: 30, color: C.muted),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Choose photo',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: C.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'JPG or PNG · up to 10 MB',
-                          style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
-                        ),
-                      ],
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: hasImage
+                        ? Column(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.memory(
+                                    _bytes!,
+                                    width: double.infinity,
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                _fileName ?? 'Selected document',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: C.ink,
+                                ),
+                              ),
+                            ],
+                          )
+                        : _hasSavedDoc
+                            ? Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(LucideIcons.fileCheck2, size: 30, color: C.green),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '${docLabel(widget.type)} uploaded',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    asString(_existing?['numberMasked']).isNotEmpty
+                                        ? asString(_existing!['numberMasked'])
+                                        : (_fileName ?? 'Submitted for verification'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(LucideIcons.camera, size: 30, color: C.muted),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                    'Choose photo',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Text(
+                                    'JPG or PNG · up to 10 MB',
+                                    style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.muted),
+                                  ),
+                                ],
+                              ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: Pill(
+                      label: statusBadge.$1,
+                      bg: statusBadge.$2,
+                      fg: statusBadge.$3,
                     ),
+                  ),
+                ],
+              ),
             ),
           ),
           Positioned(
@@ -264,20 +393,18 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
             top: 326,
             width: 372,
             child: Row(
-
-          
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _pick,
                     icon: const Icon(LucideIcons.image, size: 17),
-                    label: Text(hasImage ? 'Replace photo' : 'Take photo / Gallery'),
+                    label: Text(hasDoc ? 'Replace photo' : 'Take photo / Gallery'),
                   ),
                 ),
-                if (hasImage) ...[
+                if (canDelete) ...[
                   const SizedBox(width: 8),
                   IconButton(
-                    tooltip: 'Remove selected photo',
+                    tooltip: 'Delete document',
                     onPressed: _busy ? null : _removePhoto,
                     icon: const Icon(LucideIcons.trash2, color: C.danger),
                   ),

@@ -493,16 +493,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
           DBox(
             x: 20,
-            y: 694,
+            y: 690,
             w: 372,
-            h: 67,
+            h: 64,
             r: 22,
             bg: const Color(0xFFFFF5D9),
             border: Border.all(color: const Color(0xFFF0DC8C)),
           ),
           const Positioned(
             left: 36,
-            top: 709,
+            top: 705,
             child: Icon(
               LucideIcons.messageCircle,
               size: 16,
@@ -511,7 +511,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           Positioned(
             left: 65,
-            top: 707,
+            top: 703,
             width: 315,
             child: Text.rich(
               TextSpan(
@@ -539,7 +539,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
 
           Btn(
-            y: 782,
+            y: 770,
+            h: 54,
             icon: (status == 'accepted' || status == 'at_pickup')
                 ? LucideIcons.scanLine
                 : null,
@@ -548,16 +549,29 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 ? () => Navigator.of(context).maybePop()
                 : (_busy ? null : () => _primary(o)),
           ),
-          DTxt(
-            'Report a problem with this order',
-            x: 20,
-            y: 842,
-            w: 372,
-            s: 14,
-            wt: FontWeight.w600,
-            c: C.green,
-            align: TextAlign.center,
-            onTap: () => showToast(context, 'Open Help & support from your profile'),
+          Positioned(
+            left: 20,
+            top: 844,
+            width: 372,
+            child: Center(
+              child: TextButton(
+                onPressed: () => openOrderSupportScreen(context, widget.state, o),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Report a problem with this order',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: C.green,
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
