@@ -471,6 +471,7 @@ class _BankPayoutScreenState extends State<BankPayoutScreen> {
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(8),
+                    const _StripLeadingZerosFormatter(),
                   ],
                   onChanged: (_) => setState(() {
                     _instantAmountText = _amountController.text;
@@ -618,5 +619,24 @@ class DateFormatForPayout {
   static String short(DateTime date) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${date.day} ${months[date.month - 1]}';
+  }
+}
+
+class _StripLeadingZerosFormatter extends TextInputFormatter {
+  const _StripLeadingZerosFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text;
+    if (text.length <= 1 || !text.startsWith('0')) return newValue;
+    final stripped = text.replaceFirst(RegExp(r'^0+'), '');
+    final normalized = stripped.isEmpty ? '0' : stripped;
+    return TextEditingValue(
+      text: normalized,
+      selection: TextSelection.collapsed(offset: normalized.length),
+    );
   }
 }

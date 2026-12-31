@@ -112,7 +112,7 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/signup/verify', async (req, reply) => {
     const { phone, code } = parse(z.object({ phone: phoneSchema, code: z.string().regex(/^\d{6}$/) }), req.body)
     const out = await withOtp(phone, 'signup', code, async (db, p) => {
-      const referrer = p.referralCode ? await one<{ id: string }>(`SELECT id FROM partners WHERE referral_code = $1`, [p.referralCode], db) : undefined
+      const referrer = p.referralCode?.trim() ? await one<{ id: string }>(`SELECT id FROM partners WHERE upper(referral_code) = upper($1)`, [p.referralCode.trim()], db) : undefined
       const hub = await one<{ id: string }>(`SELECT id FROM hubs WHERE city_id = $1 AND is_active ORDER BY created_at LIMIT 1`, [p.cityId], db)
       const partner = await one<{ id: string; partner_code: string }>(
         `INSERT INTO partners (partner_code, full_name, phone, phone_verified_at, city_id, hub_id, vehicle_type, referral_code, referred_by_id)

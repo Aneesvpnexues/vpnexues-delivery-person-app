@@ -79,7 +79,7 @@ public final class Dtos {
 
     public record SubmitDoc(List<String> s3Keys, String number, String validUntil, Boolean consent) {}
 
-    public record VehicleBody(@NotBlank String type, @NotBlank String registrationNumber,
+    public record VehicleBody(@NotBlank String type, String registrationNumber,
                               String makeModel, Integer year, String colour, String fuel) {}
 
     // ---- Money ----

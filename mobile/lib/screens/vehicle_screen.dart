@@ -28,6 +28,7 @@ class _VehicleScreenState extends State<VehicleScreen> {
   bool _loading = true;
   bool _edit = false;
   bool _saving = false;
+  String? _saveError;
   String _type = 'motorbike';
   String _fuel = 'petrol';
   final _reg = TextEditingController();
@@ -78,29 +79,46 @@ class _VehicleScreenState extends State<VehicleScreen> {
   void _openEdit() {
     final v = _vehicle;
     _type = asString(v?['type'], asString(widget.state.partner?['vehicleType'], 'motorbike'));
-    _fuel = asString(v?['fuel'], 'petrol');
-    _reg.text = asString(v?['registrationNumber']);
+    _fuel = asString(v?['fuel'], _type == 'bicycle' ? 'none' : 'petrol');
+    final rawReg = asString(v?['registrationNumber']);
+    _reg.text = _isPlaceholderPlate(rawReg) ? '' : rawReg;
     _model.text = asString(v?['makeModel']);
     _year.text = asString(v?['year']);
     _colour.text = asString(v?['colour']);
-    setState(() => _edit = true);
+    setState(() {
+      _saveError = null;
+      _edit = true;
+    });
+  }
+
+  static bool _isPlaceholderPlate(String reg) {
+    final up = reg.trim().toUpperCase();
+    return up.startsWith('BICYCLE-') || up.startsWith('NO-PLATE-');
   }
 
   Future<void> _save() async {
-    final bad = Validators.vehicleReg(_reg.text) ??
+    final isBicycle = _type == 'bicycle';
+    final trimmedReg = _reg.text.trim();
+    final bad = (!isBicycle || trimmedReg.isNotEmpty
+            ? Validators.vehicleReg(_reg.text)
+            : null) ??
         Validators.year(_year.text) ??
         (_model.text.trim().isNotEmpty && _model.text.trim().length < 2
             ? 'Enter a valid make & model'
             : null);
     if (bad != null) {
-      showToast(context, bad);
+      setState(() => _saveError = bad);
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
     try {
       await widget.state.api.put('/v1/vehicle', body: {
         'type': _type,
-        'registrationNumber': _reg.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' '),
+        if (trimmedReg.isNotEmpty)
+          'registrationNumber': trimmedReg.toUpperCase().replaceAll(RegExp(r'\s+'), ' '),
         if (_model.text.trim().isNotEmpty) 'makeModel': _model.text.trim(),
         if (_year.text.trim().isNotEmpty) 'year': int.tryParse(_year.text.trim()),
         if (_colour.text.trim().isNotEmpty) 'colour': _colour.text.trim(),
@@ -108,10 +126,17 @@ class _VehicleScreenState extends State<VehicleScreen> {
       });
       if (!mounted) return;
       showToast(context, 'Vehicle saved');
-      setState(() => _edit = false);
+      setState(() {
+        _saveError = null;
+        _edit = false;
+      });
       await _load();
     } catch (e) {
-      if (mounted) showToast(context, e is ApiException ? e.message : 'Could not save the vehicle');
+      if (mounted) {
+        setState(() {
+          _saveError = e is ApiException ? e.message : 'Could not save the vehicle';
+        });
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -190,13 +215,17 @@ class _VehicleScreenState extends State<VehicleScreen> {
                     height: 38,
                     child: Center(
                       child: Text(
-                        v == null ? (_loading ? 'Loading…' : 'Tap to add') : asString(v['registrationNumber']),
+                        v == null
+                            ? (_loading ? 'Loading…' : 'Tap to add')
+                            : (_isPlaceholderPlate(asString(v['registrationNumber']))
+                                ? 'No plate (Bicycle)'
+                                : asString(v['registrationNumber'])),
                         style: TextStyle(
                           fontFamily: 'Inter',
-                          fontSize: v == null ? 13 : 20,
+                          fontSize: v == null || _isPlaceholderPlate(asString(v['registrationNumber'])) ? 13 : 20,
                           fontWeight: FontWeight.w700,
                           color: v == null ? C.muted : const Color(0xFF111111),
-                          letterSpacing: v == null ? 0 : 1.5,
+                          letterSpacing: v == null || _isPlaceholderPlate(asString(v['registrationNumber'])) ? 0 : 1.5,
                         ),
                       ),
                     ),
@@ -290,7 +319,10 @@ class _VehicleScreenState extends State<VehicleScreen> {
 
           if (_edit)
             Modal(
-              onClose: () => setState(() => _edit = false),
+              onClose: () => setState(() {
+                _saveError = null;
+                _edit = false;
+              }),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -303,11 +335,26 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final t in _vtypes) _chip(t.$1, _type == t.$2, () => setState(() => _type = t.$2)),
+                        for (final t in _vtypes)
+                          _chip(
+                            t.$1,
+                            _type == t.$2,
+                            () => setState(() {
+                              _type = t.$2;
+                              _saveError = null;
+                              if (_type == 'bicycle') _fuel = 'none';
+                            }),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Field(w: 324, label: 'Registration number', controller: _reg, placeholder: 'TN 02 AB 4821', h: 48),
+                    Field(
+                      w: 324,
+                      label: _type == 'bicycle' ? 'Registration number (optional)' : 'Registration number',
+                      controller: _reg,
+                      placeholder: _type == 'bicycle' ? 'Optional for bicycle' : 'TN 02 AB 4821',
+                      h: 48,
+                    ),
                     const SizedBox(height: 10),
                     Field(w: 324, label: 'Make & model', controller: _model, placeholder: 'e.g. TVS Raider 125', h: 48),
                     const SizedBox(height: 10),
@@ -327,9 +374,47 @@ class _VehicleScreenState extends State<VehicleScreen> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final f in _fuels) _chip(f.$1, _fuel == f.$2, () => setState(() => _fuel = f.$2)),
+                        for (final f in _fuels)
+                          _chip(
+                            f.$1,
+                            _fuel == f.$2,
+                            () => setState(() {
+                              _fuel = f.$2;
+                              _saveError = null;
+                            }),
+                          ),
                       ],
                     ),
+                    if (_saveError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDE0DD),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFF2B8B5)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(LucideIcons.alertCircle, size: 16, color: Color(0xFFB3261E)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _saveError!,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFB3261E),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     Btn(w: 324, h: 48, label: _saving ? 'SAVING…' : 'SAVE VEHICLE', onTap: _saving ? null : _save),
                   ],

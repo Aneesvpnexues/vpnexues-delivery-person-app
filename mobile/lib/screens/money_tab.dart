@@ -716,8 +716,69 @@ class _HourlyChartCard extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          SizedBox(
-            height: 108,
+          if (buckets.every((b) => b == 0))
+            SizedBox(
+              height: 108,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  const Expanded(
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.barChart3, size: 16, color: C.muted),
+                          SizedBox(width: 7),
+                          Text(
+                            'No hourly earnings recorded yet',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: C.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      for (var i = 0; i < buckets.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 7),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Container(
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE7EDE2),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                labels[i],
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: C.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else
+            SizedBox(
+              height: 108,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [

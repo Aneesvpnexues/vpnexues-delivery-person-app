@@ -270,7 +270,7 @@ Future<void> _sendHapticPattern() async {
   await HapticFeedback.vibrate();
 }
 
-  Future<void> _raise(String kind, [String? details]) async {
+  Future<void> _raise(String kind, [String? details, String? successMessage]) async {
   try {
     await widget.state.api.post(
       '/v1/sos',
@@ -296,9 +296,10 @@ Future<void> _sendHapticPattern() async {
 
     showToast(
       context,
-      kind == 'sos'
-          ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
-          : 'Incident reported. The safety team will contact you.',
+      successMessage ??
+          (kind == 'sos'
+              ? 'SOS sent to the safety team. Stay where you are if it’s safe.'
+              : 'Incident reported. The safety team will contact you.'),
     );
 
   } catch (e) {
@@ -466,6 +467,7 @@ Future<void> _sendHapticPattern() async {
                               _raise(
                                 'other',
                                 'Shared live location with $name ($rel · $maskedPhone)',
+                                'Live location shared with $name ($rel).',
                               );
                             },
                             child: Padding(
@@ -540,6 +542,7 @@ Future<void> _sendHapticPattern() async {
                       _raise(
                         'other',
                         'Shared general live location from SOS screen',
+                        'Live location shared with the VP Nexues safety team.',
                       );
                     },
                     child: const Padding(

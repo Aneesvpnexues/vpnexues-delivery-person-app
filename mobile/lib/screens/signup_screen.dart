@@ -5,6 +5,7 @@ import '../core/firebase_phone_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../core/cities.dart';
+import '../core/validators.dart';
 import '../state/app_state.dart';
 import '../ui/country_picker.dart';
 import '../ui/design.dart';
@@ -16,9 +17,11 @@ class SignupScreen extends StatefulWidget {
   const SignupScreen({
     super.key,
     required this.state,
+    this.otpService,
   });
 
   final AppState state;
+  final PhoneOtpService? otpService;
 
   @override
   State<SignupScreen> createState() => _SignupScreenState();
@@ -297,11 +300,20 @@ class _SignupScreenState extends State<SignupScreen> {
       _resolveCityIdFromSelection();
     }
 
+    final refErr = Validators.referral(_ref.text);
+    if (refErr != null) {
+      HapticFeedback.lightImpact();
+      showToast(context, refErr);
+      return;
+    }
+
     if (!_agree) {
       HapticFeedback.lightImpact();
       showToast(context, 'Please accept the partner terms to continue');
       return;
     }
+
+    final normalizedReferral = _ref.text.trim().toUpperCase();
 
     HapticFeedback.mediumImpact();
     // Navigate immediately to OTP verification while draft saving and
@@ -316,14 +328,14 @@ class _SignupScreenState extends State<SignupScreen> {
         'cityId': _cityId,
         'cityName': city,
         'vehicleType': vehicles.firstWhere((v) => v.$1 == _vehicle).$2,
-        'referralCode': _ref.text.trim(),
+        'referralCode': normalizedReferral,
         'acceptedTerms': _agree,
       }).catchError((Object e) {
         debugPrint('Signup draft save failed: $e');
       }),
     );
 
-    final otpService = PhoneOtpService();
+    final otpService = widget.otpService ?? PhoneOtpService();
     final sendFuture = otpService.sendCode(phoneNumber: phone);
     if (!mounted) return;
 

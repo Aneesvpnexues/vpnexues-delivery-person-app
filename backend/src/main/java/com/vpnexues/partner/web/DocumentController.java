@@ -3,6 +3,7 @@ package com.vpnexues.partner.web;
 import com.vpnexues.partner.service.DocumentService;
 import com.vpnexues.partner.web.dto.Dtos;
 import jakarta.validation.Valid;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -35,6 +36,14 @@ public class DocumentController {
     @PostMapping("/documents/{type}/submit")
     public ResponseEntity<Map<String, Object>> submit(@PathVariable String type, @Valid @RequestBody Dtos.SubmitDoc body) {
         return ResponseEntity.status(201).body(service.submit(type, body));
+    }
+
+    @GetMapping("/documents/{type}/file")
+    public ResponseEntity<byte[]> file(@PathVariable String type) {
+        DocumentService.StoredFile stored = service.file(type);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(stored.contentType()))
+                .body(stored.bytes());
     }
 
     @DeleteMapping("/documents/{type}")

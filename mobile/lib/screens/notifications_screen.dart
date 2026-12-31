@@ -162,7 +162,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
     return DesignCanvas(
       child: Stack(
         children: [
-          const Backdrop(),
+          const Backdrop(showLeaves: false),
           const BackBar(title: 'Notifications'),
           Positioned(
             right: 20,
@@ -211,47 +211,48 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
             child: StaggerFadeSlide(
               animation: _enterCtrl,
               tier: 0,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const ClampingScrollPhysics(),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final c in _cats)
+                    for (var i = 0; i < _cats.length; i++)
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                        padding: EdgeInsets.only(right: i == _cats.length - 1 ? 0 : 6),
                         child: BouncyTap(
-                          onTap: () => setState(() => _cat = c.$1),
+                          onTap: () => setState(() => _cat = _cats[i].$1),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
-                            height: 40,
-                            padding: const EdgeInsets.symmetric(horizontal: 13),
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              gradient: _cat == c.$1
+                              gradient: _cat == _cats[i].$1
                                   ? const LinearGradient(colors: [C.green, C.accent])
                                   : null,
-                              color: _cat == c.$1 ? null : Colors.white,
+                              color: _cat == _cats[i].$1 ? null : Colors.white,
                               borderRadius: BorderRadius.circular(20),
-                              border: _cat == c.$1 ? null : Border.all(color: C.line),
-                              boxShadow: _cat == c.$1 ? sh(5, 10, .14) : null,
+                              border: _cat == _cats[i].$1 ? null : Border.all(color: C.line),
+                              boxShadow: _cat == _cats[i].$1 ? sh(5, 10, .14) : null,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  c.$2,
-                                  size: 13.5,
-                                  color: _cat == c.$1 ? const Color(0xFFDFEE91) : C.muted,
+                                  _cats[i].$2,
+                                  size: 13,
+                                  color: _cat == _cats[i].$1 ? const Color(0xFFDFEE91) : C.muted,
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 5),
                                 Text(
-                                  c.$1 == 'All' && _unread > 0 ? 'All · $_unread' : c.$1,
+                                  _cats[i].$1 == 'All' && _unread > 0 ? 'All · $_unread' : _cats[i].$1,
                                   style: TextStyle(
                                     fontFamily: 'Inter',
-                                    fontSize: 12.5,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: _cat == c.$1 ? Colors.white : C.ink,
+                                    color: _cat == _cats[i].$1 ? Colors.white : C.ink,
                                   ),
                                 ),
                               ],

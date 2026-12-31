@@ -346,9 +346,10 @@ class Logo extends StatelessWidget {
 }
 
 class Backdrop extends StatelessWidget {
-  const Backdrop({super.key, this.outlines = const []});
+  const Backdrop({super.key, this.outlines = const [], this.showLeaves = true});
 
   final List<Rect> outlines;
+  final bool showLeaves;
 
   @override
   Widget build(BuildContext context) {
@@ -356,7 +357,7 @@ class Backdrop extends StatelessWidget {
       children: [
         const DSvg('assets/glow-top.svg', x: 190, y: -150, w: 370, h: 370),
         const DSvg('assets/glow-soft.svg', x: -150, y: 250, w: 330, h: 330),
-        const DImg('assets/art/leaves.png', x: 326, y: 0, w: 86, h: 86),
+        if (showLeaves) const DImg('assets/art/leaves.png', x: 326, y: 0, w: 86, h: 86),
         for (final o in outlines) DSvg('assets/ui/outline.svg', x: o.left, y: o.top, w: 178, h: 136),
       ],
     );

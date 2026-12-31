@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { one, query, tx } from '../db.js'
-import { ALLOWED_UPLOAD_TYPES, presignUpload, type UploadContentType } from '../aws/s3.js'
-import { AppError, parse } from '../lib/errors.js'
+import { ALLOWED_UPLOAD_TYPES, presignDownload, presignUpload, type UploadContentType } from '../aws/s3.js'
+import { AppError, notFound, parse } from '../lib/errors.js'
 import { partnerId } from '../lib/auth.js'
 
 const docTypes = ['aadhaar', 'pan', 'driving_licence', 'vehicle_rc', 'vehicle_insurance', 'pucc', 'police_verification', 'selfie'] as const
@@ -76,6 +76,17 @@ export default async function documentRoutes(app: FastifyInstance) {
     return doc
   })
 
+  app.get('/documents/:type/file', async (req) => {
+    const { type } = parse(z.object({ type: z.enum(docTypes) }), req.params)
+    const doc = await one<{ s3_keys: string[] }>(
+      `SELECT s3_keys FROM partner_documents WHERE partner_id = $1 AND type = $2`,
+      [partnerId(req), type],
+    )
+    const key = doc?.s3_keys?.[0]
+    if (!key) throw notFound('Document')
+    return { url: await presignDownload(key), key }
+  })
+
   app.delete('/documents/:type', async (req) => {
     const { type } = parse(z.object({ type: z.enum(docTypes) }), req.params)
     const deleted = await one(
@@ -97,18 +108,29 @@ export default async function documentRoutes(app: FastifyInstance) {
   app.put('/vehicle', async (req) => {
     const b = parse(z.object({
       type: z.enum(['motorbike', 'scooter', 'electric_scooter', 'bicycle']),
-      registrationNumber: z.string().trim().toUpperCase().regex(/^[A-Z]{2}\s?\d{1,2}\s?[A-Z]{0,3}\s?\d{1,4}$/, 'Enter a valid registration number'),
+      registrationNumber: z.string().trim().toUpperCase().optional(),
       makeModel: z.string().trim().max(60).optional(),
       year: z.number().int().min(1990).max(2100).optional(),
       colour: z.string().trim().max(30).optional(),
       fuel: z.enum(['petrol', 'electric', 'cng', 'none']).optional(),
     }), req.body)
+    const pid = partnerId(req)
+    const rawReg = b.registrationNumber?.trim() ?? ''
+    let reg: string
+    if (b.type === 'bicycle' && rawReg.length === 0) {
+      reg = `BICYCLE-${pid.slice(0, 8).toUpperCase()}`
+    } else {
+      if (!/^[A-Z]{2}\s?\d{1,2}\s?[A-Z]{0,3}\s?\d{1,4}$/.test(rawReg)) {
+        throw new AppError(400, 'INVALID_REGISTRATION', 'Enter a valid registration number')
+      }
+      reg = rawReg
+    }
     return one(
       `INSERT INTO vehicles (partner_id, type, registration_number, make_model, year, colour, fuel) VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (partner_id) DO UPDATE SET type = EXCLUDED.type, registration_number = EXCLUDED.registration_number,
          make_model = EXCLUDED.make_model, year = EXCLUDED.year, colour = EXCLUDED.colour, fuel = EXCLUDED.fuel
        RETURNING *`,
-      [partnerId(req), b.type, b.registrationNumber, b.makeModel ?? null, b.year ?? null, b.colour ?? null, b.fuel ?? null],
+      [pid, b.type, reg, b.makeModel ?? null, b.year ?? null, b.colour ?? null, b.fuel ?? null],
     )
   })
 }

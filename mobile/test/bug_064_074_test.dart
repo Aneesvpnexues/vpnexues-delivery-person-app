@@ -12,12 +12,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vpnexues_partner/core/api_client.dart';
 import 'package:vpnexues_partner/core/firebase_phone_auth.dart';
+import 'package:vpnexues_partner/core/token_vault.dart';
 import 'package:vpnexues_partner/l10n/generated/app_localizations.dart';
 import 'package:vpnexues_partner/screens/document_upload_screen.dart';
 import 'package:vpnexues_partner/screens/handover_screen.dart';
 import 'package:vpnexues_partner/screens/order_detail_screen.dart';
 import 'package:vpnexues_partner/screens/otp_screen.dart';
 import 'package:vpnexues_partner/screens/set_password_screen.dart';
+import 'package:vpnexues_partner/screens/signup_screen.dart';
 import 'package:vpnexues_partner/screens/sos_screen.dart';
 import 'package:vpnexues_partner/state/app_state.dart';
 import 'package:vpnexues_partner/ui/design.dart';
@@ -39,9 +41,27 @@ Future<void> _loadInter() async {
   }
 }
 
+class _FakeSecureStore implements SecureKeyValueStore {
+  final Map<String, String> _data = {};
+
+  @override
+  Future<String?> read({required String key}) async => _data[key];
+
+  @override
+  Future<void> write({required String key, required String value}) async {
+    _data[key] = value;
+  }
+
+  @override
+  Future<void> delete({required String key}) async {
+    _data.remove(key);
+  }
+}
+
 class _FakeOtpService extends PhoneOtpService {
   int sendCalls = 0;
   final List<int?> seenResendTokens = [];
+  Completer<FirebasePhoneSendResult>? nextCompleter;
 
   @override
   Future<FirebasePhoneSendResult> sendCode({
@@ -51,6 +71,11 @@ class _FakeOtpService extends PhoneOtpService {
   }) async {
     sendCalls += 1;
     seenResendTokens.add(resendToken);
+    final pending = nextCompleter;
+    if (pending != null) {
+      nextCompleter = null;
+      return pending.future;
+    }
     return FirebasePhoneSendResult(
       verificationId: 'vid-$sendCalls',
       resendToken: 100 + sendCalls,
@@ -242,7 +267,14 @@ void main() {
       find.descendant(of: modal, matching: find.textContaining('letters only')),
       findsOneWidget,
     );
-    expect(find.byType(SnackBar), findsNothing);
+    final snack = find.byType(SnackBar);
+    if (snack.evaluate().isNotEmpty) {
+      final msgs = tester
+          .widgetList<Text>(find.descendant(of: snack, matching: find.byType(Text)))
+          .map((t) => t.data)
+          .toList();
+      fail('Unexpected SnackBar: $msgs');
+    }
   });
 
   testWidgets('BUG-071 & BUG-072: OrderDetailScreen spaces actions and handles 403 on Call gracefully', (tester) async {
@@ -361,7 +393,14 @@ void main() {
 
     const errText = 'Delivery code is incorrect. Trial orders use 7391.';
     expect(find.text(errText), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
+    final snack = find.byType(SnackBar);
+    if (snack.evaluate().isNotEmpty) {
+      final msgs = tester
+          .widgetList<Text>(find.descendant(of: snack, matching: find.byType(Text)))
+          .map((t) => t.data)
+          .toList();
+      fail('Unexpected SnackBar: $msgs');
+    }
 
     final errRect = tester.getRect(find.text(errText));
     final sectionHeaderRect = tester.getRect(find.text('CUSTOMER NOT ANSWERING?'));
@@ -377,5 +416,151 @@ void main() {
       find.text('Masked calling via +91 ••••• 00000 is not active on this server yet.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('BUG-064 & Referral: SignupScreen validates and normalizes referral code and opens OtpScreen immediately', (tester) async {
+    await tester.runAsync(_loadInter);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final client = MockClient((req) async {
+      if (req.url.path.endsWith('/v1/cities')) {
+        return http.Response(
+          jsonEncode([
+            {'id': 1, 'name': 'Bengaluru', 'state': 'Karnataka'},
+          ]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+    final state = AppState(
+      ApiClient(
+        prefs,
+        vault: SecureTokenVault(_FakeSecureStore(), prefs),
+        httpClient: client,
+      ),
+    );
+    final otpSvc = _FakeOtpService();
+
+    tester.view.physicalSize = const Size(kDesignW, kDesignH + 120);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      localizationsDelegates: const [AppLocalizations.delegate],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: SignupScreen(state: state, otpService: otpSvc),
+    ));
+    await _pumpFrames(tester);
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Rajani Kumar');
+    await tester.enterText(fields.at(1), '9014893247');
+    await tester.enterText(fields.at(2), 'Bengaluru');
+
+    // Invalid referral code blocks submission and shows clear feedback.
+    final refField = fields.at(3);
+    await tester.ensureVisible(refField);
+    await tester.enterText(refField, '!!');
+    await tester.tap(find.text('SEND OTP'));
+    await _pumpFrames(tester, 3);
+
+    expect(find.text('Referral code looks wrong'), findsOneWidget);
+    expect(find.text('Verify mobile'), findsNothing);
+    expect(otpSvc.sendCalls, 0);
+
+    // Clear floating toast, verify terms are agreed, enter mixed-case referral, and tap SEND OTP.
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    await tester.enterText(refField, '  vpn-anna25  ');
+    final termsInkWell = find.ancestor(
+      of: find.textContaining('Partner terms', findRichText: true),
+      matching: find.byType(InkWell),
+    );
+    final termsCheckbox = find.descendant(
+      of: termsInkWell,
+      matching: find.byType(AnimatedContainer),
+    );
+    expect(
+      (tester.widget<AnimatedContainer>(termsCheckbox).decoration as BoxDecoration).color,
+      C.green,
+    );
+
+    final pendingSend = Completer<FirebasePhoneSendResult>();
+    otpSvc.nextCompleter = pendingSend;
+    await tester.tap(find.text('SEND OTP'));
+    await _pumpFrames(tester, 3);
+
+    final snack = find.byType(SnackBar);
+    if (snack.evaluate().isNotEmpty) {
+      final msgs = tester
+          .widgetList<Text>(find.descendant(of: snack, matching: find.byType(Text)))
+          .map((t) => t.data)
+          .toList();
+      fail('Unexpected SnackBar: $msgs');
+    }
+    expect(otpSvc.sendCalls, 1);
+    expect(find.text('Verify mobile'), findsOneWidget);
+    expect(find.text('Sending verification code to your mobile…'), findsOneWidget);
+
+    expect(state.signupDraft['referralCode'], 'VPN-ANNA25');
+
+    pendingSend.complete(const FirebasePhoneSendResult(verificationId: 'vid-signup', resendToken: 101));
+    await _pumpFrames(tester, 3);
+    expect(find.text('Sending verification code to your mobile…'), findsNothing);
+  });
+
+  test('Referral: firebaseSignup sends trimmed uppercase referralCode to backend', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic>? capturedSignupBody;
+
+    final client = MockClient((req) async {
+      if (req.url.path.endsWith('/v1/auth/signup/firebase')) {
+        capturedSignupBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'accessToken': 'tok-a',
+            'refreshToken': 'tok-r',
+            'tokenType': 'Bearer',
+            'expiresIn': '15m',
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.url.path.endsWith('/v1/me')) {
+        return http.Response(
+          jsonEncode({'id': 'p-1', 'fullName': 'Rajani Kumar', 'referralCode': 'RAJA-123456'}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final state = AppState(
+      ApiClient(
+        prefs,
+        vault: SecureTokenVault(_FakeSecureStore(), prefs),
+        httpClient: client,
+      ),
+    );
+    await state.saveSignupDraft({
+      'fullName': 'Rajani Kumar',
+      'phoneE164': '+919014893247',
+      'cityName': 'Bengaluru',
+      'vehicleType': 'scooter',
+      'referralCode': '  vpn-demo99  ',
+      'acceptedTerms': true,
+    });
+
+    await state.firebaseSignup(idToken: 'firebase-id-tok');
+
+    expect(capturedSignupBody, isNotNull);
+    expect(capturedSignupBody?['referralCode'], 'VPN-DEMO99');
   });
 }
